@@ -11,7 +11,7 @@ from pathlib import Path
 
 DOCS_DIR = Path(__file__).resolve().parents[1] / "docs"
 
-PIPELINE_SVG_CONTENT = r"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 430" role="img" aria-label="Dokkan-Scouter 5-Layer Architecture Pipeline: ui/ dispatches through core/BotEngine to stateless automation/tasks/ and automation/endgame/, which pair Vision/StateDetector over ADB with the pure ai/solver/ backed by integrations/dokkandb/.">
+PIPELINE_SVG_CONTENT = r"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 430" role="img" aria-label="Dokkan-Scouter 5-Layer Architecture Pipeline: ui/ dispatches through core/BotEngine to stateless automation/tasks/ over ADB and to the pure ai/solver/ backed by integrations/dokkandb/.">
   <style>
     .flow { fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-dasharray: 7 7; animation: dokkanflow .7s linear infinite; }
     @keyframes dokkanflow { to { stroke-dashoffset: -14; } }
@@ -79,14 +79,14 @@ PIPELINE_SVG_CONTENT = r"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
   <path class="flow" d="M536,117 L562,117" stroke="#34d399" marker-end="url(#headEmerald)"/>
   <path class="flow" d="M716,117 L742,117" stroke="#818cf8" marker-end="url(#headBlurple)"/>
 
-  <!-- Row 2: Endgame & Pure AI Solver -->
-  <rect class="node" x="230" y="250" width="196" height="58" rx="11" stroke="#34d399"/>
-  <text class="main" x="328" y="274">automation/endgame/</text>
-  <text class="sub" x="328" y="292">Runner &#183; nav &#183; telemetry</text>
+  <!-- Row 2: Pure AI Solver & Integrations -->
+  <rect class="node" x="230" y="250" width="214" height="58" rx="11" stroke="#fbbf24"/>
+  <text class="main" x="337" y="274">ai/solver/</text>
+  <text class="sub" x="337" y="292">Constraint Solver &#183; Missions</text>
 
-  <rect class="node" x="466" y="250" width="184" height="58" rx="11" stroke="#fbbf24"/>
-  <text class="main" x="558" y="274">ai/</text>
-  <text class="sub" x="558" y="292">Solver &#183; Combat &#183; Telemetry</text>
+  <rect class="node" x="484" y="250" width="166" height="58" rx="11" stroke="#fbbf24"/>
+  <text class="main" x="567" y="274">ai/combat &amp; parsers/</text>
+  <text class="sub" x="567" y="292">Damage &#183; Synergy &#183; Rules</text>
 
   <rect class="node" x="690" y="250" width="162" height="58" rx="11" stroke="#818cf8"/>
   <text class="main" x="771" y="274">integrations/</text>
@@ -94,9 +94,8 @@ PIPELINE_SVG_CONTENT = r"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
 
   <!-- Cross-row Connectors -->
   <path class="flow" d="M268,146 L268,244" stroke="#38bdf8" marker-end="url(#headCyan)"/>
-  <path class="flow" d="M426,279 L460,279" stroke="#fbbf24" marker-end="url(#headAmber)"/>
+  <path class="flow" d="M444,279 L478,279" stroke="#fbbf24" marker-end="url(#headAmber)"/>
   <path class="flow" d="M650,279 L684,279" stroke="#818cf8" marker-end="url(#headBlurple)"/>
-  <path class="flow" d="M410,250 C460,200 580,200 626,152" stroke="#34d399" marker-end="url(#headEmerald)"/>
 
   <!-- Footer Caption -->
   <text class="caption" x="440" y="380">Strict 5-Layer Architecture &#183; Pure ai/ Solver &#183; Stateless Tick Tasks &#183; Automated AST &amp; Matrix Gates</text>
