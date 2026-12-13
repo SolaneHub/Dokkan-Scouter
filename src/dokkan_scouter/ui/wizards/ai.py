@@ -25,6 +25,7 @@ def ai_build_team_for_stage(
     on_render: Callable[..., Any] | None = None,
     prompt_missions: bool = True,
     pool_mode: str | None = None,
+    mission_batch: Any | None = None,
 ) -> None:
     """Solves and optimizes the best team against a specific Challenge BossStage using the AI Teambuilder."""
     with wizards.ui_boundary(console):
@@ -32,11 +33,8 @@ def ai_build_team_for_stage(
         from dokkan_scouter.core.system_tools import AppPaths
 
         render_ai_stage_synthesis_header(stage, console=console)
-        mission_batch = (
-            wizards.prompt_stage_missions(stage, engine.dokkandb, console)
-            if prompt_missions
-            else None
-        )
+        if mission_batch is None and prompt_missions:
+            mission_batch = wizards.prompt_stage_missions(stage, engine.dokkandb, console)
 
         selected_mode = pool_mode
         if selected_mode is None:
@@ -99,13 +97,15 @@ def ai_build_team_for_stage(
                 rec,
                 title=f"🔄 {f'AI Recommended Tactical Rotations for {stage.stage_name}'}",
                 shortlist=shortlist,
+                dokkandb=engine.dokkandb,
             )
             return
 
         cat_ids = wizards.extract_mission_category_ids(mission_batch)
         cat_names = wizards.extract_mission_category_names(mission_batch)
         req_cats: list[Any] = getattr(mission_batch, "required_categories", None) or []
-        has_partial_cat = any(cnt < 6 for cnt, _ in req_cats)
+        req_chars: list[Any] = getattr(mission_batch, "required_characters", None) or []
+        has_partial_cat = any(cnt < 6 for cnt, _ in req_cats) or bool(req_chars)
         store = OwnershipStore()
         max_iterations = 1 if selected_mode == "bis" else 10
         rec = None
@@ -219,6 +219,7 @@ def ai_build_team_for_stage(
             rec,
             title=f"🔄 {f'AI Recommended Tactical Rotations for {stage.stage_name}'}",
             shortlist=shortlist,
+            dokkandb=engine.dokkandb,
         )
 
 
@@ -340,10 +341,9 @@ def handle_ai_interactive(
     args: list[str] | None = None,
     on_partner: Callable[[str], Any] | None = None,
     on_build: Callable[[str], Any] | None = None,
-    on_endgame: Callable[..., Any] | None = None,
     on_select_stage: Callable[[], Any] | None = None,
 ) -> None:
-    """Interactive deterministic Team Builder & Endgame runner."""
+    """Interactive deterministic Team Builder & Tactical Advisor."""
     with wizards.ui_boundary(console):
         from dokkan_scouter.core.catalogs.boss_catalog import resolve_stage_input
 
@@ -376,9 +376,7 @@ def handle_ai_interactive(
             "links",
             "build",
             "team",
-            "run",
-            "endgame",
-            "ai-run",
+            "ownership",
         )
         sub = positional[0].lower().strip() if positional else ""
         if sub in known_actions:
@@ -403,9 +401,6 @@ def handle_ai_interactive(
             choices = [
                 questionary.Choice(
                     title="🧠 Build Team & Tactical Analysis (DokkanDB + AI)", value="build"
-                ),
-                questionary.Choice(
-                    title="⚔️ Run AI Endgame Loop (Red Zone / SMB / Challenge)", value="endgame"
                 ),
                 questionary.Choice(
                     title="🔗 Find Best Linking Partners for a Card", value="partner"
@@ -467,14 +462,3 @@ def handle_ai_interactive(
                 )
         elif action == "ownership":
             wizards.manage_ownership_menu(console)
-        elif action in ("run", "endgame", "ai-run"):
-            stage_target = explicit_stage or (remaining[0] if remaining else None)
-            stage = (
-                stage_target
-                or (
-                    on_select_stage
-                    or (lambda: wizards.select_challenge_boss_stage(engine, console))
-                )()
-            )
-            if stage and on_endgame:
-                on_endgame(stage)

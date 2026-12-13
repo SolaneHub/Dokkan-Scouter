@@ -4,8 +4,6 @@ device:
   adb_path: adb
   scrcpy_path: scrcpy
   serial: ''
-endgame:
-  max_attempts: 5
 farming:
   eza_target_level: 999
   friend_selection_mode: reset_on_confirm

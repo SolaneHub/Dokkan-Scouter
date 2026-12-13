@@ -255,6 +255,8 @@ def build_boss_stage(
     stage_name: str,
     event_name: str,
     difficulty: int,
+    stage_num: int | None = None,
+    dokkandb: Any | None = None,
 ) -> Any:
     """Constructs a BossStage domain model from DokkanDB boss_info or fallback metadata."""
     from dokkan_scouter.ai.models.boss_models import BossStage
@@ -266,15 +268,28 @@ def build_boss_stage(
         boss_payload.setdefault("stage_name", stage_name)
         boss_payload.setdefault("event_name", event_name)
         boss_payload["difficulty"] = difficulty
+        if stage_num is not None:
+            boss_payload.setdefault("stage_num", stage_num)
         return BossStage.from_dokkandb(boss_payload)
-    return BossStage(
-        stage_id=stage_id,
-        event_id=event_id,
-        stage_name=stage_name,
-        event_name=event_name,
-        difficulty=difficulty,
-        phases=[],
-    )
+
+    fallback_payload: dict[str, Any] = {
+        "stage_id": stage_id,
+        "event_id": event_id,
+        "stage_name": stage_name,
+        "event_name": event_name,
+        "difficulty": difficulty,
+        "phases": [],
+    }
+    if stage_num is not None:
+        fallback_payload["stage_num"] = stage_num
+    if dokkandb is not None and event_id and hasattr(dokkandb, "get_event_news_descriptions"):
+        with contextlib.suppress(Exception):
+            ann_id, news_descs = dokkandb.get_event_news_descriptions(event_id)
+            if ann_id is not None:
+                fallback_payload["announcement_id"] = ann_id
+            if news_descs:
+                fallback_payload["news_descriptions"] = news_descs
+    return BossStage.from_dokkandb(fallback_payload)
 
 
 def select_challenge_boss_stage(
@@ -349,6 +364,8 @@ def select_challenge_boss_stage(
             stage_name=chosen_stage.get("stage_name") or f"Stage {chosen_stage.get('stage_num')}",
             event_name=ev_name,
             difficulty=target_diff,
+            stage_num=chosen_stage.get("stage_num"),
+            dokkandb=engine.dokkandb,
         )
     return None
 

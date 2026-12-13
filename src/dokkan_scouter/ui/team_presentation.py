@@ -299,6 +299,7 @@ def _add_team_unit_row(
     *,
     is_s1_slot: bool = False,
     is_friend_slot: bool = False,
+    stats_client: Any | None = None,
 ) -> None:
     if card is None:
         return
@@ -326,7 +327,14 @@ def _add_team_unit_row(
             ls = getattr(leader, "leader_spec", None)
             lead_str = f"{int(ls.base_boost_pct + ls.extra_boost_pct)}%" if ls else "Lead"
     ev = (
-        evaluate_card(card, leader, stage_obj, selected_team=roster_7, friend_leader=eff_friend)
+        evaluate_card(
+            card,
+            leader,
+            stage_obj,
+            selected_team=roster_7,
+            friend_leader=eff_friend,
+            stats_client=stats_client,
+        )
         if (leader is not None and stage_obj is not None)
         else None
     )
@@ -367,6 +375,7 @@ def _render_team_rotations_section(
     eff_friend: Any,
     all_team: list[Any],
     roster_7: list[Any],
+    stats_client: Any | None = None,
 ) -> None:
     console.print("\n[bold cyan]TEAM & ROTATIONS[/bold cyan]")
     t_team = Table(box=box.SIMPLE, expand=False, padding=(0, 1), header_style="bold dim")
@@ -398,6 +407,7 @@ def _render_team_rotations_section(
             roster_7,
             is_s1_slot=True,
             is_friend_slot=(friend is not None and s1_a is friend),
+            stats_client=stats_client,
         )
         _add_team_unit_row(
             t_team,
@@ -410,6 +420,7 @@ def _render_team_rotations_section(
             all_team,
             roster_7,
             is_friend_slot=(friend is not None and s2_a is friend),
+            stats_client=stats_client,
         )
     if rot_b is not None:
         t_team.add_section()
@@ -427,6 +438,7 @@ def _render_team_rotations_section(
             roster_7,
             is_s1_slot=True,
             is_friend_slot=(friend is not None and s1_b is friend),
+            stats_client=stats_client,
         )
         _add_team_unit_row(
             t_team,
@@ -439,6 +451,7 @@ def _render_team_rotations_section(
             all_team,
             roster_7,
             is_friend_slot=(friend is not None and s2_b is friend),
+            stats_client=stats_client,
         )
     if floaters:
         t_team.add_section()
@@ -454,6 +467,7 @@ def _render_team_rotations_section(
                 all_team,
                 roster_7,
                 is_friend_slot=(friend is not None and fl is friend),
+                stats_client=stats_client,
             )
     console.print(t_team)
 
@@ -637,6 +651,7 @@ def _render_tactical_notes_and_loadout(
     all_team: list[Any],
     roster_7: list[Any],
     card_lookup: Any | None,
+    stats_client: Any | None = None,
 ) -> None:
     from dokkan_scouter.ai.catalogs.support_catalog import (
         get_recommended_support_items,
@@ -676,7 +691,26 @@ def _render_tactical_notes_and_loadout(
             )
         )
 
-    from dokkan_scouter.ai.solver.scoring import evaluate_card
+    from dokkan_scouter.ai.solver.scoring import evaluate_card, is_entrance_active
+
+    inactive_entrance_units: list[str] = []
+    seen_ent: set[int] = set()
+    for c_item in roster_7:
+        cid = int(getattr(c_item, "id", 0) or 0)
+        if cid in seen_ent:
+            continue
+        seen_ent.add(cid)
+        if not is_entrance_active(c_item, roster_7, boss_stage=stage_obj):
+            inactive_entrance_units.append(
+                str(getattr(c_item, "name", "") or "").replace("\n", " ")
+            )
+    if inactive_entrance_units:
+        notes.append(
+            (
+                "Entrance",
+                f"Inactive Entrance Animation on this roster: {', '.join(inactive_entrance_units)}",
+            )
+        )
 
     items = get_recommended_support_items(boss_stage=stage_obj)
     item_names = {str(it.get("name", "")) for it in items}
@@ -698,7 +732,12 @@ def _render_tactical_notes_and_loadout(
             continue
         seen_s1_warn.add(uid)
         ev_u = evaluate_card(
-            s1_u, leader, stage_obj, selected_team=roster_7, friend_leader=eff_friend
+            s1_u,
+            leader,
+            stage_obj,
+            selected_team=roster_7,
+            friend_leader=eff_friend,
+            stats_client=stats_client,
         )
         dmg_u = int(getattr(ev_u, "estimated_damage_taken", 0) or 0)
         if dmg_u >= 750_000:
@@ -802,6 +841,7 @@ def render_team_presentation(
     title: str = "",
     shortlist: list[Any] | None = None,
     card_lookup: Any | None = None,
+    dokkandb: Any | None = None,
 ) -> None:
     """Displays minimal, clean 5-section CLI team presentation."""
     _ = title
@@ -814,11 +854,24 @@ def render_team_presentation(
     friend = getattr(rec, "friend_leader", None)
     eff_friend = friend if friend is not None else leader
     roster_7 = [*all_team, eff_friend] if eff_friend is not None else all_team
+    stats_client = (
+        dokkandb if (dokkandb is not None and hasattr(dokkandb, "get_card_stats_with_hp")) else None
+    )
 
     _render_stage_section(c, rec, stage_obj, phases)
     _render_team_rotations_section(
-        c, rec, stage_obj, leader, friend, eff_friend, all_team, roster_7
+        c,
+        rec,
+        stage_obj,
+        leader,
+        friend,
+        eff_friend,
+        all_team,
+        roster_7,
+        stats_client=stats_client,
     )
-    _render_tactical_notes_and_loadout(c, rec, stage_obj, phases, all_team, roster_7, card_lookup)
+    _render_tactical_notes_and_loadout(
+        c, rec, stage_obj, phases, all_team, roster_7, card_lookup, stats_client=stats_client
+    )
     if shortlist:
         _render_shortlist_section(c, shortlist, leader, friend)

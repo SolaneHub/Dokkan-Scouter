@@ -53,7 +53,7 @@ def _add_farming_and_ai_arguments(parser: argparse.ArgumentParser) -> None:
         nargs="?",
         const="",
         default=None,
-        help="Directly start autonomous Challenge & Mission solver (Red Zone, SMB)",
+        help="Directly open Challenge Event Team Builder & Mission Optimizer (Red Zone, SMB)",
     )
     parser.add_argument(
         "--ai",
@@ -80,15 +80,6 @@ def _add_farming_and_ai_arguments(parser: argparse.ArgumentParser) -> None:
         help="Skip interactive confirmation and mission selection prompts",
     )
     parser.add_argument(
-        "--ai-run",
-        dest="ai_run",
-        type=str,
-        nargs="?",
-        const="",
-        default=None,
-        help="Directly start autonomous AI Endgame Trial & Error run (e.g. --ai-run --stage 17370143)",
-    )
-    parser.add_argument(
         "--scan-box",
         action="store_true",
         help=f"Directly start autonomous Character Box scanner to build {AppPaths.get_user_box_path()}",
@@ -112,7 +103,7 @@ def _add_farming_and_ai_arguments(parser: argparse.ArgumentParser) -> None:
         "subcommand",
         nargs="?",
         default=None,
-        help="Optional subcommand: 'enrich-box', 'ai-run', 'scan-box', 'challenge', 'ai', 'team', 'eza', 'link', 'stage', 'doctor', 'devices'",
+        help="Optional subcommand: 'enrich-box', 'scan-box', 'challenge', 'ai', 'team', 'eza', 'link', 'stage', 'doctor', 'devices'",
     )
     parser.add_argument(
         "subcommand_args",
@@ -132,12 +123,6 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="dokkan-scouter",
         description="Dokkan-Scouter: Automated EZA Climbing & Link Level Grinder (CLI)",
-    )
-    parser.add_argument(
-        "--debug-telemetry",
-        action="store_true",
-        default=False,
-        help="Enable extended memory telemetry tracking (disabled by default in farming)",
     )
     parser.add_argument(
         "--scrcpy", action="store_true", help="Launch scrcpy zero-latency screen mirroring"
@@ -177,31 +162,13 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         nargs="?",
         const="",
         default=None,
-        help="Specify stage for farming, or target stage for AI Endgame run (e.g. 17370143)",
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        default=False,
-        help="Run AI Endgame loop or tasks in dry-run mode (simulation without live device taps)",
-    )
-    parser.add_argument(
-        "--force-solve",
-        action="store_true",
-        default=False,
-        help="Ignore cached winning teams and force re-running the teambuilder solver",
+        help="Specify stage for farming, or target stage for Team Builder (e.g. 17370143)",
     )
     parser.add_argument(
         "--enrich-box",
         action="store_true",
         default=False,
         help="Enrich character box JSON with category IDs, leader skills, and passives from DokkanDB",
-    )
-    parser.add_argument(
-        "--max-attempts",
-        type=int,
-        default=None,
-        help="Maximum retry attempts for AI Endgame runner (default: 10 from settings.yaml)",
     )
     _add_farming_and_ai_arguments(parser)
     return parser
@@ -233,11 +200,6 @@ def _bootstrap_runtime(args: argparse.Namespace) -> BotEngine | None:
             print(f" - {d['serial']} ({d['status']}) [{d['model']}]")
         return None
 
-    if getattr(args, "debug_telemetry", False):
-        from dokkan_scouter.ai.endgame.telemetry import set_debug_telemetry
-
-        set_debug_telemetry(True)
-
     return engine
 
 
@@ -251,51 +213,7 @@ def _dispatch_ai_and_challenge_modes(
         cli.handle_enrich_box(args.subcommand_args)
         return True
 
-    if cmd in ("ai-run", "ai_run", "endgame", "ai-endgame") or args.ai_run is not None:
-        stage_target = None
-        if args.stage and str(args.stage).strip():
-            stage_target = str(args.stage).strip()
-        elif args.ai_run and str(args.ai_run).strip():
-            stage_target = str(args.ai_run).strip()
-        elif args.subcommand_args:
-            for idx, a in enumerate(args.subcommand_args):
-                if a in ("--stage", "-s") and idx + 1 < len(args.subcommand_args):
-                    stage_target = args.subcommand_args[idx + 1]
-                    break
-                if not a.startswith("-") and stage_target is None:
-                    stage_target = a
-
-        is_dry = bool(args.dry_run or ("--dry-run" in (args.subcommand_args or [])))
-        is_force = bool(
-            args.force_solve
-            or ("--force-solve" in (args.subcommand_args or []))
-            or ("--force" in (args.subcommand_args or []))
-        )
-        if not is_dry:
-            try:
-                engine.connect()
-            except Exception as e:
-                print(f"[Warning] Device connection: {e}")
-
-        cli = TerminalCLI(engine)
-        if getattr(args, "auto_confirm", False):
-            cli.cli_args = ["-y"]
-        kwargs: dict[str, Any] = {
-            "dry_run": is_dry,
-            "max_attempts": args.max_attempts,
-        }
-        if is_force:
-            kwargs["force_solve"] = True
-        cli.handle_ai_endgame_run(stage_target, **kwargs)
-        return True
-
     if cmd in ("challenge", "redzone", "smb") or args.challenge is not None:
-        is_dry = bool(args.dry_run or ("--dry-run" in (args.subcommand_args or [])))
-        if not is_dry:
-            try:
-                engine.connect()
-            except Exception as e:
-                print(f"[Warning] Device connection: {e}")
         cli = TerminalCLI(engine)
         sub_args = (
             list(args.subcommand_args)
@@ -308,16 +226,6 @@ def _dispatch_ai_and_challenge_modes(
             and not any(a.startswith("--stage=") for a in sub_args)
         ):
             sub_args.extend(["--stage", str(args.stage).strip()])
-        if is_dry and "--dry-run" not in sub_args:
-            sub_args.append("--dry-run")
-        if getattr(args, "force_solve", False) and not any(
-            a in sub_args for a in ("--force-solve", "--force")
-        ):
-            sub_args.append("--force-solve")
-        if args.max_attempts is not None and not any(
-            a == "--max-attempts" or a.startswith("--max-attempts=") for a in sub_args
-        ):
-            sub_args.extend(["--max-attempts", str(args.max_attempts)])
         if (
             (any(not a.startswith("-") for a in sub_args) or getattr(args, "auto_confirm", False))
             and "-y" not in sub_args
@@ -325,8 +233,6 @@ def _dispatch_ai_and_challenge_modes(
         ):
             sub_args.append("-y")
         cli.handle_challenge_interactive(sub_args)
-        if engine.is_task_running():
-            cli.monitor_task()
         return True
 
     if cmd in ("scan-box", "box-scan", "scan") or args.scan_box:

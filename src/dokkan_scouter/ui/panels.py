@@ -54,8 +54,8 @@ def render_help(console: Console | None = None) -> None:
     )
     table.add_row(
         "challenge",
-        "",
-        "Autonomous Challenge & Mission Solver (Red Zone, SMB, multi-mission bundling & retry loop)",
+        "[query] [stage]",
+        "Challenge Event Team Builder & Multi-Mission Optimizer (Red Zone, SMB, Heroine Battle)",
     )
     table.add_row(
         "scan-box",
@@ -68,14 +68,9 @@ def render_help(console: Console | None = None) -> None:
         "Enrich user box JSON with category IDs, leader skills, and passive tags from DokkanDB",
     )
     table.add_row(
-        "ai-run / endgame",
-        "[stage_id]",
-        "Autonomous AI Endgame Trial & Error run against Red/Blue Zone (with telemetry & retry)",
-    )
-    table.add_row(
         "ai / team",
-        "[build|partner|status]",
-        "AI Team Builder & Tactical Advisor (Qwen 2.5 / DeepSeek-R1)",
+        "[build|partner|ownership]",
+        "AI Team Builder & Tactical Advisor (Deterministic Constraint Solver)",
     )
     table.add_row(
         "discord", "[setup|run]", "Configure (setup) or start Discord bot remote controller"

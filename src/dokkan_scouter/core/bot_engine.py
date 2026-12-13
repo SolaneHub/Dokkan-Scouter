@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 import yaml
 
 from dokkan_scouter.ai.solver.team_builder import TeamBuilder
-from dokkan_scouter.automation.tasks.base_task import BaseTask
 from dokkan_scouter.automation.tasks.box_scanner import BoxScannerTask
 from dokkan_scouter.automation.tasks.eza_farm import EZAFarmTask
 from dokkan_scouter.automation.tasks.link_level_farm import LinkLevelFarmTask
@@ -31,6 +30,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     import numpy as np
+
+    from dokkan_scouter.automation.tasks.base_task import BaseTask
 
 logger = logging.getLogger(__name__)
 
@@ -116,38 +117,6 @@ class BotEngineProtocol(Protocol):
         fresh_scan: bool = False,
     ) -> bool: ...
 
-    def start_ai_endgame(
-        self,
-        stage_identifier: int | str | Any = 10101,
-        max_attempts: int | None = None,
-        dry_run: bool = False,
-        force_solve: bool = False,
-        mission_batch: Any | None = None,
-        enable_telemetry: bool = False,
-        mission_batches: list[Any] | None = None,
-        auto_bundle_missions: bool = False,
-        target_event: dict[str, Any] | None = None,
-        stage_num: int | None = None,
-        preferred_difficulty: str | None = None,
-        difficulty: int | None = None,
-    ) -> bool: ...
-
-    def run_ai_endgame_sync(
-        self,
-        stage_identifier: int | str | Any = 10101,
-        max_attempts: int | None = None,
-        dry_run: bool = False,
-        force_solve: bool = False,
-        mission_batch: Any | None = None,
-        enable_telemetry: bool = False,
-        mission_batches: list[Any] | None = None,
-        auto_bundle_missions: bool = False,
-        target_event: dict[str, Any] | None = None,
-        stage_num: int | None = None,
-        preferred_difficulty: str | None = None,
-        difficulty: int | None = None,
-    ) -> Any: ...
-
     def load_user_box(self, box_path: str | None = None) -> list[Any]: ...
 
     def load_catalog_pool(
@@ -167,37 +136,6 @@ class BotEngineProtocol(Protocol):
     def pause_task(self) -> None: ...
 
     def resume_task(self) -> None: ...
-
-
-class EndgameRunnerTask(BaseTask):
-    """Automation task wrapper executing an EndgameRunner instance in background."""
-
-    def __init__(self, runner: Any, engine: BotEngine) -> None:
-        super().__init__(engine.adb, engine.vision, engine.config, engine.emit_log, engine.emit_run)
-        self.runner = runner
-        self.runs_target = getattr(runner, "max_attempts", 0)
-
-    def run(self) -> None:
-        self.is_running = True
-        try:
-            self.runner.run()
-        finally:
-            self.runs_completed = getattr(self.runner, "current_attempt", self.runs_completed)
-            self.is_running = False
-
-    def stop(self) -> None:
-        self.runner.stop()
-        super().stop()
-
-    def pause(self) -> None:
-        if hasattr(self.runner, "pause"):
-            self.runner.pause()
-        super().pause()
-
-    def resume(self) -> None:
-        if hasattr(self.runner, "resume"):
-            self.runner.resume()
-        super().resume()
 
 
 class BotEngine:
@@ -501,157 +439,6 @@ class BotEngine:
             region=region,
             strict_category_filter=strict_category_filter,
         )
-
-    def _create_endgame_runner(
-        self,
-        stage_identifier: int | str | Any = 10101,
-        max_attempts: int | None = None,
-        dry_run: bool = False,
-        force_solve: bool = False,
-        mission_batch: Any | None = None,
-        mission_batches: list[Any] | None = None,
-        auto_bundle_missions: bool = False,
-        enable_telemetry: bool = False,
-        target_event: dict[str, Any] | None = None,
-        stage_num: int | None = None,
-        preferred_difficulty: str | None = None,
-        difficulty: int | None = None,
-    ) -> Any:
-        from dokkan_scouter.ai.models.boss_models import BossStage
-        from dokkan_scouter.automation.endgame import EndgameRunner
-        from dokkan_scouter.core.catalogs.boss_catalog import (
-            get_boss_stage,
-            resolve_stage_input,
-        )
-        from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
-        from dokkan_scouter.core.storage.box_store import load_user_box_data
-        from dokkan_scouter.core.storage.memory import EpisodicMemory
-        from dokkan_scouter.core.system_tools import AppPaths
-
-        diff_arg = difficulty if difficulty is not None else preferred_difficulty
-        target_stage = (
-            stage_identifier
-            if isinstance(stage_identifier, BossStage)
-            else resolve_stage_input(
-                stage_identifier,
-                dokkandb=self.dokkandb,
-                difficulty=diff_arg,
-            )
-        )
-        attempts = max_attempts or self.config.get("endgame", {}).get("max_attempts", 5)
-        memory = EpisodicMemory(
-            cache_path=AppPaths.get_ai_memory_path(),
-            ephemeral=dry_run or not enable_telemetry,
-        )
-        box_syncer = DokkanSyncer(cache_dir=AppPaths.get_cache_dir())
-
-        def _stage_loader(stage_ref: int | str) -> BossStage:
-            return get_boss_stage(stage_ref, dokkandb=self.dokkandb)
-
-        return EndgameRunner(
-            adb=self.adb,
-            vision=self.vision,
-            detector=self.detector,
-            dokkandb=self.dokkandb,
-            team_builder=self.team_builder,
-            memory=memory,
-            stage_loader=_stage_loader,
-            box_syncer=box_syncer,
-            box_data_loader=load_user_box_data,
-            boss_stage=target_stage,
-            max_attempts=attempts,
-            dry_run=dry_run,
-            force_solve=force_solve,
-            mission_batch=mission_batch,
-            mission_batches=mission_batches,
-            auto_bundle_missions=auto_bundle_missions,
-            enable_telemetry=enable_telemetry,
-            target_event=target_event,
-            stage_num=stage_num,
-            preferred_difficulty=preferred_difficulty,
-            difficulty=difficulty,
-            config=self.config,
-            on_status=self.emit_log,
-            on_run_complete=self.emit_run,
-        )
-
-    def start_ai_endgame(
-        self,
-        stage_identifier: int | str | Any = 10101,
-        max_attempts: int | None = None,
-        dry_run: bool = False,
-        force_solve: bool = False,
-        mission_batch: Any | None = None,
-        enable_telemetry: bool = False,
-        mission_batches: list[Any] | None = None,
-        auto_bundle_missions: bool = False,
-        target_event: dict[str, Any] | None = None,
-        stage_num: int | None = None,
-        preferred_difficulty: str | None = None,
-        difficulty: int | None = None,
-    ) -> bool:
-        """Starts autonomous AI Endgame & Challenge Trial & Error runner task in background."""
-        if self.is_task_running():
-            self.emit_log("A task is already running! Stop the current task first.")
-            return False
-
-        try:
-            runner = self._create_endgame_runner(
-                stage_identifier=stage_identifier,
-                max_attempts=max_attempts,
-                dry_run=dry_run,
-                force_solve=force_solve,
-                mission_batch=mission_batch,
-                mission_batches=mission_batches,
-                auto_bundle_missions=auto_bundle_missions,
-                enable_telemetry=enable_telemetry,
-                target_event=target_event,
-                stage_num=stage_num,
-                preferred_difficulty=preferred_difficulty,
-                difficulty=difficulty,
-            )
-        except Exception as e:
-            self.emit_log(f"Stage '{stage_identifier}' not found in cache or DokkanDB: {e}")
-            return False
-
-        self.current_task = EndgameRunnerTask(runner, self)
-        self._start_task_thread()
-        return True
-
-    # Public contract alias for start_ai_endgame
-    start_ai_endgame_run = start_ai_endgame
-
-    def run_ai_endgame_sync(
-        self,
-        stage_identifier: int | str | Any = 10101,
-        max_attempts: int | None = None,
-        dry_run: bool = False,
-        force_solve: bool = False,
-        mission_batch: Any | None = None,
-        enable_telemetry: bool = False,
-        mission_batches: list[Any] | None = None,
-        auto_bundle_missions: bool = False,
-        target_event: dict[str, Any] | None = None,
-        stage_num: int | None = None,
-        preferred_difficulty: str | None = None,
-        difficulty: int | None = None,
-    ) -> Any:
-        """Runs AI Endgame & Challenge Trial & Error synchronously (for direct CLI execution)."""
-        runner = self._create_endgame_runner(
-            stage_identifier=stage_identifier,
-            max_attempts=max_attempts,
-            dry_run=dry_run,
-            force_solve=force_solve,
-            mission_batch=mission_batch,
-            mission_batches=mission_batches,
-            auto_bundle_missions=auto_bundle_missions,
-            enable_telemetry=enable_telemetry,
-            target_event=target_event,
-            stage_num=stage_num,
-            preferred_difficulty=preferred_difficulty,
-            difficulty=difficulty,
-        )
-        return runner.run()
 
     def stop_task(self) -> None:
         """Stops active automation task."""

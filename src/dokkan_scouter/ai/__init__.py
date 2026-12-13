@@ -8,6 +8,8 @@ from dokkan_scouter.ai.models.boss_models import (
     BossPhase,
     BossStage,
     ChallengeStageInfo,
+    StageMechanics,
+    StageRestrictions,
     infer_boss_categories_from_name,
 )
 from dokkan_scouter.ai.models.card_models import (
@@ -15,7 +17,11 @@ from dokkan_scouter.ai.models.card_models import (
     DokkanCard,
 )
 from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec, PassiveTags, SATags
-from dokkan_scouter.ai.models.team_models import FailureReport, RotationPair, TeamRecommendation
+from dokkan_scouter.ai.models.team_models import RotationPair, TeamRecommendation
+from dokkan_scouter.ai.parsers.event_restrictions_parser import (
+    parse_event_news_mechanics,
+    parse_event_news_restrictions,
+)
 from dokkan_scouter.ai.parsers.passive_parser import (
     parse_leader_spec,
     parse_passive_tags,
@@ -48,7 +54,6 @@ __all__ = [
     "ConstraintSolverResult",
     "DokkanCard",
     "DokkanConstraintSolver",
-    "FailureReport",
     "LeaderSkillSpec",
     "MissionBatch",
     "MissionBundler",
@@ -56,11 +61,15 @@ __all__ = [
     "PassiveTags",
     "RotationPair",
     "SATags",
+    "StageMechanics",
+    "StageRestrictions",
     "TeamBuilder",
     "TeamRecommendation",
     "calculate_damage_taken",
     "infer_boss_categories_from_name",
     "parse_dodge_percentage_from_text",
+    "parse_event_news_mechanics",
+    "parse_event_news_restrictions",
     "parse_leader_spec",
     "parse_passive_tags",
     "parse_sa_tags",

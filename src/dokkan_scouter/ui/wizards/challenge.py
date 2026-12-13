@@ -22,12 +22,9 @@ if TYPE_CHECKING:
 @dataclass(slots=True)
 class _ChallengeArgs:
     show_all: bool
-    dry_run: bool
-    force_solve: bool
     skip_missions: bool
     explicit_stage: int | None
     explicit_diff: str | int | None
-    max_attempts: int | None
     query_args: list[str]
     auto_confirm: bool
 
@@ -46,8 +43,6 @@ class _ChallengeTarget:
 def _parse_challenge_args(args_list: list[str]) -> _ChallengeArgs:
     """Parses declarative CLI flags and positional query arguments for challenge mode."""
     show_all = any(str(a).lower() in ("--all", "--closed", "-a") for a in args_list)
-    dry_run = any(str(a).lower() in ("--dry-run", "--dry") for a in args_list)
-    force_solve = any(str(a).lower() in ("--force-solve", "--force") for a in args_list)
     skip_missions = any(str(a).lower() == "--no-missions" for a in args_list)
     ignored_standalone = {
         "-y",
@@ -57,10 +52,6 @@ def _parse_challenge_args(args_list: list[str]) -> _ChallengeArgs:
         "-a",
         "--challenge",
         "-c",
-        "--dry-run",
-        "--dry",
-        "--force-solve",
-        "--force",
         "--no-missions",
     }
     raw_query_args = [
@@ -72,7 +63,6 @@ def _parse_challenge_args(args_list: list[str]) -> _ChallengeArgs:
 
     explicit_stage: int | None = None
     explicit_diff: str | int | None = None
-    max_attempts: int | None = None
     query_args: list[str] = []
     skip_next = False
     for idx, a in enumerate(raw_query_args):
@@ -90,17 +80,6 @@ def _parse_challenge_args(args_list: list[str]) -> _ChallengeArgs:
             val_str = low_a.split("=", 1)[1]
             if val_str.isdigit():
                 explicit_stage = int(val_str)
-                continue
-        elif low_a == "--max-attempts" and idx + 1 < len(raw_query_args):
-            val_str = str(raw_query_args[idx + 1])
-            if val_str.isdigit():
-                max_attempts = int(val_str)
-                skip_next = True
-                continue
-        elif low_a.startswith("--max-attempts="):
-            val_str = low_a.split("=", 1)[1]
-            if val_str.isdigit():
-                max_attempts = int(val_str)
                 continue
         elif low_a in ("--difficulty", "--diff", "-d") and idx + 1 < len(raw_query_args):
             explicit_diff = str(raw_query_args[idx + 1]).lower()
@@ -129,12 +108,9 @@ def _parse_challenge_args(args_list: list[str]) -> _ChallengeArgs:
     auto_confirm = any(str(a).lower() in ("-y", "--yes") for a in args_list) or bool(query_args)
     return _ChallengeArgs(
         show_all=show_all,
-        dry_run=dry_run,
-        force_solve=force_solve,
         skip_missions=skip_missions,
         explicit_stage=explicit_stage,
         explicit_diff=explicit_diff,
-        max_attempts=max_attempts,
         query_args=query_args,
         auto_confirm=auto_confirm,
     )
@@ -366,7 +342,7 @@ def _prepare_challenge_missions(
     return boss_info, batches
 
 
-def _launch_challenge_endgame(
+def _build_challenge_teams(
     engine: BotEngineProtocol,
     console: Console,
     target: _ChallengeTarget,
@@ -374,15 +350,7 @@ def _launch_challenge_endgame(
     batches: list[Any],
     parsed: _ChallengeArgs,
 ) -> None:
-    """Confirms start, ensures ADB connection when live, and starts the AI endgame runner."""
-    if not parsed.auto_confirm:
-        start = questionary.confirm(
-            "Start autonomous Challenge run with adaptive retry loop?", default=True
-        ).ask()
-        if not start:
-            console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
-            return
-
+    """Synthesizes and displays the optimal team(s) for the selected challenge stage and missions."""
     diff_str = DIFFICULTY_NAMES.get(target.difficulty, f"Diff {target.difficulty}")
     stage_str = (
         f"Stage {target.stage_num}"
@@ -390,13 +358,8 @@ def _launch_challenge_endgame(
         + f" [{diff_str}]"
     )
     console.print(
-        f"[bold green]{f"Starting Challenge Solver on '{target.ev_name}' ({stage_str})..."}[/bold green]"
+        f"[bold green]{f"Optimizing team for '{target.ev_name}' ({stage_str})..."}[/bold green]"
     )
-    if not parsed.dry_run and not engine.adb.is_connected():
-        try:
-            engine.connect()
-        except Exception as e:
-            console.print(f"[yellow]{f'Cannot connect to device: {e}'}[/yellow]")
 
     boss_stage = wizards.build_boss_stage(
         boss_info,
@@ -405,24 +368,25 @@ def _launch_challenge_endgame(
         stage_name=target.stage_name or f"Stage {target.stage_num or 1}",
         event_name=target.ev_name,
         difficulty=target.difficulty,
+        stage_num=target.stage_num or None,
+        dokkandb=engine.dokkandb,
     )
-    engine.start_ai_endgame(
-        stage_identifier=boss_stage,
-        max_attempts=parsed.max_attempts,
-        dry_run=parsed.dry_run,
-        force_solve=parsed.force_solve,
-        mission_batches=batches or None,
-        target_event=target.selected_event,
-        stage_num=target.stage_num or 1,
-        preferred_difficulty=diff_str.lower(),
-        difficulty=target.difficulty,
-    )
+    active_batches: list[Any] = batches or [None]
+    for batch in active_batches:
+        wizards.ai_build_team_for_stage(
+            engine,
+            console,
+            boss_stage,
+            prompt_missions=False,
+            mission_batch=batch,
+            pool_mode="bis" if parsed.auto_confirm else None,
+        )
 
 
 def handle_challenge_interactive(
     engine: BotEngineProtocol, console: Console, args: list[str] | None = None
 ) -> None:
-    """Interactive Challenge Event selector, Stage selector & Multi-mission Solver."""
+    """Interactive Challenge Event selector, Stage selector & Multi-mission Team Optimizer."""
     with wizards.ui_boundary(console):
         parsed = _parse_challenge_args(list(args) if args else [])
         target = _select_challenge_stage(engine, console, parsed)
@@ -432,4 +396,4 @@ def handle_challenge_interactive(
         if prepared is None:
             return
         boss_info, batches = prepared
-        _launch_challenge_endgame(engine, console, target, boss_info, batches, parsed)
+        _build_challenge_teams(engine, console, target, boss_info, batches, parsed)

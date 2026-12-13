@@ -99,18 +99,33 @@ def render_stage_intel_rich(boss_stage: Any) -> Panel:
             stack_text,
         )
 
-    content: Any
+    content_parts: list[Any] = []
     if is_multi_battle:
-        warning_text = (
+        content_parts.append(
             "[bold yellow]⚠️ NOTA MULTI-BATTAGLIA:[/bold yellow] "
             "[bold red]Lo Stacking di ATK e DEF si AZZERA all'inizio di ciascuna nuova battaglia "
             "(i buff accumulati NON si trasferiscono tra Battaglia 1, 2 e 3)![/bold red]\n"
             "[dim]Le rotazioni A e B sono coppie d'ancoraggio sinergiche: puoi e devi adattarle "
             "dinamicamente in base ai tipi e agli attacchi di ogni fase.[/dim]\n"
         )
-        content = Group(warning_text, table)
-    else:
-        content = table
+    restrictions = getattr(boss_stage, "restrictions", None)
+    if restrictions is not None and getattr(restrictions, "has_active_rules", False):
+        rules_str = " • ".join(restrictions.describe())
+        ann_id = getattr(restrictions, "source_announcement_id", None)
+        ann_suffix = f" [dim](News #{ann_id})[/dim]" if ann_id else ""
+        content_parts.append(
+            f"[bold yellow]🚫 Event Team Restrictions (Active Filter):[/bold yellow] "
+            f"[bold white]{rules_str}[/bold white]{ann_suffix}\n"
+        )
+    mechanics = getattr(boss_stage, "mechanics", None)
+    if mechanics is not None and getattr(mechanics, "has_active_mechanics", False):
+        mech_str = " • ".join(mechanics.describe())
+        content_parts.append(
+            f"[bold cyan]⚡ Stage Mechanics & Tactical Alerts:[/bold cyan] "
+            f"[bold white]{mech_str}[/bold white]\n"
+        )
+    content_parts.append(table)
+    content: Any = Group(*content_parts) if len(content_parts) > 1 else table
 
     diff_val = getattr(boss_stage, "difficulty_name", getattr(boss_stage, "difficulty", 1))
     return Panel(
@@ -225,60 +240,6 @@ def render_mission_batches(
     c.print(t_batches)
 
 
-def render_endgame_header(
-    stage: Any,
-    dry_run: bool = False,
-    force_solve: bool = False,
-    mission_batch: Any | None = None,
-    console: Console | None = None,
-) -> None:
-    """Renders autonomous AI Endgame Runner tactical banner."""
-    c = console or Console()
-    dry_badge = " [bold magenta][DRY-RUN SIMULATION][/bold magenta]" if dry_run else ""
-    force_badge = " [bold red][FORCE-SOLVE][/bold red]" if force_solve else ""
-    batch_summary = getattr(mission_batch, "summary", str(mission_batch)) if mission_batch else ""
-    mission_line = (
-        f"\n[bold yellow]Target Missions:[/bold yellow] [green]{batch_summary}[/green]"
-        if batch_summary
-        else ""
-    )
-    event_name = getattr(stage, "event_name", "Challenge Event")
-    stage_name = getattr(stage, "stage_name", "Stage")
-    stage_id = getattr(stage, "stage_id", "?")
-    phases = getattr(stage, "phases", []) or []
-    c.print(
-        Panel.fit(
-            f"[bold cyan]⚔️ Dokkan AI Endgame Autonomous Runner[/bold cyan]{dry_badge}{force_badge}\n"
-            f"[bold yellow]Event:[/bold yellow] {event_name}\n"
-            f"[bold yellow]Stage:[/bold yellow] {stage_name} (ID: {stage_id}){mission_line}\n"
-            f"[bold yellow]Phases:[/bold yellow] {len(phases)} sequential battles\n"
-            f"[dim]Adaptive Trial & Error loop with Episodic Memory & Surgical Team Swapping[/dim]",
-            border_style="cyan",
-        )
-    )
-
-
-def render_endgame_result(res: Any, console: Console | None = None) -> None:
-    """Renders stage clear or defeat summary card."""
-    c = console or Console()
-    attempts = getattr(res, "attempts", 1)
-    if getattr(res, "success", False):
-        c.print(f"\n[bold green]🏆 STAGE CLEARED in {attempts} attempt(s)![/bold green]")
-        winning_team = getattr(res, "winning_team", []) or []
-        if winning_team:
-            winning_cards_str = ", ".join(
-                f"[{element_color(getattr(card, 'element', 0) if isinstance(getattr(card, 'element', 0), int) else 0, getattr(card, 'element_name', '') if isinstance(getattr(card, 'element_name', ''), str) else '')}][{getattr(card, 'element_name', '')}] {getattr(card, 'name', '')}[/]"
-                for card in winning_team
-            )
-        else:
-            winning_cards_str = "Team N/A"
-        c.print(f"[bold]Winning Team:[/bold] {winning_cards_str}")
-    else:
-        c.print(
-            f"\n[bold red]❌ Run finished without clear ({attempts} attempts reached).[/bold red]"
-        )
-
-
 def render_ai_stage_synthesis_header(stage: Any, console: Console | None = None) -> None:
     """Renders stage briefing panel before AI team synthesis."""
     c = console or Console()
@@ -313,6 +274,22 @@ def render_ai_stage_synthesis_header(stage: Any, console: Console | None = None)
 
     total_battles = getattr(stage, "total_battles", 1)
     s_suffix = "s" if total_battles != 1 else ""
+    restrictions = getattr(stage, "restrictions", None)
+    restrictions_line = ""
+    if restrictions is not None and getattr(restrictions, "has_active_rules", False):
+        ann_id = getattr(restrictions, "source_announcement_id", None)
+        ann_tag = f" (News #{ann_id})" if ann_id else ""
+        restrictions_line = (
+            f"\n[bold yellow]🚫 Active Event Filter{ann_tag}:[/bold yellow] "
+            f"[bold red]{' | '.join(restrictions.describe())}[/bold red]"
+        )
+    mechanics = getattr(stage, "mechanics", None)
+    mechanics_line = ""
+    if mechanics is not None and getattr(mechanics, "has_active_mechanics", False):
+        mechanics_line = (
+            f"\n[bold cyan]⚡ Stage Mechanics:[/bold cyan] "
+            f"[white]{' | '.join(mechanics.describe())}[/white]"
+        )
     battles_str = f"{total_battles} battle{s_suffix}"
     stack_warn = (
         "\n[bold red]⚠️ Stacking ATK/DEF: Resets to 0 at the start of each separate battle![/bold red]"
@@ -340,7 +317,7 @@ def render_ai_stage_synthesis_header(stage: Any, console: Console | None = None)
         Panel.fit(
             f"[bold cyan]{f'🎯 AI Team Synthesis for: {ev_name}'}[/bold cyan]\n"
             f"[bold yellow]{'Stage:'}[/bold yellow] {st_name} (ID: {st_id})\n"
-            f"[bold yellow]{'Structure:'}[/bold yellow] {battles_str} ({phases_text}){sa_summary}{gimmicks_str}{stack_warn}\n"
+            f"[bold yellow]{'Structure:'}[/bold yellow] {battles_str} ({phases_text}){sa_summary}{gimmicks_str}{stack_warn}{restrictions_line}{mechanics_line}\n"
             f"[dim]{'Consulting Constraint Solver & AI Tactical Advisor against lethal boss gimmicks...'}[/dim]",
             border_style="cyan",
         )

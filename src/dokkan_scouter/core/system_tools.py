@@ -133,11 +133,6 @@ class AppPaths:
         return os.path.join(cls.get_base_dir(), "box_scan.log")
 
     @classmethod
-    def get_ai_memory_path(cls) -> str:
-        """Returns the canonical path to ai_memory.json inside base dir."""
-        return os.path.join(cls.get_base_dir(), "ai_memory.json")
-
-    @classmethod
     def get_thumbnails_cache_dir(cls) -> str:
         """
         Returns the thumbnails cache directory inside cache dir.

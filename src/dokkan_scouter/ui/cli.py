@@ -13,7 +13,7 @@ from rich.prompt import Prompt
 if TYPE_CHECKING:
     from dokkan_scouter.core.bot_engine import BotEngineProtocol
 
-from dokkan_scouter.ui import briefing, panels, team_presentation, wizards
+from dokkan_scouter.ui import panels, team_presentation, wizards
 
 logger = logging.getLogger(__name__)
 
@@ -34,57 +34,6 @@ def _get_flag_val(flags: list[str], *flag_names: str) -> str | None:
                 return flags[idx + 1]
             if low.startswith(f"{name}="):
                 return f.split("=", 1)[1]
-    return None
-
-
-def _resolve_boss_stage(
-    dokkandb: Any, target_stage: Any, difficulty: int | str | None = None
-) -> Any | None:
-    from dokkan_scouter.ai.models.boss_models import BossStage
-    from dokkan_scouter.core.catalogs.boss_catalog import resolve_stage_input
-
-    if isinstance(target_stage, BossStage):
-        return target_stage
-    if target_stage is None:
-        return None
-    with contextlib.suppress(Exception):
-        return resolve_stage_input(target_stage, dokkandb=dokkandb, difficulty=difficulty)
-    query = str(target_stage).strip().lower()
-    with contextlib.suppress(Exception):
-        for ev in dokkandb.get_challenge_events(active_only=False):
-            ev_name = (ev.get("name") or "").lower()
-            ev_id = ev.get("id")
-            if ev_id is not None and (query in ev_name or query == str(ev_id)):
-                det = dokkandb.get_event_details(int(ev_id))
-                if det and det.get("quests"):
-                    stages = det["quests"][0].get("stages", [])
-                    if stages:
-                        from dokkan_scouter.ai.models.boss_models import (
-                            parse_difficulty_code,
-                        )
-
-                        diff_code = (
-                            parse_difficulty_code(difficulty) if difficulty is not None else None
-                        )
-                        chosen_s = None
-                        if diff_code is not None:
-                            chosen_s = next(
-                                (s for s in stages if int(s.get("difficulty") or 0) == diff_code),
-                                None,
-                            )
-                        if not chosen_s:
-                            sorted_stages = sorted(
-                                stages,
-                                key=lambda s: int(s.get("difficulty") or 0),
-                                reverse=True,
-                            )
-                            chosen_s = sorted_stages[0]
-                        if chosen_s.get("stage_id"):
-                            b_info = dokkandb.get_stage_boss_info(
-                                int(ev_id), int(chosen_s["stage_id"])
-                            )
-                            if b_info and b_info.get("phases"):
-                                return BossStage.from_dokkandb(b_info)
     return None
 
 
@@ -160,40 +109,7 @@ class TerminalCLI:
             panels.render_devices_table(self.engine.list_devices(), self.console)
             return True
 
-        # 2. AI Endgame Run (Checked before --stage to avoid flag collision)
-        if any(
-            f in ("--ai-run", "--endgame", "ai-run", "endgame")
-            or f.startswith(("--ai-run=", "--endgame="))
-            for f in lows
-        ):
-            target_stage = _get_flag_val(
-                f_list, "--stage", "-s", "--ai-run", "--endgame", "ai-run", "endgame"
-            )
-            if target_stage is None:
-                for idx, a in enumerate(f_list):
-                    if (
-                        not a.startswith("-")
-                        and a.lower() not in ("ai-run", "endgame", "ai_run")
-                        and (
-                            idx == 0
-                            or f_list[idx - 1].lower() not in ("--max-attempts", "--stage", "-s")
-                        )
-                    ):
-                        target_stage = a
-                        break
-            max_att = (
-                int(m) if (m := _get_flag_val(f_list, "--max-attempts")) and m.isdigit() else None
-            )
-            run_kwargs: dict[str, Any] = {
-                "target_stage": target_stage,
-                "dry_run": any(f in ("--dry-run", "-d") for f in lows),
-                "force_solve": any(f in ("--force-solve", "--force", "-f") for f in lows),
-                "max_attempts": max_att,
-            }
-            self.handle_ai_endgame_run(**run_kwargs)
-            return True
-
-        # 3. EZA Continuous Grinder
+        # 2. EZA Continuous Grinder
         if any(f in ("--eza", "-e", "eza") or f.startswith(("--eza=", "--level=")) for f in lows):
             sub = [
                 f.split("=", 1)[1] if f.lower().startswith(("--eza=", "--level=")) else f
@@ -305,53 +221,6 @@ class TerminalCLI:
         """Interactive OCR Character Box Scanner to autonomously build user_box.json."""
         wizards.handle_box_scan_interactive(self.engine, self.console, args, log_file=log_file)
 
-    def handle_ai_endgame_run(
-        self,
-        target_stage: int | str | Any = None,
-        dry_run: bool = False,
-        force_solve: bool = False,
-        max_attempts: int | None = None,
-    ) -> None:
-        """Runs the autonomous AI Endgame Trial & Error loop on target stage."""
-        stage = (
-            _resolve_boss_stage(self.engine.dokkandb, target_stage)
-            if target_stage is not None
-            else self._select_challenge_boss_stage()
-        )
-        if not stage:
-            if target_stage is not None:
-                self.console.print(
-                    f"[bold red]{f"Stage '{target_stage}' not found in catalog or DokkanDB."}[/bold red]"
-                )
-            return
-
-        skip_prompts = any(
-            str(a).lower() in ("-y", "--yes", "--no-missions")
-            for a in getattr(self, "cli_args", [])
-        )
-        mission_batch = None if skip_prompts else self._prompt_stage_missions(stage)
-        briefing.render_endgame_header(
-            stage,
-            dry_run=dry_run,
-            force_solve=force_solve,
-            mission_batch=mission_batch,
-            console=self.console,
-        )
-        endgame_sync_kwargs: dict[str, Any] = {
-            "stage_identifier": stage,
-            "dry_run": dry_run,
-            "force_solve": force_solve,
-            "mission_batch": mission_batch,
-            "max_attempts": max_attempts,
-        }
-        if getattr(stage, "stage_id", 0) >= 1_000_000:
-            endgame_sync_kwargs["difficulty"] = getattr(stage, "difficulty", None)
-            diff_name = getattr(stage, "difficulty_name", "")
-            if diff_name:
-                endgame_sync_kwargs["preferred_difficulty"] = diff_name.lower()
-        res = self.engine.run_ai_endgame_sync(**endgame_sync_kwargs)
-        briefing.render_endgame_result(res, console=self.console)
-
     def handle_enrich_box(self, args: list[str] | None = None) -> None:
         """Enriches user box (from AppPaths user_box.json) with DokkanDB deep data."""
         from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
@@ -402,26 +271,37 @@ class TerminalCLI:
         )
 
     def render_team_presentation(
-        self, rec: Any, title: str = "", shortlist: list[Any] | None = None
+        self,
+        rec: Any,
+        title: str = "",
+        shortlist: list[Any] | None = None,
+        dokkandb: Any | None = None,
     ) -> None:
         team_presentation.render_team_presentation(
-            rec, console=self.console, title=title, shortlist=shortlist
+            rec,
+            console=self.console,
+            title=title,
+            shortlist=shortlist,
+            dokkandb=dokkandb or self.engine.dokkandb,
         )
 
     def _render_team_presentation(
-        self, rec: Any, title: str = "", shortlist: list[Any] | None = None
+        self,
+        rec: Any,
+        title: str = "",
+        shortlist: list[Any] | None = None,
+        dokkandb: Any | None = None,
     ) -> None:
-        self.render_team_presentation(rec, title=title, shortlist=shortlist)
+        self.render_team_presentation(rec, title=title, shortlist=shortlist, dokkandb=dokkandb)
 
     def handle_ai_interactive(self, args: list[str] | None = None) -> None:
-        """Interactive deterministic Team Builder & Endgame runner."""
+        """Interactive deterministic Team Builder & Tactical Advisor."""
         wizards.handle_ai_interactive(
             self.engine,
             self.console,
             args or [],
             on_partner=self._ai_find_partners,
             on_build=self._ai_build_team,
-            on_endgame=self.handle_ai_endgame_run,
             on_select_stage=self._select_challenge_boss_stage,
         )
 
@@ -582,26 +462,6 @@ class TerminalCLI:
             self.handle_challenge_interactive(cmd_args)
         elif cmd in ("scan-box", "box-scan", "scan"):
             self.handle_box_scan_interactive(cmd_args)
-        elif cmd in ("ai-run", "ai_run", "endgame", "ai-endgame"):
-            st = None
-            skip_s = False
-            for idx, a in enumerate(cmd_args):
-                if skip_s:
-                    skip_s = False
-                    continue
-                if a.lower() in ("--stage", "-s") and idx + 1 < len(cmd_args):
-                    st = cmd_args[idx + 1]
-                    skip_s = True
-                elif a.lower().startswith(("--stage=", "-s=")):
-                    st = a.split("=", 1)[1]
-                elif not a.startswith("-"):
-                    st = a
-                    break
-            endgame_kwargs: dict[str, Any] = {
-                "dry_run": "--dry-run" in cmd_args or "-d" in cmd_args,
-                "force_solve": any(a in cmd_args for a in ("--force-solve", "--force", "-f")),
-            }
-            self.handle_ai_endgame_run(st, **endgame_kwargs)
         else:
             return False
         return True
