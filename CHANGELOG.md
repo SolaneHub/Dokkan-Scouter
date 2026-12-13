@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v4.6.0] - 2026-12-13
+
+### Breaking & Architecture
+- **Endgame Runner, Team Formation & `ai_memory.json` Removal (`ai.endgame`, `automation.endgame`, `automation.team_formation`, `core.storage.memory`, `core.bot_engine`, `ui.*`)**: removed the automated endgame runner, automatic team formation, and `ai_memory.json` persistence, streamlining the codebase to a 5-layer `ai/` hierarchy (`models -> parsers -> catalogs -> combat -> solver`).
+
+### AI Solver & Parsers
+- **Event Restrictions & Generalized Combat/Solver Mechanics (`ai.models.stage_rules`, `ai.parsers.event_restrictions_parser`, `ai.combat.*`, `ai.solver.*`, `integrations.dokkandb.*`)**: added structured stage rules and event restrictions parsing from DokkanDB stage data, alongside generalized passive/skill parsing, rotation/stats engine updates, damage simulation, gimmick rules, scoring profiles, and mission solver improvements.
+
+### CI/CD, Testing & Docs
+- **Test Suite, AST Invariants & Architecture Diagram (`tests/`, `AGENTS.md`, `tools/generate_diagrams.py`, `docs/architecture_pipeline.svg`)**: removed obsolete endgame tests, added unit tests for event restrictions and generalized mechanics, aligned architectural invariants to the 5-layer `ai/` DAG, and regenerated `docs/architecture_pipeline.svg`.
+
 ## [v4.5.0] - 2026-12-12
 
 ### Architecture & Consolidation
