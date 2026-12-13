@@ -115,6 +115,11 @@ class PassiveTags:
     enemy_conditional_dr: int = 0
     enemy_conditional_guard: bool = False
     enemy_conditional_dodge: int = 0
+    has_sa_nullification: bool = False
+    has_counter: bool = False
+    has_passive_revive: bool = False
+    ally_granted_dr: int = 0
+    ally_granted_guard: bool = False
     team_conditional_buffs: list[TeamConditionalBuff] = field(
         default_factory=list[TeamConditionalBuff]
     )
@@ -154,6 +159,22 @@ class PassiveTags:
     @classmethod
     def from_snapshot(cls, snap: ParsedPassiveSnapshot) -> PassiveTags:
         """Builds PassiveTags from a ParsedPassiveSnapshot."""
+        mech = getattr(snap, "mechanics", None)
+        sa_null = bool(
+            getattr(snap, "has_sa_nullification", False)
+            or (mech is not None and (mech.has_sa_nullify or mech.has_ki_blast_absorb))
+        )
+        counter = bool(
+            getattr(snap, "has_counter", False) or (mech is not None and mech.has_counter)
+        )
+        passive_revive = bool(
+            getattr(snap, "has_passive_revive", False) or getattr(snap, "has_revive", False)
+        )
+        ally_dr = int(
+            getattr(snap, "ally_granted_dr", 0)
+            or (mech.ally_support_dr_pct if mech is not None else 0)
+        )
+        ally_guard = bool(getattr(snap, "ally_granted_guard", False))
         overrides: dict[str, Any] = {
             "dr_base_percent": snap.dr_base_for_tags,
             "permanent_dr_percent": snap.pre_hit_dr,
@@ -169,6 +190,11 @@ class PassiveTags:
             "enemy_conditional_categories": list(snap.enemy_conditional_categories),
             "enemy_conditional_classes": list(snap.enemy_conditional_classes),
             "team_conditional_buffs": team_buffs_from_parsed(snap.team_conditional_buffs),
+            "has_sa_nullification": sa_null,
+            "has_counter": counter,
+            "has_passive_revive": passive_revive,
+            "ally_granted_dr": ally_dr,
+            "ally_granted_guard": ally_guard,
         }
         return cls(
             **{
@@ -285,7 +311,34 @@ class LeaderSkillSpec:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class EntranceClause:
+    """Single OR-disjunction clause for an Entrance Animation activation condition."""
+
+    kind: str
+    categories: tuple[str, ...] = ()
+    min_count: int = 1
+    exclude_self: bool = False
+    ally_names: tuple[str, ...] = ()
+    excluded_names: tuple[str, ...] = ()
+    required_class: str = ""
+    all_allies_class: bool = False
+    hp_max_pct: int = 100
+    enemy_categories: tuple[str, ...] = ()
+    enemy_names: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class EntranceCondition:
+    """Parsed Entrance Animation activation condition (satisfied if any clause matches)."""
+
+    header: str = ""
+    clauses: tuple[EntranceClause, ...] = ()
+
+
 __all__ = [
+    "EntranceClause",
+    "EntranceCondition",
     "LeaderSkillSpec",
     "PassiveTags",
     "SATags",

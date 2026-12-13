@@ -18,6 +18,7 @@ from dokkan_scouter.ai.parsers.passive_parser import parse_leader_spec
 from dokkan_scouter.ai.solver.scoring import MIN_LEADER_BOOST_PCT, evaluate_card
 
 if TYPE_CHECKING:
+    from dokkan_scouter.ai.models.boss_models import StageRestrictions
     from dokkan_scouter.ai.models.card_models import DokkanCard
 
 logger = logging.getLogger(__name__)
@@ -113,6 +114,129 @@ def deduplicate_pool(candidate_pool: list[DokkanCard]) -> list[DokkanCard]:
             f"Need at least 6 distinct cards in candidate pool, found {len(unique_pool)}"
         )
     return unique_pool
+
+
+def _build_card_id_lookup(card_ids: list[int]) -> tuple[set[int], set[int]]:
+    """Returns `(exact_ids, family_ids)` where `family_id = cid // 10` (pre/post Z-awaken pair)."""
+    exact = {int(cid) for cid in card_ids if cid and int(cid) > 0}
+    families = {cid // 10 for cid in exact if cid >= 10}
+    return exact, families
+
+
+def card_matches_restriction_ids(
+    card: DokkanCard, exact_ids: set[int], family_ids: set[int]
+) -> bool:
+    """Checks whether `card` matches an ID restriction set by exact ID, canonical ID, or Z-awaken family."""
+    cid = int(card.id)
+    canon = int(card.canonical_identity)
+    if cid in exact_ids or canon in exact_ids:
+        return True
+    return (cid >= 10 and (cid // 10) in family_ids) or (
+        canon >= 10 and (canon // 10) in family_ids
+    )
+
+
+def is_card_allowed_by_restrictions(
+    card: DokkanCard,
+    restrictions: StageRestrictions | None,
+) -> tuple[bool, str | None]:
+    """Evaluates whether `card` satisfies all active event/stage team-formation restrictions."""
+    if restrictions is None or restrictions.is_empty:
+        return True, None
+
+    if restrictions.banned_card_ids:
+        banned_exact, banned_families = _build_card_id_lookup(restrictions.banned_card_ids)
+        if card_matches_restriction_ids(card, banned_exact, banned_families):
+            return False, "banned by event restrictions"
+
+    explicitly_allowed = False
+    if restrictions.required_card_ids:
+        req_exact, req_families = _build_card_id_lookup(restrictions.required_card_ids)
+        if card_matches_restriction_ids(card, req_exact, req_families):
+            explicitly_allowed = True
+
+    if restrictions.allowed_card_ids:
+        allow_exact, allow_families = _build_card_id_lookup(restrictions.allowed_card_ids)
+        if card_matches_restriction_ids(card, allow_exact, allow_families):
+            explicitly_allowed = True
+        elif not explicitly_allowed:
+            return False, "not in event eligible character whitelist"
+
+    if restrictions.f2p_only and not card.is_f2p and not explicitly_allowed:
+        return False, "not a F2P / event-recruited character"
+
+    if restrictions.eza_only and not (card.is_eza or card.is_seza or card.has_eza):
+        return False, "not Extreme Z-Awakened (EZA/SEZA)"
+
+    if restrictions.required_class:
+        req_cls = restrictions.required_class.strip().lower()
+        if card.card_class.strip().lower() != req_cls:
+            return False, f"requires {restrictions.required_class} Class"
+
+    if restrictions.required_element is not None:
+        req_el = restrictions.required_element
+        if req_el >= 10:
+            if card.element != req_el:
+                return False, f"requires element {req_el}"
+        elif (card.element % 10) != req_el:
+            return False, f"requires base type {req_el}"
+
+    if restrictions.required_categories:
+        card_cats = {c.strip().lower() for c in card.categories}
+        req_cats = {c.strip().lower() for c in restrictions.required_categories}
+        if not (card_cats & req_cats):
+            return (
+                False,
+                f"missing required category ({', '.join(restrictions.required_categories)})",
+            )
+
+    if restrictions.allowed_rarities and card.rarity not in restrictions.allowed_rarities:
+        return False, f"rarity {card.rarity} not allowed"
+
+    return True, None
+
+
+def apply_stage_restriction_filters(
+    unique_pool: list[DokkanCard],
+    restrictions: StageRestrictions | None,
+    logs: list[str],
+    *,
+    is_friend_pool: bool = False,
+) -> list[DokkanCard]:
+    """Filters candidate or friend pool against active event/stage `StageRestrictions`."""
+    if restrictions is None or restrictions.is_empty:
+        return unique_pool
+
+    label = "Friend pool" if is_friend_pool else "Candidate pool"
+    if not is_friend_pool:
+        logs.append(f"Stage Restrictions Active: {' | '.join(restrictions.describe())}")
+
+    filtered = [c for c in unique_pool if is_card_allowed_by_restrictions(c, restrictions)[0]]
+    removed = len(unique_pool) - len(filtered)
+    if removed > 0:
+        logs.append(
+            f"Event Restriction Filter ({label}): excluded {removed} ineligible card(s), {len(filtered)} remaining"
+        )
+
+    if not is_friend_pool:
+        if len(filtered) < 6:
+            summary = "; ".join(restrictions.describe())
+            raise ValueError(
+                f"Cannot build team under active event restrictions ({summary}): "
+                f"only {len(filtered)} eligible card(s) remain in candidate pool (need 6)."
+            )
+        if restrictions.required_card_ids:
+            for req_id in restrictions.required_card_ids:
+                req_exact, req_families = _build_card_id_lookup([req_id])
+                if not any(
+                    card_matches_restriction_ids(c, req_exact, req_families) for c in filtered
+                ):
+                    raise ValueError(
+                        f"Cannot build team under active event restrictions: "
+                        f"required character ID {req_id} is not present in candidate pool."
+                    )
+
+    return filtered
 
 
 def apply_mission_pre_filters(

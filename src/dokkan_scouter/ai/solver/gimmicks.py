@@ -22,6 +22,7 @@ from dokkan_scouter.ai.solver.gimmick_rules import (
     score_multi_enemy_and_rainbow,
     score_phase_matchups,
     score_slot_lock_gimmick,
+    score_stage_mechanics,
     score_team_and_transformation_synergy,
 )
 from dokkan_scouter.ai.solver.mechanics_scoring import (
@@ -65,6 +66,8 @@ class PhaseSnapshot:
     sa_seals: bool = False
     fixed_turn_damage: int = 0
     damage_negation_threshold: int = 0
+    has_aoe: bool = False
+    stuns_on_sa: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +89,7 @@ class StageContext:
     max_boss_sa: int
     max_stage_sa: int
     is_high_difficulty_stage: bool
+    mechanics: Any = None
 
 
 @dataclass(slots=True)
@@ -225,6 +229,8 @@ def build_stage_context(boss_stage: Any | None) -> StageContext | None:
                 sa_seals=bool(getattr(p, "sa_seals", False)),
                 fixed_turn_damage=int(getattr(p, "fixed_turn_damage", 0) or 0),
                 damage_negation_threshold=int(getattr(p, "damage_negation_threshold", 0) or 0),
+                has_aoe=bool(getattr(p, "has_aoe", False)),
+                stuns_on_sa=bool(getattr(p, "sa_stuns", False)),
             )
         )
 
@@ -250,6 +256,7 @@ def build_stage_context(boss_stage: Any | None) -> StageContext | None:
         max_boss_sa=max_boss_sa,
         max_stage_sa=max_stage_sa,
         is_high_difficulty_stage=is_high_diff,
+        mechanics=getattr(boss_stage, "mechanics", None),
     )
 
 
@@ -258,10 +265,11 @@ def resolve_enemy_cond(
     prof: DefenseProfile,
     ctx: StageContext,
     eval_cache: SolveEvalCache | None,
-) -> tuple[bool, int, bool, list[int]]:
+) -> tuple[bool, int, bool, int, list[int]]:
+    """Resolves enemy-conditional DR, Guard, and Dodge across all stage phases."""
     has_enemy_cond = prof.has_enemy_conditional_defense
     if not has_enemy_cond:
-        return False, 0, False, []
+        return False, 0, False, 0, []
     cached = eval_cache.enemy_cond_by_id.get(id(card)) if eval_cache is not None else None
     if cached is not None:
         matched, failing = cached
@@ -271,7 +279,8 @@ def resolve_enemy_cond(
             eval_cache.enemy_cond_by_id[id(card)] = (matched, failing)
     cond_dr = prof.enemy_conditional_dr if matched else 0
     cond_guard = prof.enemy_conditional_guard if matched else False
-    return matched, cond_dr, cond_guard, failing
+    cond_dodge = prof.enemy_conditional_dodge if matched else 0
+    return matched, cond_dr, cond_guard, cond_dodge, failing
 
 
 def evaluate_boss_gimmicks(
@@ -288,12 +297,21 @@ def evaluate_boss_gimmicks(
 
     ctx = stage_ctx if stage_ctx is not None else build_stage_context(boss_stage)
     if ctx is None:
-        return 0.0, [], []
+        stage_mech = getattr(boss_stage, "mechanics", None) if boss_stage is not None else None
+        if stage_mech is None or not getattr(stage_mech, "has_active_mechanics", False):
+            return 0.0, [], []
+        prof_only = get_defense_profile(card)
+        m_counters: list[str] = []
+        m_penalties: list[str] = []
+        m_delta = score_stage_mechanics(card, prof_only, stage_mech, m_counters, m_penalties)
+        if eval_cache is not None:
+            eval_cache.gimmicks_by_id[id(card)] = (m_delta, list(m_counters), list(m_penalties))
+        return m_delta, m_counters, m_penalties
 
     prof = get_defense_profile(card)
     has_passive_txt = bool((card.passive_skill or "").strip())
     has_enemy_cond = prof.has_enemy_conditional_defense
-    enemy_cond_matched, cond_dr, cond_guard, failing_phases = resolve_enemy_cond(
+    enemy_cond_matched, cond_dr, cond_guard, cond_dodge, failing_phases = resolve_enemy_cond(
         card, prof, ctx, eval_cache
     )
 
@@ -338,11 +356,19 @@ def evaluate_boss_gimmicks(
     delta += score_enemy_conditional_gimmick(
         prof, has_enemy_cond, enemy_cond_matched, failing_phases, counters, penalties
     )
+    if cond_dodge > 0 and not ctx.cancels_dodge_any:
+        dodge_bonus = min(15.0, cond_dodge * 0.15)
+        delta += dodge_bonus
+        counters.append(
+            f"Enemy-Conditional Dodge ({cond_dodge}%) active across all phases (+{dodge_bonus:.1f})"
+        )
 
     gen_delta, gen_counters, gen_penalties = score_generalized_mechanics(prof, ctx)
     delta += gen_delta
     counters.extend(gen_counters)
     penalties.extend(gen_penalties)
+
+    delta += score_stage_mechanics(card, prof, ctx.mechanics, counters, penalties)
 
     if eval_cache is not None:
         eval_cache.gimmicks_by_id[id(card)] = (delta, list(counters), list(penalties))

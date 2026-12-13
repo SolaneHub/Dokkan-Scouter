@@ -27,6 +27,11 @@ if TYPE_CHECKING:
     from dokkan_scouter.ai.models.card_models import DefenseProfile, DokkanCard
 
 
+_CONSERVATIVE_ORB_SPHERES: float = 4.0
+_HP_HEALTHY_DMG_THRESHOLD: int = 350_000
+_PASSIVE_REVIVE_SA_CAP: int = 650_000
+
+
 def _resolve_base_defenses(
     card: DokkanCard,
     prof: DefenseProfile,
@@ -122,9 +127,21 @@ def _resolve_base_defenses(
     if struct_prof is not None and team_def:
         post_def_val = apply_team_def_multiplier(post_def_val, prof, team_def)
     base_dodge = max(prof.dodge_chance_percent, team_dodge)
+    pre_orb_sot_def = est_sot_def
     base_pre_hit_dr, base_pass_guard, est_sot_def = apply_self_orb_changer_credit(
         card, prof, base_pre_hit_dr, base_pass_guard, est_sot_def
     )
+    if struct_prof is not None:
+        if struct_prof.orb_dr_per_sphere > 0:
+            orb_dr = round(struct_prof.orb_dr_per_sphere * _CONSERVATIVE_ORB_SPHERES)
+            base_pre_hit_dr = min(100, max(base_pre_hit_dr, round(struct_prof.pre_hit_dr) + orb_dr))
+            post_dr_val = min(100, max(post_dr_val, round(struct_prof.post_attack_dr) + orb_dr))
+        if struct_prof.orb_def_per_sphere > 0:
+            orb_def_mult = (
+                1.0 + (struct_prof.orb_def_per_sphere * _CONSERVATIVE_ORB_SPHERES) / 100.0
+            )
+            est_sot_def = int(pre_orb_sot_def * orb_def_mult)
+            post_def_val = int(post_def_val * orb_def_mult)
 
     pre_hit_dr = base_pre_hit_dr
     has_pass_guard = base_pass_guard
@@ -135,6 +152,7 @@ def _resolve_base_defenses(
     if enemy_cond_matched:
         pre_hit_dr = max(pre_hit_dr, prof.enemy_conditional_dr)
         post_dr_val = max(post_dr_val, prof.enemy_conditional_dr)
+        base_dodge = max(base_dodge, prof.enemy_conditional_dodge)
         if prof.enemy_conditional_guard:
             has_pass_guard = True
             post_guard_val = True
@@ -202,6 +220,7 @@ def _resolve_phase_effective_stats(
     form_profiles: dict[int, StructuredDefenseProfile] | None,
     card_mech: StructuredCardMechanics | None,
     selected_team: Sequence[DokkanCard] | None,
+    hp_healthy: bool = True,
 ) -> tuple[int, int, bool, int, int, int, int, int, bool, bool, float, int, int]:
     """Resolves phase-specific matchup, dodge, and effective pre/post-attack defenses."""
     active_elem, trans_guard, trans_dr = card.element, False, 0
@@ -245,17 +264,28 @@ def _resolve_phase_effective_stats(
     )
     if struct_prof is not None:
         turn_horizon = (p_idx + 1) * 2
+        eff_turn = 1 if p_idx == 0 else turn_horizon
         p_dr = max(p_dr, round(struct_prof.pre_hit_dr))
+        if struct_prof.prob_dr > 0 and struct_prof.prob_dr_chance >= 70.0:
+            p_dr = max(p_dr, round(struct_prof.prob_dr * struct_prof.prob_dr_chance / 100.0))
+        if struct_prof.per_attack_dr_step > 0:
+            buildup_dr = struct_prof.per_attack_dr_step * (p_idx + 1)
+            if struct_prof.per_attack_dr_cap > 0:
+                buildup_dr = min(struct_prof.per_attack_dr_cap, buildup_dr)
+            p_dr = min(100, p_dr + round(buildup_dr))
         if struct_prof.pre_hit_guard:
             p_guard = True
-        if struct_prof.temp_dr_turns > 0 and turn_horizon <= struct_prof.temp_dr_turns:
+        if struct_prof.temp_dr_turns > 0 and eff_turn <= struct_prof.temp_dr_turns:
             p_dr = max(p_dr, round(struct_prof.temp_pre_hit_dr))
         if (
             struct_prof.temp_guard_turns > 0
-            and turn_horizon <= struct_prof.temp_guard_turns
+            and eff_turn <= struct_prof.temp_guard_turns
             and struct_prof.temp_pre_hit_guard
         ):
             p_guard = True
+        p_dodge = max(p_dodge, round(struct_prof.dodge_chance))
+        if struct_prof.temp_dodge_turns > 0 and eff_turn <= struct_prof.temp_dodge_turns:
+            p_dodge = max(p_dodge, round(struct_prof.temp_dodge_chance))
     p_matchup, p_s_vs_e = get_phase_matchup_and_class(active_elem, card.card_class, ps.phase)
     if rev_active and best_trans is not None:
         b_elem = best_trans.element or card.element
@@ -284,7 +314,17 @@ def _resolve_phase_effective_stats(
             b_snap = parse_passive_snapshot(best_trans.passive_skill_text)
             b_guard = b_guard or bool(b_snap.pre_hit_guard or b_snap.is_guard_unconditional)
             b_dr = max(b_dr, int(b_snap.permanent_dr))
-        b_def = apply_team_def_multiplier(est_sot_def, prof, b_tdef) if b_tdef else est_sot_def
+        b_fid = int(getattr(best_trans, "form_id", 0) or 0)
+        b_fprof = form_profiles.get(b_fid) if (form_profiles and b_fid > 0) else None
+        if b_fprof is not None:
+            b_dr = max(b_dr, round(b_fprof.pre_hit_dr))
+            b_guard = b_guard or bool(b_fprof.pre_hit_guard)
+        b_base_def = (
+            int(b_fprof.pre_attack_def)
+            if (b_fprof is not None and b_fprof.pre_attack_def > 0)
+            else est_sot_def
+        )
+        b_def = apply_team_def_multiplier(b_base_def, prof, b_tdef) if b_tdef else b_base_def
         b_matchup, _ = get_phase_matchup_and_class(b_elem, card.card_class, ps.phase)
         a_sa_est = calculate_damage_taken(
             enemy_atk=ps.sa_atk,
@@ -311,7 +351,16 @@ def _resolve_phase_effective_stats(
         )
         if eff_b_sa_est < a_sa_est:
             p_dr, p_guard, p_matchup, p_dodge = b_dr, b_guard, b_matchup, b_dodge
-            est_sot_def = max(est_sot_def, b_def)
+            est_sot_def = (
+                b_def
+                if (b_fprof is not None and b_fprof.pre_attack_def > 0)
+                else max(est_sot_def, b_def)
+            )
+            if b_fprof is not None and b_fprof.post_attack_def > 0:
+                post_def_val = int(b_fprof.post_attack_def)
+                post_dr_val = max(post_dr_val, round(b_fprof.post_attack_dr))
+                post_guard_val = post_guard_val or bool(b_fprof.post_attack_guard)
+                sa_def_raise = float(b_fprof.sa_def_raise_pct)
             if ps.is_final and is_final_present:
                 final_matchup = b_matchup
 
@@ -367,6 +416,39 @@ def _resolve_phase_effective_stats(
                 eff_post_guard = f_guard or bool(fprof.post_attack_guard)
                 eff_sa_raise = float(fprof.sa_def_raise_pct)
 
+    if struct_prof is not None and hp_healthy:
+        if struct_prof.hp_cond_def_pct > 0:
+            hp_mult = 1.0 + struct_prof.hp_cond_def_pct / 100.0
+            eff_pre_def = int(eff_pre_def * hp_mult)
+            eff_post_def = int(eff_post_def * hp_mult)
+        if struct_prof.hp_cond_dr > 0:
+            hp_dr = round(struct_prof.hp_cond_dr)
+            eff_pre_dr = min(100, eff_pre_dr + hp_dr)
+            eff_post_dr = min(100, eff_post_dr + hp_dr)
+        if struct_prof.hp_cond_guard:
+            eff_pre_guard = True
+            eff_post_guard = True
+
+    if (
+        card_mech is not None
+        and card_mech.domain is not None
+        and card_mech.domain.ally_def_boost_pct > 0
+    ):
+        aff = card_mech.domain.affected_ally_class
+        class_ok = (
+            not aff
+            or aff == "All"
+            or (aff == "Super" and card.is_super)
+            or (aff == "Extreme" and card.is_extreme)
+        )
+        dom_start = max(1, card_mech.active.min_turn) if card_mech.active is not None else 1
+        dom_end = dom_start + max(1, card_mech.domain.duration_turns) - 1
+        eff_dom_turn = 1 if p_idx == 0 else (p_idx + 1) * 2
+        if class_ok and dom_start <= eff_dom_turn <= dom_end:
+            dom_mult = 1.0 + card_mech.domain.ally_def_boost_pct / 100.0
+            eff_pre_def = int(eff_pre_def * dom_mult)
+            eff_post_def = int(eff_post_def * dom_mult)
+
     return (
         final_matchup,
         p_matchup,
@@ -418,9 +500,17 @@ def _evaluate_single_phase_damage(
         prof.has_on_hit_guard
         or (struct_prof is not None and not struct_prof.pre_hit_guard and post_sp_guard)
     )
+    if ps.sa_seals and eff_sa_raise > 0.0:
+        eff_post_def = max(eff_pre_def, int(eff_post_def / (1.0 + eff_sa_raise / 100.0)))
+        eff_sa_raise = 0.0
+
     hit2_dr = max(base_pre_hit_dr, trans_dr, post_sp_dr, prof.post_attack_dr_percent, team_dr)
     if is_post_sa_slot:
-        sa_mult = 2.0 if (prof.raises_def_on_sa or prof.has_stacking_def) else 1.0
+        sa_mult = (
+            1.0
+            if ps.sa_seals
+            else (2.0 if (prof.raises_def_on_sa or prof.has_stacking_def) else 1.0)
+        )
         eff_def = max(eff_post_def, int(eff_pre_def * sa_mult))
         eff_dr = (
             hit2_dr
@@ -430,6 +520,14 @@ def _evaluate_single_phase_damage(
         eff_guard = eff_pre_guard or eff_post_guard or post_sp_guard or team_guard
     else:
         eff_def, eff_dr, eff_guard = eff_pre_def, eff_pre_dr, eff_pre_guard
+
+    if not is_post_sa_slot and struct_prof is not None:
+        if struct_prof.slot1_dr > 0:
+            eff_pre_dr = min(100, eff_pre_dr + round(struct_prof.slot1_dr))
+        if struct_prof.slot1_guard:
+            eff_pre_guard = True
+        if struct_prof.slot1_def_pct > 0:
+            eff_pre_def = int(eff_pre_def * (1.0 + struct_prof.slot1_def_pct / 100.0))
 
     pre_sa_dmg = 0
     p_post_sa_dmg = 0
@@ -503,7 +601,12 @@ def _evaluate_single_phase_damage(
             phase_masked_vuln = True
 
     p_norm_dmg = -1
-    if ctx.max_stage_sa >= 1_800_000 and ps.normal_atk > 0 and eff_pre_dr <= 55 and p_dodge < 70:
+    if (
+        ctx.max_stage_sa >= 1_800_000
+        and ps.normal_atk > 0
+        and eff_pre_dr <= 55
+        and (p_dodge < 70 or ps.phase.cancels_dodge)
+    ):
         p_norm_dmg = calculate_damage_taken(
             enemy_atk=ps.normal_atk,
             type_matchup=p_matchup,
@@ -572,6 +675,20 @@ def simulate_damage_across_phases(
     worst_sa_guard, worst_sa_dr, worst_norm_dr = has_pass_guard, pre_hit_dr, pre_hit_dr
     masked_nat_vuln = False
 
+    has_perm_stack = bool(
+        prof.has_stacking_def or (card.base_form is not None and card.base_form.sa_tags.stacks_def)
+    )
+    bt = card.base_form.passive_tags if (card.base_form and card.base_form.passive_tags) else None
+    has_sa_null = bool(
+        (bt is not None and bt.has_sa_nullification)
+        or prof.mechanics.has_sa_nullify
+        or prof.mechanics.has_ki_blast_absorb
+    )
+    has_counter = bool((bt is not None and bt.has_counter) or prof.mechanics.has_counter)
+    has_passive_revive = bool((bt is not None and bt.has_passive_revive) or prof.has_revive)
+    sa_mit_mult = 0.50 if has_sa_null else (0.65 if has_counter else 1.0)
+    prior_stacks = 0.0
+
     if ctx is not None:
         final_ps = ctx.phases[-1]
         is_final_present = not final_ps.is_rainbow
@@ -579,6 +696,10 @@ def simulate_damage_across_phases(
             card.element, card.card_class, final_ps.phase
         )
         for p_idx, ps in enumerate(ctx.phases):
+            is_new_battle = bool(getattr(ps.phase, "is_new_battle", False))
+            if p_idx > 0 and is_new_battle:
+                prior_stacks = 0.0
+            hp_healthy = p_idx == 0 or is_new_battle or worst_sa_dmg < _HP_HEALTHY_DMG_THRESHOLD
             (
                 final_matchup,
                 p_matchup,
@@ -616,7 +737,13 @@ def simulate_damage_across_phases(
                 form_profiles,
                 card_mech,
                 selected_team,
+                hp_healthy=hp_healthy,
             )
+            if has_perm_stack and prior_stacks > 0.0 and eff_pre_def > 0:
+                stack_rate = (eff_sa_raise / 100.0) if eff_sa_raise > 0.0 else 0.30
+                stack_bonus = int(eff_pre_def * prior_stacks * stack_rate)
+                eff_pre_def += stack_bonus
+                eff_post_def += stack_bonus
             (
                 pre_sa_dmg,
                 p_post_sa_dmg,
@@ -646,7 +773,19 @@ def simulate_damage_across_phases(
                 eff_post_guard,
                 eff_sa_raise,
             )
+            if has_perm_stack and not ps.sa_seals:
+                phase_hp = int(getattr(ps.phase, "hp", 0) or 0)
+                base_sas = (
+                    1.5 if phase_hp >= 120_000_000 else (1.2 if phase_hp >= 70_000_000 else 1.0)
+                )
+                if prof.has_additionals_or_crit:
+                    base_sas += 0.35
+                prior_stacks += min(2.0, base_sas)
             if ps.sa_atk > 0:
+                if sa_mit_mult < 1.0:
+                    pre_sa_dmg = int(pre_sa_dmg * sa_mit_mult)
+                    p_post_sa_dmg = int(p_post_sa_dmg * sa_mit_mult)
+                    p_sa_dmg = int(p_sa_dmg * sa_mit_mult)
                 pre_sa_worst_dmg = max(pre_sa_worst_dmg, pre_sa_dmg)
                 if phase_masked_vuln:
                     masked_nat_vuln = True
@@ -662,6 +801,12 @@ def simulate_damage_across_phases(
                 worst_norm_dmg = p_norm_dmg
                 worst_norm_phase = ps.phase_num
                 worst_norm_dr = eff_pre_dr
+
+    if has_passive_revive:
+        worst_sa_dmg = min(worst_sa_dmg, _PASSIVE_REVIVE_SA_CAP)
+        if worst_post_sa_dmg is not None:
+            worst_post_sa_dmg = min(worst_post_sa_dmg, _PASSIVE_REVIVE_SA_CAP)
+        pre_sa_worst_dmg = min(pre_sa_worst_dmg, _PASSIVE_REVIVE_SA_CAP)
 
     return (
         worst_sa_dmg,

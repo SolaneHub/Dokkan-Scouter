@@ -44,8 +44,11 @@ from dokkan_scouter.ai.solver.leader_selection import (
 from dokkan_scouter.ai.solver.pool import (
     DokkanDBSolverProtocol,
     apply_mission_pre_filters,
+    apply_stage_restriction_filters,
+    card_matches_restriction_ids,
     deduplicate_pool,
     enrich_leader_specs,
+    is_card_allowed_by_restrictions,
 )
 from dokkan_scouter.ai.solver.scoring import (
     MIN_LEADER_BOOST_PCT,
@@ -294,8 +297,41 @@ class DokkanConstraintSolver:
                 if eval_cache.base_name(c) not in current_names
                 and c.canonical_identity not in current_canons
             ]
-            if len(non_dup) >= slots_left:
+            stage_restrictions = boss_stage.restrictions if boss_stage is not None else None
+            strict_no_same_name = bool(
+                stage_restrictions is not None and stage_restrictions.no_same_name
+            )
+            if strict_no_same_name:
+                if not non_dup:
+                    raise ValueError(
+                        "Cannot satisfy event 'no same-name characters' restriction with remaining candidates."
+                    )
                 candidate_subset = non_dup
+            elif len(non_dup) >= slots_left:
+                candidate_subset = non_dup
+
+            if stage_restrictions is not None and stage_restrictions.required_card_ids:
+                missing_req_ids: list[int] = []
+                for req_id in stage_restrictions.required_card_ids:
+                    req_exact: set[int] = {int(req_id)}
+                    req_fams: set[int] = {int(req_id) // 10} if int(req_id) >= 10 else set()
+                    if not any(
+                        card_matches_restriction_ids(tc, req_exact, req_fams) for tc in team_cards
+                    ):
+                        missing_req_ids.append(int(req_id))
+                if missing_req_ids and slots_left <= len(missing_req_ids):
+                    req_exact_all: set[int] = set(missing_req_ids)
+                    req_fams_all: set[int] = {rid // 10 for rid in missing_req_ids if rid >= 10}
+                    req_cands: list[DokkanCard] = [
+                        c
+                        for c in candidate_subset
+                        if card_matches_restriction_ids(c, req_exact_all, req_fams_all)
+                    ]
+                    if req_cands:
+                        candidate_subset = req_cands
+                        logs.append(
+                            f"Enforced slot for event-required character(s): {missing_req_ids}"
+                        )
 
             if mission_batch is not None:
                 for req_count, cat_name in getattr(mission_batch, "required_categories", []):
@@ -318,6 +354,24 @@ class DokkanConstraintSolver:
                             candidate_subset = cat_cands
                             logs.append(
                                 f"Enforced slot for mission Category '{cat_name}' (Current: {current_cnt}/{req_count})"
+                            )
+
+                for req_count, char_name in getattr(mission_batch, "required_characters", []):
+                    char_lower = str(char_name).strip().lower()
+                    current_cnt = sum(
+                        1 for tc in team_cards if char_lower in (tc.name or "").strip().lower()
+                    )
+                    deficit = int(req_count) - current_cnt
+                    if deficit > 0 and slots_left <= deficit:
+                        char_cands: list[DokkanCard] = [
+                            c
+                            for c in candidate_subset
+                            if char_lower in (c.name or "").strip().lower()
+                        ]
+                        if char_cands:
+                            candidate_subset = char_cands
+                            logs.append(
+                                f"Enforced slot for mission Character '{char_name}' (Current: {current_cnt}/{req_count})"
                             )
 
                 if getattr(mission_batch, "requires_rainbow", False):
@@ -348,6 +402,54 @@ class DokkanConstraintSolver:
                     logs.append(
                         f"Warning: Candidate pool lacks sufficient base slot 1 viable units (target: {MIN_SLOT1_REQUIRED})."
                     )
+
+            stage_mech = boss_stage.mechanics if boss_stage is not None else None
+            need_rb_orb = bool(
+                stage_mech is not None
+                and stage_mech.requires_rainbow_ki
+                and not any(c.has_rainbow_orb_changing for c in current_roster)
+            )
+            need_any_orb = bool(
+                stage_mech is not None
+                and stage_mech.requires_ki_spheres
+                and not any(
+                    c.has_orb_changing or c.has_rainbow_orb_changing for c in current_roster
+                )
+            )
+            need_counter_names: list[str] = []
+            if stage_mech is not None and stage_mech.counter_character_names:
+                c_lows = [cn.strip().lower() for cn in stage_mech.counter_character_names if cn]
+                if not any(
+                    any(cn in (c.name or "").strip().lower() for cn in c_lows)
+                    for c in current_roster
+                ):
+                    need_counter_names = c_lows
+
+            # On the final flex slot, hard-enforce missing critical stage-mechanic counters if available
+            if slots_left == 1:
+                if need_counter_names:
+                    ctr_cands = [
+                        c
+                        for c in candidate_subset
+                        if any(cn in (c.name or "").strip().lower() for cn in need_counter_names)
+                    ]
+                    if ctr_cands:
+                        candidate_subset = ctr_cands
+                        logs.append("Enforced final slot for stage counter character")
+                elif need_rb_orb:
+                    rb_orb_cands = [c for c in candidate_subset if c.has_rainbow_orb_changing]
+                    if rb_orb_cands:
+                        candidate_subset = rb_orb_cands
+                        logs.append("Enforced final slot for Rainbow Orb Changer mechanic")
+                elif need_any_orb:
+                    orb_cands = [
+                        c
+                        for c in candidate_subset
+                        if c.has_orb_changing or c.has_rainbow_orb_changing
+                    ]
+                    if orb_cands:
+                        candidate_subset = orb_cands
+                        logs.append("Enforced final slot for Orb Changer mechanic")
 
             curr_types: set[int] = (
                 {tc.element % 10 for tc in team_cards}
@@ -401,6 +503,24 @@ class DokkanConstraintSolver:
                             c_cat.strip().lower() == c_lower for c_cat in cand.categories
                         ):
                             ev.score += 20.0
+                    for req_count, char_name in getattr(mission_batch, "required_characters", []):
+                        char_lower = str(char_name).strip().lower()
+                        current_cnt = sum(
+                            1 for tc in team_cards if char_lower in (tc.name or "").strip().lower()
+                        )
+                        if (
+                            current_cnt < int(req_count)
+                            and char_lower in (cand.name or "").strip().lower()
+                        ):
+                            ev.score += 25.0
+                if need_counter_names and any(
+                    cn in (cand.name or "").strip().lower() for cn in need_counter_names
+                ):
+                    ev.score += 55.0
+                if need_rb_orb and cand.has_rainbow_orb_changing:
+                    ev.score += 50.0
+                elif need_any_orb and (cand.has_orb_changing or cand.has_rainbow_orb_changing):
+                    ev.score += 35.0
                 scored_cands.append((cand, ev))
 
             scored_cands.sort(key=lambda item: item[1].score, reverse=True)
@@ -462,10 +582,21 @@ class DokkanConstraintSolver:
         """Synthesizes the optimal 6-card owned team + Friend Leader for `boss_stage`."""
         logs: list[str] = []
         raw_deduped = deduplicate_pool(candidate_pool)
-        unique_pool = apply_mission_pre_filters(raw_deduped, mission_batch, logs)
-        eff_friend_pool = (
+        stage_restrictions = getattr(boss_stage, "restrictions", None) if boss_stage else None
+        stage_filtered = apply_stage_restriction_filters(raw_deduped, stage_restrictions, logs)
+        unique_pool = apply_mission_pre_filters(stage_filtered, mission_batch, logs)
+        raw_friend_pool = (
             deduplicate_pool(list(friend_pool)) if friend_pool is not None else raw_deduped
         )
+        eff_friend_pool = (
+            apply_stage_restriction_filters(
+                raw_friend_pool, stage_restrictions, logs, is_friend_pool=True
+            )
+            if stage_restrictions is not None and stage_restrictions.has_active_rules
+            else raw_friend_pool
+        )
+        if not eff_friend_pool:
+            eff_friend_pool = list(unique_pool)
         category_leaders_by_cat = enrich_leader_specs(unique_pool, mission_batch, self.dokkandb)
         if friend_pool is not None:
             enrich_leader_specs(eff_friend_pool, None, self.dokkandb)
@@ -489,6 +620,13 @@ class DokkanConstraintSolver:
             )
         else:
             leader = forced_leader
+            allowed_leader, deny_reason = is_card_allowed_by_restrictions(
+                leader, stage_restrictions
+            )
+            if not allowed_leader:
+                raise ValueError(
+                    f"Forced leader {leader.full_name} violates active event restrictions ({deny_reason})."
+                )
             if leader.leader_spec is None and leader.leader_skill:
                 leader.leader_spec = parse_leader_spec(leader.leader_skill)
             if (
@@ -512,6 +650,18 @@ class DokkanConstraintSolver:
                 *compute_combined_lead_boost(c, leader, friend_leader, eval_cache=eval_cache)[:2]
             )
         ]
+        if stage_restrictions is not None and stage_restrictions.required_card_ids:
+            req_exact = {int(rid) for rid in stage_restrictions.required_card_ids}
+            req_fams = {rid // 10 for rid in req_exact if rid >= 10}
+            covered_ids = {c.id for c in covered_cards}
+            for cand in unique_pool:
+                if (
+                    cand.id != leader.id
+                    and cand.id not in covered_ids
+                    and card_matches_restriction_ids(cand, req_exact, req_fams)
+                ):
+                    covered_cards.append(cand)
+                    covered_ids.add(cand.id)
         if len(covered_cards) < 5:
             raise ValueError(
                 f"Leader {leader.full_name} + Friend {friend_leader.full_name} cannot form a valid team: only {len(covered_cards)} units meet >= 340% combined coverage (min >= 150%)."

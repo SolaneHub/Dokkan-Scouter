@@ -90,10 +90,35 @@ class StructuredDefenseProfile:
     sa_def_raise_pct: float = 0.0
     temp_pre_hit_dr: float = 0.0
     temp_pre_hit_guard: bool = False
+    slot1_def_pct: float = 0.0
+    slot1_dr: float = 0.0
+    slot1_guard: bool = False
+    slot1_dodge: float = 0.0
+    per_attack_dr_step: float = 0.0
+    per_attack_dr_cap: float = 0.0
+    temp_dodge_turns: int = 0
+    temp_dodge_chance: float = 0.0
+    incoming_support_def_pct: float = 0.0
+    orb_def_per_sphere: float = 0.0
+    orb_dr_per_sphere: float = 0.0
+    orb_dodge_per_sphere: float = 0.0
+    hp_cond_def_pct: float = 0.0
+    hp_cond_dr: float = 0.0
+    hp_cond_guard: bool = False
+    prob_dodge_chance: float = 0.0
+    prob_dr: float = 0.0
+    prob_dr_chance: float = 0.0
+    has_survive_ko: bool = False
 
 
-def is_unconditional_or_entrance(row: dict[str, Any]) -> bool:
+def is_unconditional_or_entrance(
+    row: dict[str, Any],
+    *,
+    entrance_active: bool = True,
+) -> bool:
     """Return True if row is unconditional or an Entrance-turn (causality_type=34) buff."""
+    if not entrance_active and safe_int(row.get("is_once"), 0) == 1:
+        return False
     causality_rows = cast("list[dict[str, Any]]", row.get("causality_rows") or [])
     if not causality_rows:
         return True
@@ -104,10 +129,8 @@ def is_unconditional_or_entrance(row: dict[str, Any]) -> bool:
     return all(safe_int(c.get("causality_type"), -1) == 34 for c in causality_rows)
 
 
-def is_phase2_attack_eligible(row: dict[str, Any]) -> bool:
-    """Return True if a Phase 2 row is unconditional, SA-triggered, or <=18 Ki on attack."""
-    if safe_int(row.get("probability"), 100) < 100:
-        return False
+def _has_phase2_attack_causality(row: dict[str, Any]) -> bool:
+    """Return True if a Phase 2 row's causality is unconditional, SA-triggered, or <=18 Ki."""
     causality_rows = cast("list[dict[str, Any]]", row.get("causality_rows") or [])
     if not causality_rows:
         return True
@@ -121,6 +144,42 @@ def is_phase2_attack_eligible(row: dict[str, Any]) -> bool:
             continue
         return False
     return True
+
+
+def is_phase2_attack_eligible(row: dict[str, Any]) -> bool:
+    """Return True if a Phase 2 row is unconditional, SA-triggered, or <=24 Ki on attack."""
+    if safe_int(row.get("probability"), 100) < 100:
+        return False
+    return _has_phase2_attack_causality(row)
+
+
+def _is_hp_conditional_row(row: dict[str, Any]) -> bool:
+    """Return True if row is gated by an HP threshold (causality_type=2, 50 <= cau_val1 <= 80)."""
+    if safe_int(row.get("probability"), 100) < 100:
+        return False
+    causality_rows = cast("list[dict[str, Any]]", row.get("causality_rows") or [])
+    if not causality_rows:
+        return False
+    has_hp_cond = False
+    timing = safe_int(row.get("exec_timing_type"), -1)
+    for c in causality_rows:
+        ctype = safe_int(c.get("causality_type"), -1)
+        if ctype == 2:
+            val = safe_int(c.get("cau_val1"), 0)
+            if 50 <= val <= 80:
+                has_hp_cond = True
+                continue
+            return False
+        if ctype == 34 or (
+            timing in PHASE_2_TIMINGS
+            and (
+                ctype in _PHASE_2_ATTACK_CAUSALITY_TYPES
+                or (ctype == 3 and timing in (4, 7) and 0 <= safe_int(c.get("cau_val1"), 0) <= 800)
+            )
+        ):
+            continue
+        return False
+    return has_hp_cond
 
 
 def _is_filtered_ally_support_row(row: dict[str, Any]) -> bool:
@@ -146,6 +205,18 @@ def is_slot23_position_row(row: dict[str, Any]) -> bool:
     return any(safe_int(c.get("cau_val1"), -1) in (1, 2) for c in causality_rows)
 
 
+def is_slot1_position_row(row: dict[str, Any]) -> bool:
+    """Return True if a timing=11 row targets Slot 1 (causality_type=19, cau_val1=0)."""
+    if safe_int(row.get("probability"), 100) < 100:
+        return False
+    causality_rows = cast("list[dict[str, Any]]", row.get("causality_rows") or [])
+    if not causality_rows:
+        return False
+    if not all(safe_int(c.get("causality_type"), -1) == 19 for c in causality_rows):
+        return False
+    return any(safe_int(c.get("cau_val1"), -1) == 0 for c in causality_rows)
+
+
 _SA_DEF_EXPLICIT_RE = re.compile(
     r"raises\s+(?:atk\s*&\s*)?def\s+by\s+(\d+)%",
     re.IGNORECASE,
@@ -156,13 +227,11 @@ def _extract_sa_def_raise_pct(card: dict[str, Any]) -> float:
     """Extracts the single-SA DEF raise percentage from guaranteed base SAs (EZA > Base)."""
     has_eza_sa = bool(card.get("special_descriptions_eza"))
     base_descs, _, _ = partition_super_attacks(card, card_is_eza=has_eza_sa)
-    descs: Any = (
+    descs: list[Any] = list(
         base_descs or card.get("special_descriptions_eza") or card.get("special_descriptions") or []
     )
-    if not isinstance(descs, list):
-        return 0.0
     best = 0.0
-    for raw in cast("list[Any]", descs):
+    for raw in descs:
         text = " ".join(str(raw or "").split()).lower()
         if "def" not in text or "raises" not in text:
             continue
@@ -269,7 +338,7 @@ def sum_link_def_and_survival(
 
 
 _MAX_MEM_CACHE_ENTRIES = 2048
-type _ProfileCacheKey = tuple[int, float, tuple[int, ...], str]
+type _ProfileCacheKey = tuple[int, float, tuple[int, ...], str, bool, float]
 type _MechanicsCacheKey = tuple[int, str]
 _PROFILE_MEM_CACHES: WeakKeyDictionary[
     object, OrderedDict[_ProfileCacheKey, StructuredDefenseProfile]
@@ -371,6 +440,205 @@ def select_active_variant(variants: list[dict[str, Any]]) -> dict[str, Any]:
     )
 
 
+@dataclass(slots=True)
+class _DefenseAccum:
+    phase1_def_pct: float = 0.0
+    phase2_def_pct: float = 0.0
+    pre_hit_dr: float = 0.0
+    post_attack_dr_add: float = 0.0
+    pre_hit_guard: bool = False
+    post_attack_guard: bool = False
+    dodge_chance: float = 0.0
+    temp_guard_turns: int = 0
+    temp_dr_turns: int = 0
+    temp_pre_hit_dr: float = 0.0
+    temp_pre_hit_guard: bool = False
+    slot1_def_pct: float = 0.0
+    slot1_dr: float = 0.0
+    slot1_guard: bool = False
+    slot1_dodge: float = 0.0
+    per_attack_dr_step: float = 0.0
+    per_attack_dr_cap: float = 0.0
+    temp_dodge_turns: int = 0
+    temp_dodge_chance: float = 0.0
+    orb_def_per_sphere: float = 0.0
+    orb_dr_per_sphere: float = 0.0
+    orb_dodge_per_sphere: float = 0.0
+    hp_cond_def_pct: float = 0.0
+    hp_cond_dr: float = 0.0
+    hp_cond_guard: bool = False
+    prob_dodge_chance: float = 0.0
+    prob_dr: float = 0.0
+    prob_dr_chance: float = 0.0
+    has_survive_ko: bool = False
+
+
+def _accumulate_passive_rows(
+    rows: list[dict[str, Any]],
+    acc: _DefenseAccum,
+    *,
+    entrance_active: bool,
+) -> None:
+    """Accumulates structured defensive & survival metrics across passive rows."""
+    for row in rows:
+        if _is_filtered_ally_support_row(row):
+            continue
+        timing = safe_int(row.get("exec_timing_type"), -1)
+        turn = safe_int(row.get("turn"), 1)
+        is_once = safe_int(row.get("is_once"), 0)
+
+        if timing in PHASE_1_TIMINGS and is_unconditional_or_entrance(
+            row, entrance_active=entrance_active
+        ):
+            raw_turn = row.get("turn")
+            is_t1_only = is_once == 1 and raw_turn is not None and safe_int(raw_turn, 0) <= 1
+            acc.phase1_def_pct += _extract_def_pct(row)
+            dr = _extract_dr_pct(row)
+            if dr > 0:
+                if is_t1_only:
+                    acc.temp_pre_hit_dr = max(acc.temp_pre_hit_dr, dr)
+                    acc.temp_dr_turns = max(acc.temp_dr_turns, 1)
+                elif is_once == 1 and 1 <= turn < 99:
+                    acc.temp_pre_hit_dr = max(acc.temp_pre_hit_dr, dr)
+                    acc.temp_dr_turns = max(acc.temp_dr_turns, turn)
+                elif is_once == 1 and turn >= 99:
+                    acc.pre_hit_dr = max(acc.pre_hit_dr, dr)
+                else:
+                    acc.pre_hit_dr += dr
+            if _is_guard_row(row):
+                if is_t1_only:
+                    acc.temp_pre_hit_guard = True
+                    acc.temp_guard_turns = max(acc.temp_guard_turns, 1)
+                elif is_once == 1 and 1 <= turn < 99:
+                    acc.temp_pre_hit_guard = True
+                    acc.temp_guard_turns = max(acc.temp_guard_turns, turn)
+                else:
+                    acc.pre_hit_guard = True
+            dodge_val = _extract_dodge_pct(row)
+            if dodge_val > 0:
+                prob = safe_int(row.get("probability"), 100)
+                if 50 <= prob < 100:
+                    acc.prob_dodge_chance += min(float(prob), dodge_val)
+                elif prob >= 100:
+                    if is_t1_only or (is_once == 1 and 1 <= turn < 99):
+                        acc.temp_dodge_chance = max(acc.temp_dodge_chance, dodge_val)
+                        acc.temp_dodge_turns = max(acc.temp_dodge_turns, 1 if is_t1_only else turn)
+                    else:
+                        acc.dodge_chance += dodge_val
+            eff = safe_int(row.get("efficacy_type"), -1)
+            v3 = safe_int(row.get("eff_value3"), -1)
+            if eff == 98 and v3 in (2, 3):
+                acc.per_attack_dr_step = max(
+                    acc.per_attack_dr_step, safe_float(row.get("eff_value1"))
+                )
+                acc.per_attack_dr_cap = max(
+                    acc.per_attack_dr_cap, safe_float(row.get("eff_value2"))
+                )
+        elif timing in PHASE_2_TIMINGS and is_phase2_attack_eligible(row):
+            acc.phase2_def_pct += _extract_def_pct(row)
+            acc.post_attack_dr_add += _extract_dr_pct(row)
+            acc.dodge_chance += _extract_dodge_pct(row)
+            eff = safe_int(row.get("efficacy_type"), -1)
+            v3 = safe_int(row.get("eff_value3"), -1)
+            if eff == 98 and v3 == 1 and safe_int(row.get("calc_option"), -1) == 2:
+                step = safe_float(row.get("eff_value1"))
+                cap = safe_float(row.get("eff_value2"))
+                acc.phase2_def_pct += min(cap, step) if cap > 0 else step
+            elif eff == 98 and v3 in (2, 3):
+                acc.per_attack_dr_step = max(
+                    acc.per_attack_dr_step, safe_float(row.get("eff_value1"))
+                )
+                acc.per_attack_dr_cap = max(
+                    acc.per_attack_dr_cap, safe_float(row.get("eff_value2"))
+                )
+            elif timing == 4 and eff == 98 and v3 == 4 and turn == 1:
+                step = safe_float(row.get("eff_value1"))
+                cap = safe_float(row.get("eff_value2"))
+                acc.post_attack_dr_add += min(cap, step * 3.0) if cap > 0 else step * 3.0
+            if _is_guard_row(row):
+                acc.post_attack_guard = True
+        elif (
+            timing == 6
+            and safe_int(row.get("probability"), 100) >= 100
+            and (
+                not (row.get("causality_rows") or [])
+                or all(
+                    safe_int(c.get("causality_type"), -1) == 3
+                    and 0 <= safe_int(c.get("cau_val1"), 0) <= 600
+                    for c in cast("list[dict[str, Any]]", row.get("causality_rows") or [])
+                )
+            )
+        ):
+            acc.phase2_def_pct += _extract_def_pct(row)
+            acc.pre_hit_dr += _extract_dr_pct(row)
+            acc.dodge_chance += _extract_dodge_pct(row)
+            if _is_guard_row(row):
+                acc.pre_hit_guard = True
+            if safe_int(row.get("efficacy_type"), -1) == 52:
+                acc.has_survive_ko = True
+        elif (
+            timing == 11
+            and not (row.get("causality_rows") or [])
+            and safe_int(row.get("probability"), 100) >= 100
+        ):
+            acc.phase1_def_pct += _extract_def_pct(row)
+            acc.pre_hit_dr += _extract_dr_pct(row)
+            acc.dodge_chance += _extract_dodge_pct(row)
+            if _is_guard_row(row):
+                acc.pre_hit_guard = True
+        elif timing == 11 and is_slot1_position_row(row):
+            acc.slot1_def_pct += _extract_def_pct(row)
+            acc.slot1_dr += _extract_dr_pct(row)
+            acc.slot1_dodge += _extract_dodge_pct(row)
+            if _is_guard_row(row):
+                acc.slot1_guard = True
+        elif timing == 11 and is_slot23_position_row(row):
+            acc.phase2_def_pct += _extract_def_pct(row)
+            acc.post_attack_dr_add += _extract_dr_pct(row)
+            acc.dodge_chance += _extract_dodge_pct(row)
+            if _is_guard_row(row):
+                acc.post_attack_guard = True
+        elif (
+            timing == 2
+            and is_unconditional_or_entrance(row, entrance_active=entrance_active)
+            and safe_int(row.get("probability"), 100) >= 100
+            and safe_int(row.get("target_type"), 1) not in (3, 4)
+        ):
+            acc.orb_def_per_sphere += _extract_def_pct(row)
+            acc.orb_dr_per_sphere += _extract_dr_pct(row)
+            acc.orb_dodge_per_sphere += _extract_dodge_pct(row)
+        elif timing in (
+            PHASE_1_TIMINGS | PHASE_2_TIMINGS | frozenset({6})
+        ) and _is_hp_conditional_row(row):
+            acc.hp_cond_def_pct += _extract_def_pct(row)
+            acc.hp_cond_dr += _extract_dr_pct(row)
+            if _is_guard_row(row):
+                acc.hp_cond_guard = True
+        elif 50 <= safe_int(row.get("probability"), 100) < 100:
+            prob = safe_int(row.get("probability"), 100)
+            dodge_val = _extract_dodge_pct(row)
+            if dodge_val > 0 and (
+                (timing in PHASE_2_TIMINGS and _has_phase2_attack_causality(row))
+                or (timing == 6 and not (row.get("causality_rows") or []))
+            ):
+                acc.prob_dodge_chance += min(float(prob), dodge_val)
+            dr_val = _extract_dr_pct(row)
+            if dr_val > 0 and not (row.get("causality_rows") or []):
+                acc.prob_dr = max(acc.prob_dr, dr_val)
+                acc.prob_dr_chance = max(acc.prob_dr_chance, float(prob))
+        elif (
+            safe_int(row.get("efficacy_type"), -1) == 98
+            and safe_int(row.get("eff_value3"), -1) in (2, 3)
+            and safe_int(row.get("probability"), 100) >= 100
+            and all(
+                safe_int(c.get("causality_type"), -1) == 40
+                for c in cast("list[dict[str, Any]]", row.get("causality_rows") or [])
+            )
+        ):
+            acc.per_attack_dr_step = max(acc.per_attack_dr_step, safe_float(row.get("eff_value1")))
+            acc.per_attack_dr_cap = max(acc.per_attack_dr_cap, safe_float(row.get("eff_value2")))
+
+
 def compute_defense_profile(
     card_id: int,
     lead_pct: float,
@@ -379,13 +647,23 @@ def compute_defense_profile(
     region: str = "glb",
     cache_only: bool = False,
     fallback_base_def_55: int = 0,
+    *,
+    entrance_active: bool = True,
+    ally_support_def_pct: float = 0.0,
 ) -> StructuredDefenseProfile:
     """Compute 55% HiPo / Link Lv.10 / 0 Skill Orb defense & survival profile for a card."""
     if client is None:
         return _empty_defense_profile()
 
     link_ids = [int(x) for x in (shared_link_ids or []) if int(x) > 0]
-    cache_key: _ProfileCacheKey = (int(card_id), float(lead_pct), tuple(link_ids), region.lower())
+    cache_key: _ProfileCacheKey = (
+        int(card_id),
+        float(lead_pct),
+        tuple(link_ids),
+        region.lower(),
+        bool(entrance_active),
+        float(ally_support_def_pct),
+    )
     profile_cache = (
         _get_client_cache(_PROFILE_MEM_CACHES, client)
         if (cache_only and fallback_base_def_55 <= 0)
@@ -490,122 +768,70 @@ def compute_defense_profile(
             _lru_set(profile_cache, cache_key, empty_prof)
         return empty_prof
 
-    phase1_def_pct = 0.0
-    phase2_def_pct = 0.0
-    pre_hit_dr = link_dr_pct
-    post_attack_dr_add = 0.0
-    pre_hit_guard = False
-    post_attack_guard = False
-    dodge_chance = int_free_dodge + link_dodge_pct
-    temp_guard_turns = 0
-    temp_dr_turns = 0
-    temp_pre_hit_dr = 0.0
-    temp_pre_hit_guard = False
-
-    for row in rows:
-        if _is_filtered_ally_support_row(row):
-            continue
-        timing = safe_int(row.get("exec_timing_type"), -1)
-        turn = safe_int(row.get("turn"), 1)
-        is_once = safe_int(row.get("is_once"), 0)
-
-        if timing in PHASE_1_TIMINGS and is_unconditional_or_entrance(row):
-            raw_turn = row.get("turn")
-            is_t1_only = is_once == 1 and raw_turn is not None and safe_int(raw_turn, 0) <= 1
-            phase1_def_pct += _extract_def_pct(row)
-            dr = _extract_dr_pct(row)
-            if dr > 0:
-                if is_t1_only:
-                    temp_dr_turns = max(temp_dr_turns, 1)
-                elif is_once == 1 and 1 <= turn < 99:
-                    temp_pre_hit_dr = max(temp_pre_hit_dr, dr)
-                    temp_dr_turns = max(temp_dr_turns, turn)
-                elif is_once == 1 and turn >= 99:
-                    pre_hit_dr = max(pre_hit_dr, dr)
-                else:
-                    pre_hit_dr += dr
-            if _is_guard_row(row):
-                if is_t1_only:
-                    temp_guard_turns = max(temp_guard_turns, 1)
-                elif is_once == 1 and 1 <= turn < 99:
-                    temp_pre_hit_guard = True
-                    temp_guard_turns = max(temp_guard_turns, turn)
-                else:
-                    pre_hit_guard = True
-            if timing == 1 and not is_t1_only:
-                dodge_chance += _extract_dodge_pct(row)
-        elif timing in PHASE_2_TIMINGS and is_phase2_attack_eligible(row):
-            phase2_def_pct += _extract_def_pct(row)
-            post_attack_dr_add += _extract_dr_pct(row)
-            eff = safe_int(row.get("efficacy_type"), -1)
-            v3 = safe_int(row.get("eff_value3"), -1)
-            # Incremental DEF per attack performed (efficacy_type=98, eff_value3=1): 1 attack conservative
-            if eff == 98 and v3 == 1 and safe_int(row.get("calc_option"), -1) == 2:
-                step = safe_float(row.get("eff_value1"))
-                cap = safe_float(row.get("eff_value2"))
-                phase2_def_pct += min(cap, step) if cap > 0 else step
-            # Incremental within-the-turn DR per attack (efficacy_type=98, eff_value3=4, turn=1)
-            elif timing == 4 and eff == 98 and v3 == 4 and turn == 1:
-                step = safe_float(row.get("eff_value1"))
-                cap = safe_float(row.get("eff_value2"))
-                post_attack_dr_add += min(cap, step * 3.0) if cap > 0 else step * 3.0
-            if _is_guard_row(row):
-                post_attack_guard = True
-        elif (
-            timing == 6
-            and not (row.get("causality_rows") or [])
-            and safe_int(row.get("probability"), 100) >= 100
-        ):
-            # Unconditional "when receiving an attack" buffs: DEF multiplies in Phase 2, DR/Guard apply pre-hit.
-            phase2_def_pct += _extract_def_pct(row)
-            pre_hit_dr += _extract_dr_pct(row)
-            if _is_guard_row(row):
-                pre_hit_guard = True
-        elif timing == 11 and is_slot23_position_row(row):
-            # Slot 2/3 position-restricted buffs: credit only to post-attack/floater stats, never Slot 1 pre-hit.
-            phase2_def_pct += _extract_def_pct(row)
-            post_attack_dr_add += _extract_dr_pct(row)
-            if _is_guard_row(row):
-                post_attack_guard = True
+    acc = _DefenseAccum(
+        phase1_def_pct=float(ally_support_def_pct),
+        pre_hit_dr=link_dr_pct,
+        dodge_chance=int_free_dodge + link_dodge_pct,
+    )
+    _accumulate_passive_rows(rows, acc, entrance_active=entrance_active)
 
     sa_def_raise_pct = _extract_sa_def_raise_pct(card)
     lead_mult = 1.0 + (2.0 * lead_pct / 100.0)
     pre_attack_def = (
-        base_def_55 * lead_mult * (1.0 + phase1_def_pct / 100.0) * (1.0 + link_def_pct / 100.0)
+        base_def_55 * lead_mult * (1.0 + acc.phase1_def_pct / 100.0) * (1.0 + link_def_pct / 100.0)
     )
     post_attack_def = (
-        pre_attack_def * (1.0 + phase2_def_pct / 100.0) * (1.0 + sa_def_raise_pct / 100.0)
+        pre_attack_def * (1.0 + acc.phase2_def_pct / 100.0) * (1.0 + sa_def_raise_pct / 100.0)
     )
 
-    post_attack_dr_base = pre_hit_dr
+    post_attack_dr_base = acc.pre_hit_dr
     passive_text = _extract_active_passive_text(card)
-    if passive_text and pre_hit_dr > link_dr_pct:
+    if passive_text and acc.pre_hit_dr > link_dr_pct:
         passive_low = passive_text.lower()
         has_before_recv = any(p in passive_low for p in BEFORE_RECEIVING_PATTERNS)
-        if has_before_recv or (not pre_hit_guard and post_attack_guard):
+        if has_before_recv or (not acc.pre_hit_guard and acc.post_attack_guard):
             snap = parse_passive_snapshot(passive_text)
             if (has_before_recv and snap.is_once_only_dr) or (
                 (snap.is_once_only_dr or snap.has_pre_attack_only_dr)
-                and (snap.has_on_hit_guard or (not pre_hit_guard and post_attack_guard))
+                and (snap.has_on_hit_guard or (not acc.pre_hit_guard and acc.post_attack_guard))
             ):
-                post_attack_dr_base = min(pre_hit_dr, float(snap.permanent_dr) + link_dr_pct)
+                post_attack_dr_base = min(acc.pre_hit_dr, float(snap.permanent_dr) + link_dr_pct)
 
     profile = StructuredDefenseProfile(
         base_def_55=base_def_55,
         pre_attack_def=round(pre_attack_def, 1),
         post_attack_def=round(post_attack_def, 1),
-        pre_hit_dr=min(100.0, pre_hit_dr),
-        post_attack_dr=min(100.0, post_attack_dr_base + post_attack_dr_add),
-        pre_hit_guard=pre_hit_guard,
-        post_attack_guard=pre_hit_guard or post_attack_guard,
-        dodge_chance=min(100.0, dodge_chance),
+        pre_hit_dr=min(100.0, acc.pre_hit_dr),
+        post_attack_dr=min(100.0, post_attack_dr_base + acc.post_attack_dr_add),
+        pre_hit_guard=acc.pre_hit_guard,
+        post_attack_guard=acc.pre_hit_guard or acc.post_attack_guard,
+        dodge_chance=min(100.0, acc.dodge_chance),
         int_free_dodge=int_free_dodge,
         link_def_pct=link_def_pct,
-        temp_guard_turns=temp_guard_turns,
-        temp_dr_turns=temp_dr_turns,
+        temp_guard_turns=acc.temp_guard_turns,
+        temp_dr_turns=acc.temp_dr_turns,
         sa_def_raise_pct=sa_def_raise_pct,
-        temp_pre_hit_dr=min(100.0, temp_pre_hit_dr),
-        temp_pre_hit_guard=temp_pre_hit_guard,
+        temp_pre_hit_dr=min(100.0, acc.temp_pre_hit_dr),
+        temp_pre_hit_guard=acc.temp_pre_hit_guard,
+        slot1_def_pct=acc.slot1_def_pct,
+        slot1_dr=min(100.0, acc.slot1_dr),
+        slot1_guard=acc.slot1_guard,
+        slot1_dodge=min(100.0, acc.slot1_dodge),
+        per_attack_dr_step=acc.per_attack_dr_step,
+        per_attack_dr_cap=acc.per_attack_dr_cap,
+        temp_dodge_turns=acc.temp_dodge_turns,
+        temp_dodge_chance=min(100.0, acc.temp_dodge_chance),
+        incoming_support_def_pct=float(ally_support_def_pct),
+        orb_def_per_sphere=acc.orb_def_per_sphere,
+        orb_dr_per_sphere=min(100.0, acc.orb_dr_per_sphere),
+        orb_dodge_per_sphere=min(100.0, acc.orb_dodge_per_sphere),
+        hp_cond_def_pct=acc.hp_cond_def_pct,
+        hp_cond_dr=min(100.0, acc.hp_cond_dr),
+        hp_cond_guard=acc.hp_cond_guard,
+        prob_dodge_chance=min(100.0, acc.prob_dodge_chance),
+        prob_dr=min(100.0, acc.prob_dr),
+        prob_dr_chance=min(100.0, acc.prob_dr_chance),
+        has_survive_ko=acc.has_survive_ko,
     )
     if profile_cache is not None:
         _lru_set(profile_cache, cache_key, profile)

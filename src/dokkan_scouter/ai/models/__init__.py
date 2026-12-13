@@ -14,7 +14,7 @@ from dokkan_scouter.ai.models.card_models import (
     DokkanCard,
 )
 from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec, PassiveTags, SATags
-from dokkan_scouter.ai.models.team_models import FailureReport, RotationPair, TeamRecommendation
+from dokkan_scouter.ai.models.team_models import RotationPair, TeamRecommendation
 
 __all__ = [
     "TYPE_NAMES",
@@ -25,7 +25,6 @@ __all__ = [
     "CardForm",
     "ChallengeStageInfo",
     "DokkanCard",
-    "FailureReport",
     "LeaderSkillSpec",
     "PassiveTags",
     "RotationPair",

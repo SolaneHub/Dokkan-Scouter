@@ -16,8 +16,10 @@ from dokkan_scouter.ai.combat.leader_coverage import compute_combined_lead_boost
 from dokkan_scouter.ai.models.defense_profile import resolve_exchange_unlock_turn
 from dokkan_scouter.ai.parsers.passive_parser import (
     calculate_team_conditional_defense,
+    compute_incoming_ally_support,
     get_defense_profile,
 )
+from dokkan_scouter.ai.parsers.skill_parser import is_entrance_active
 from dokkan_scouter.ai.solver.damage_sim import (
     simulate_damage_across_phases as _simulate_damage_across_phases,
 )
@@ -262,6 +264,31 @@ def _try_cached_or_ineligible_evaluation(
     return None
 
 
+def _score_passive_survival_tags(
+    card: DokkanCard,
+    ctx: StageContext | None,
+    counter_points: list[str],
+) -> float:
+    """Surfaces PassiveTags SA nullification, counter, and passive revive in score and rationale."""
+    bt = card.base_form.passive_tags if (card.base_form and card.base_form.passive_tags) else None
+    if bt is None:
+        return 0.0
+    delta = 0.0
+    if bt.has_sa_nullification and not any(
+        "SA Nullification" in c or "Ki Blast Absorb" in c for c in counter_points
+    ):
+        delta += 12.0
+        counter_points.append("SA Nullification: Nullifies/absorbs enemy Super Attacks (+12.0)")
+    if bt.has_counter and not any("Counter:" in c for c in counter_points):
+        pts = 14.0 if (ctx is not None and ctx.is_high_difficulty_stage) else 10.0
+        delta += pts
+        counter_points.append(f"Counter: Counters enemy attacks for extra damage (+{pts:.0f})")
+    if bt.has_passive_revive and not any("Revive" in c for c in counter_points):
+        delta += 14.0
+        counter_points.append("Passive Revive: Built-in K.O. revive safety net (+14.0)")
+    return delta
+
+
 def evaluate_card(
     card: DokkanCard,
     leader: DokkanCard,
@@ -356,7 +383,37 @@ def evaluate_card(
                     )
                     break
 
-    struct_prof = try_structured_profile(card, lead_pct, stats_client=eff_client)
+    entrance_active = (
+        is_entrance_active(card, selected_team, boss_stage=boss_stage) if selected_team else True
+    )
+    if not entrance_active:
+        penalty_points.append("Entrance Animation inactive on current team")
+    shared_link_ids: list[int] | None = None
+    incoming_supp = 0.0
+    if selected_team:
+        card_links: set[int] = {int(x) for x in (getattr(card, "link_ids", ()) or ())}
+        if card_links:
+            best_shared: list[int] = []
+            skipped_self = False
+            for ally in selected_team:
+                if not skipped_self and (ally is card or ally.id == card.id):
+                    skipped_self = True
+                    continue
+                ally_links: set[int] = {int(x) for x in (getattr(ally, "link_ids", ()) or ())}
+                common = sorted(card_links & ally_links)
+                if len(common) > len(best_shared):
+                    best_shared = common
+            if best_shared:
+                shared_link_ids = best_shared
+        incoming_supp = compute_incoming_ally_support(card, selected_team)
+    struct_prof = try_structured_profile(
+        card,
+        lead_pct,
+        stats_client=eff_client,
+        entrance_active=entrance_active,
+        shared_link_ids=shared_link_ids,
+        ally_support_def_pct=incoming_supp,
+    )
     card_mech = try_card_mechanics(card, stats_client=eff_client)
     form_profiles = try_multi_form_profiles(card, lead_pct, card_mech, stats_client=eff_client)
     score += score_card_structured_mechanics(
@@ -372,7 +429,12 @@ def evaluate_card(
         partial(try_card_mechanics, stats_client=eff_client),
     )
 
-    if eval_cache is not None and (id(card), lead_pct) in eval_cache.sot_def_by_key:
+    if (
+        not selected_team
+        and entrance_active
+        and eval_cache is not None
+        and (id(card), lead_pct) in eval_cache.sot_def_by_key
+    ):
         base_est_sot_def = eval_cache.sot_def_by_key[(id(card), lead_pct)]
     else:
         base_est_sot_def = (
@@ -380,7 +442,7 @@ def evaluate_card(
             if (struct_prof is not None and struct_prof.pre_attack_def > 0)
             else estimate_sot_defense(card, lead_pct=lead_pct, prof=prof, stats_client=eff_client)
         )
-        if eval_cache is not None:
+        if not selected_team and entrance_active and eval_cache is not None:
             eval_cache.sot_def_by_key[(id(card), lead_pct)] = base_est_sot_def
     base_est_post_sa_def = (
         int(struct_prof.post_attack_def)
@@ -392,18 +454,33 @@ def evaluate_card(
     est_sot_def = apply_team_def_multiplier(base_est_sot_def, prof, team_def)
     est_post_sa_def = apply_team_def_multiplier(base_est_post_sa_def, prof, team_def)
 
-    enemy_matched = (
-        resolve_enemy_cond(card, prof, ctx, eval_cache)[0]
+    enemy_matched, _cond_dr, _cond_guard, cond_dodge, _failing = (
+        resolve_enemy_cond(card, prof, ctx, eval_cache)
         if (ctx is not None and prof.has_enemy_conditional_defense)
-        else False
+        else (False, 0, False, 0, [])
     )
     team_dr = int(team_def.get("dr", 0) or 0) if team_def else 0
     team_post_dr = int(team_def.get("post_attack_dr", team_dr) or 0) if team_def else 0
     team_def_bonus = int(team_def.get("def_pct_bonus", 0) or 0) if team_def else 0
     team_guard = bool(team_def.get("guard", False)) if team_def else False
     team_dodge = int(team_def.get("dodge", 0) or 0) if team_def else 0
+    if cond_dodge > 0:
+        team_dodge = max(team_dodge, cond_dodge)
     sim_cache_key = (
-        hash((id(card), lead_pct, team_dr, team_post_dr, team_def_bonus, team_guard, team_dodge)),
+        hash(
+            (
+                id(card),
+                lead_pct,
+                team_dr,
+                team_post_dr,
+                team_def_bonus,
+                team_guard,
+                team_dodge,
+                entrance_active,
+                tuple(shared_link_ids or ()),
+                incoming_supp,
+            )
+        ),
         lead_pct,
     )
     has_team_rev_cond = bool(
@@ -452,6 +529,7 @@ def evaluate_card(
         penalty_points,
     )
     score += sim_delta
+    score += _score_passive_survival_tags(card, ctx, counter_points)
 
     core_result = CandidateEvaluation(
         card=card,

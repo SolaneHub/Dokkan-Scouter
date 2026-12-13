@@ -12,7 +12,6 @@ from dokkan_scouter.ai.combat.rotations import (
 )
 from dokkan_scouter.ai.combat.synergy import rate_leader_for_batch, rate_sub_unit
 from dokkan_scouter.ai.models.team_models import (
-    FailureReport,
     RotationPair,
     TeamRecommendation,
 )
@@ -231,12 +230,10 @@ class TeamBuilder:
         candidate_pool: list[DokkanCard],
         boss_stage: BossStage | None = None,
         forced_leader: DokkanCard | None = None,
-        failure_report: FailureReport | None = None,
         mission_batch: Any | None = None,
         excluded_ids: set[int] | None = None,
         friend_pool: list[DokkanCard] | None = None,
     ) -> tuple[TeamRecommendation, list[CandidateEvaluation]]:
-        _ = failure_report
         eff_friend_pool = friend_pool if friend_pool is not None else list(candidate_pool)
         if excluded_ids:
             candidate_pool = [c for c in candidate_pool if c.card_id not in excluded_ids]
@@ -281,7 +278,6 @@ class TeamBuilder:
         candidate_pool: list[DokkanCard],
         boss_stage: BossStage | None = None,
         forced_leader: DokkanCard | None = None,
-        failure_report: FailureReport | None = None,
         mission_batch: Any | None = None,
         friend_pool: list[DokkanCard] | None = None,
     ) -> tuple[TeamRecommendation, list[CandidateEvaluation]]:
@@ -290,7 +286,6 @@ class TeamBuilder:
             candidate_pool=candidate_pool,
             boss_stage=boss_stage,
             forced_leader=forced_leader,
-            failure_report=failure_report,
             mission_batch=mission_batch,
             friend_pool=friend_pool,
         )

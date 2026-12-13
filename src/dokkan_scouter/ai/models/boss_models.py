@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, ClassVar, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 from dokkan_scouter.ai.models._coerce import (
     safe_bool as _safe_bool,
@@ -29,6 +32,11 @@ from dokkan_scouter.ai.models.boss_heuristics import (
 )
 from dokkan_scouter.ai.models.boss_heuristics import (
     infer_max_item_slots as _infer_max_item_slots,
+)
+from dokkan_scouter.ai.models.stage_rules import (
+    StageMechanics,
+    StageRestrictions,
+    infer_stage_number,
 )
 
 
@@ -623,6 +631,19 @@ class BossPhase:
 class BossStage:
     """Complete challenge stage telemetry with full BossPhase sequences."""
 
+    _restrictions_parser: ClassVar[Callable[..., StageRestrictions | None] | None] = None
+    _mechanics_parser: ClassVar[Callable[..., StageMechanics | None] | None] = None
+
+    @classmethod
+    def bind_restrictions_parser(cls, parser_fn: Callable[..., StageRestrictions | None]) -> None:
+        """Binds the event-news restriction parser without creating a models -> parsers import."""
+        cls._restrictions_parser = staticmethod(parser_fn)
+
+    @classmethod
+    def bind_mechanics_parser(cls, parser_fn: Callable[..., StageMechanics | None]) -> None:
+        """Binds the event-news mechanics parser without creating a models -> parsers import."""
+        cls._mechanics_parser = staticmethod(parser_fn)
+
     stage_id: int
     event_id: int
     stage_name: str
@@ -632,6 +653,8 @@ class BossStage:
     total_battles: int = 1
     max_item_slots: int | None = None
     allow_support_memory: bool = True
+    restrictions: StageRestrictions | None = None
+    mechanics: StageMechanics | None = None
 
     @property
     def difficulty_name(self) -> str:
@@ -652,6 +675,8 @@ class BossStage:
             "is_multi_battle": self.is_multi_battle,
             "max_item_slots": self.max_item_slots,
             "allow_support_memory": self.allow_support_memory,
+            "restrictions": self.restrictions.to_dict() if self.restrictions else None,
+            "mechanics": self.mechanics.to_dict() if self.mechanics else None,
             "phases": [p.to_dict() for p in self.phases],
         }
 
@@ -676,6 +701,18 @@ class BossStage:
             if raw_allow_mem is not None
             else _infer_allow_support_memory(event_name, stage_name)
         )
+        raw_restrictions: Any = data.get("restrictions")
+        restrictions: StageRestrictions | None = None
+        if isinstance(raw_restrictions, StageRestrictions):
+            restrictions = raw_restrictions
+        elif isinstance(raw_restrictions, dict):
+            restrictions = StageRestrictions.from_dict(cast("dict[str, Any]", raw_restrictions))
+        raw_mechanics: Any = data.get("mechanics")
+        mechanics: StageMechanics | None = None
+        if isinstance(raw_mechanics, StageMechanics):
+            mechanics = raw_mechanics
+        elif isinstance(raw_mechanics, dict):
+            mechanics = StageMechanics.from_dict(cast("dict[str, Any]", raw_mechanics))
         return cls(
             stage_id=_safe_int(data.get("stage_id"), 0),
             event_id=_safe_int(data.get("event_id"), 0),
@@ -685,6 +722,8 @@ class BossStage:
             total_battles=_safe_int(data.get("total_battles"), 1) or 1,
             max_item_slots=max_item_slots,
             allow_support_memory=allow_support_memory,
+            restrictions=restrictions,
+            mechanics=mechanics,
             phases=[
                 p if isinstance(p, BossPhase) else BossPhase.from_dict(cast("dict[str, Any]", p))
                 for p in cast("list[Any]", data.get("phases") or [])
@@ -719,15 +758,73 @@ class BossStage:
             if raw_allow_mem is not None
             else _infer_allow_support_memory(event_name, stage_name)
         )
+        stage_id = _safe_int(stage_data.get("stage_id"), 0)
+        event_id = _safe_int(stage_data.get("event_id"), 0)
+        raw_restrictions: Any = stage_data.get("restrictions")
+        restrictions: StageRestrictions | None = None
+        if isinstance(raw_restrictions, StageRestrictions):
+            restrictions = raw_restrictions if raw_restrictions.has_active_rules else None
+        elif isinstance(raw_restrictions, dict):
+            parsed_r = StageRestrictions.from_dict(cast("dict[str, Any]", raw_restrictions))
+            restrictions = parsed_r if parsed_r.has_active_rules else None
+        elif cls._restrictions_parser is not None and stage_data.get("news_descriptions"):
+            raw_stage_num = stage_data.get("stage_num")
+            stage_num = (
+                _safe_int(raw_stage_num, 0) or None
+                if raw_stage_num is not None
+                else infer_stage_number(stage_id, event_id, stage_name)
+            )
+            raw_ann_id = stage_data.get("announcement_id")
+            ann_id = _safe_int(raw_ann_id, 0) or None if raw_ann_id is not None else None
+            parsed_r = cls._restrictions_parser(
+                news_descriptions=stage_data.get("news_descriptions"),
+                stage_num=stage_num,
+                announcement_id=ann_id,
+            )
+            if parsed_r is not None and parsed_r.has_active_rules:
+                restrictions = parsed_r
+
+        raw_mechanics: Any = stage_data.get("mechanics")
+        mechanics: StageMechanics | None = None
+        if isinstance(raw_mechanics, StageMechanics):
+            mechanics = raw_mechanics if raw_mechanics.has_active_mechanics else None
+        elif isinstance(raw_mechanics, dict):
+            parsed_m = StageMechanics.from_dict(cast("dict[str, Any]", raw_mechanics))
+            mechanics = parsed_m if parsed_m.has_active_mechanics else None
+        elif cls._mechanics_parser is not None and stage_data.get("news_descriptions"):
+            raw_stage_num_m = stage_data.get("stage_num")
+            stage_num_m = (
+                _safe_int(raw_stage_num_m, 0) or None
+                if raw_stage_num_m is not None
+                else infer_stage_number(stage_id, event_id, stage_name)
+            )
+            raw_ann_id_m = stage_data.get("announcement_id")
+            ann_id_m = _safe_int(raw_ann_id_m, 0) or None if raw_ann_id_m is not None else None
+            parsed_m = cls._mechanics_parser(
+                news_descriptions=stage_data.get("news_descriptions"),
+                stage_num=stage_num_m,
+                announcement_id=ann_id_m,
+            )
+            if parsed_m is not None and parsed_m.has_active_mechanics:
+                mechanics = parsed_m
+
+        if mechanics is not None:
+            if mechanics.max_item_slots_override is not None:
+                max_item_slots = mechanics.max_item_slots_override
+            if mechanics.allow_support_memory_override is not None:
+                allow_support_memory = mechanics.allow_support_memory_override
+
         return cls(
-            stage_id=_safe_int(stage_data.get("stage_id"), 0),
-            event_id=_safe_int(stage_data.get("event_id"), 0),
+            stage_id=stage_id,
+            event_id=event_id,
             stage_name=stage_name,
             event_name=event_name,
             difficulty=diff,
             total_battles=total_battles,
             max_item_slots=max_item_slots,
             allow_support_memory=allow_support_memory,
+            restrictions=restrictions,
+            mechanics=mechanics,
             phases=phases,
         )
 
@@ -759,7 +856,10 @@ __all__ = [
     "BossStage",
     "BossSuperAttack",
     "ChallengeStageInfo",
+    "StageMechanics",
+    "StageRestrictions",
     "infer_boss_categories_from_name",
     "infer_difficulty_from_stage_id",
+    "infer_stage_number",
     "parse_difficulty_code",
 ]

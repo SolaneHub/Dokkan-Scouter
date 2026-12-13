@@ -212,7 +212,7 @@ def fetch_stage_boss_info(
                         next_types.add(nxt_id)
         pending_ai_types = next_types
 
-    return assemble_stage_boss_summary(
+    summary = assemble_stage_boss_summary(
         event_id=event_id,
         stage_id=stage_id,
         stage_data=stage_data,
@@ -222,6 +222,18 @@ def fetch_stage_boss_info(
         ai_map=ai_map,
         element_names=client.ELEMENT_NAMES,
     )
+    if hasattr(client, "get_event_news_descriptions"):
+        try:
+            ann_id, news_descriptions = client.get_event_news_descriptions(
+                event_id, region=region, force_refresh=force_refresh
+            )
+            if ann_id is not None:
+                summary["announcement_id"] = ann_id
+            if news_descriptions:
+                summary["news_descriptions"] = news_descriptions
+        except _FETCH_ERRORS as e:
+            logger.debug(f"Could not attach event news descriptions for event {event_id}: {e}")
+    return summary
 
 
 def fetch_challenge_missions(

@@ -32,12 +32,23 @@ def try_structured_profile(
     lead_pct: float,
     *,
     stats_client: DokkanDBStatsProtocol | None = None,
+    entrance_active: bool = True,
+    shared_link_ids: list[int] | None = None,
+    ally_support_def_pct: float = 0.0,
 ) -> StructuredDefenseProfile | None:
     """Best-effort lookup of 55% HiPo / Link Lv.10 structured defense profile."""
     if (cid := int(getattr(card, "id", 0) or 0)) <= 0:
         return None
     try:
-        prof = compute_defense_profile(cid, lead_pct=lead_pct, client=stats_client, cache_only=True)
+        prof = compute_defense_profile(
+            cid,
+            lead_pct=lead_pct,
+            shared_link_ids=shared_link_ids,
+            client=stats_client,
+            cache_only=True,
+            entrance_active=entrance_active,
+            ally_support_def_pct=ally_support_def_pct,
+        )
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return None
     return prof if prof.base_def_55 > 0 else None

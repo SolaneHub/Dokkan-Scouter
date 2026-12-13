@@ -36,6 +36,55 @@ if TYPE_CHECKING:
     from dokkan_scouter.ai.models.card_models import DokkanCard
 
 
+def _stage_flags(boss_stage: Any, stage_ctx: Any = None) -> tuple[bool, bool, bool]:
+    """Returns (sa_seals_any, has_aoe_any, cancels_dodge_any) from stage_ctx or boss_stage."""
+    phases: list[Any] = (
+        list(getattr(stage_ctx, "phases", None) or ())
+        if stage_ctx is not None
+        else list(getattr(boss_stage, "phases", None) or ())
+    )
+    sa_seals_any = any(bool(getattr(p, "sa_seals", False)) for p in phases)
+    has_aoe_any = (
+        bool(getattr(stage_ctx, "has_aoe_any", False))
+        if stage_ctx is not None
+        else any(bool(getattr(p, "has_aoe", False)) for p in phases)
+    )
+    cancels_dodge_any = (
+        bool(getattr(stage_ctx, "cancels_dodge_any", False))
+        if stage_ctx is not None
+        else any(bool(getattr(p, "cancels_dodge", False)) for p in phases)
+    )
+    return sa_seals_any, has_aoe_any, cancels_dodge_any
+
+
+def _relies_on_post_sa_def(card: DokkanCard, *, cancels_dodge: bool) -> bool:
+    """True when a unit lacks pre-hit Guard/DR/Dodge and relies on post-SA DEF/DR."""
+    prof = get_defense_profile(card)
+    if not (prof.raises_def_on_sa or prof.has_stacking_def or prof.has_post_attack_dr):
+        return False
+    has_pre_hit_safety = (
+        prof.pre_hit_guard
+        or prof.pre_hit_dr >= 30
+        or (not cancels_dodge and prof.dodge_chance_percent >= 50)
+    )
+    return not has_pre_hit_safety
+
+
+def _pre_hit_aoe_bonus(card: DokkanCard, *, cancels_dodge: bool) -> float:
+    """Scores pre-hit DR/Guard/Dodge readiness for Slot 2/3 units during AoE stages."""
+    prof = get_defense_profile(card)
+    bonus = 0.0
+    if prof.pre_hit_guard:
+        bonus += 14.0
+    if prof.pre_hit_dr >= 40:
+        bonus += 14.0
+    elif prof.pre_hit_dr >= 20:
+        bonus += 7.0
+    if not cancels_dodge and prof.dodge_chance_percent >= 50:
+        bonus += 10.0
+    return bonus
+
+
 def evaluate_rotation_pair(
     card_a: DokkanCard,
     card_b: DokkanCard,
@@ -48,6 +97,13 @@ def evaluate_rotation_pair(
 
     a_def_priority = calculate_slot1_def_priority(card_a, boss_stage=boss_stage, team=team)
     b_def_priority = calculate_slot1_def_priority(card_b, boss_stage=boss_stage, team=team)
+
+    sa_seals_any, _, cancels_dodge_any = _stage_flags(boss_stage)
+    if sa_seals_any:
+        if _relies_on_post_sa_def(card_a, cancels_dodge=cancels_dodge_any):
+            a_def_priority -= 45.0
+        if _relies_on_post_sa_def(card_b, cancels_dodge=cancels_dodge_any):
+            b_def_priority -= 45.0
 
     kit_a, _ = evaluate_kit_power(card_a)
     kit_b, _ = evaluate_kit_power(card_b)
@@ -161,6 +217,7 @@ def optimize_rotations_for_team(
     best_floaters: list[DokkanCard] = []
 
     locks_slots_any = has_coercion_lock(boss_stage)
+    sa_seals_any, has_aoe_any, cancels_dodge_any = _stage_flags(boss_stage, stage_ctx)
     s1_map = {
         id(c): (
             is_slot1_viable(c, boss_stage, team=cards)
@@ -305,6 +362,8 @@ def optimize_rotations_for_team(
             and not rb_changer_map[fid]
         ):
             delta -= 8.0
+        if has_aoe_any:
+            delta += _pre_hit_aoe_bonus(fl, cancels_dodge=cancels_dodge_any)
         floater_base_delta[fid] = delta
 
     avg_boost_map: dict[int, float] = {}
@@ -342,6 +401,10 @@ def optimize_rotations_for_team(
             p_tot += 12.0
         elif (u1_h and orb_changer_map[id(u2)]) or (u2_h and orb_changer_map[id(u1)]):
             p_tot += 7.0
+        if sa_seals_any and _relies_on_post_sa_def(u1, cancels_dodge=cancels_dodge_any):
+            p_tot -= 35.0
+        if has_aoe_any:
+            p_tot += _pre_hit_aoe_bonus(u2, cancels_dodge=cancels_dodge_any)
         pair_extra_score[pk] = p_tot + rot_unit_bonus[id(u1)] + rot_unit_bonus[id(u2)]
 
     all_idx = tuple(range(n))

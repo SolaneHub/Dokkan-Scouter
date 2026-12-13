@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from functools import lru_cache
 from typing import Any
 
 from dokkan_scouter.ai.models.card_models import (
@@ -15,16 +17,21 @@ from dokkan_scouter.ai.parsers.passive_text_rules import (
     BEFORE_RECEIVING_PATTERNS,
     BUILDUP_ACTION_PATTERNS,
     DOMAIN_CONDITIONAL_PATTERNS,
+    DR_VALUE_RE,
+    GUARD_PHRASES,
     extract_enemy_condition_targets,
     extract_sot_def_percent,
     has_orb_conditional_defense_clause,
     is_ally_targeted_defense_line,
+    join_continuation_lines,
     parse_dodge_percentage_from_text,
+    split_sections_lower,
 )
 from dokkan_scouter.ai.parsers.skill_parser import (
     ParsedLeaderSpec,
     ParsedPassiveSnapshot,
     ParsedSATags,
+    extract_passive_tactical_flags,
     parse_leader_spec_data,
     parse_passive_snapshot,
     parse_sa_tags_data,
@@ -87,6 +94,11 @@ def passive_tags_from_snapshot(snap: ParsedPassiveSnapshot) -> PassiveTags:
         enemy_conditional_dr=snap.enemy_conditional_dr,
         enemy_conditional_guard=snap.enemy_conditional_guard,
         enemy_conditional_dodge=snap.enemy_conditional_dodge,
+        has_sa_nullification=snap.mechanics.has_sa_nullify or snap.mechanics.has_ki_blast_absorb,
+        has_counter=snap.mechanics.has_counter,
+        has_passive_revive=snap.has_revive,
+        ally_granted_dr=snap.mechanics.ally_support_dr_pct,
+        ally_granted_guard=False,
         team_conditional_buffs=team_buffs_from_parsed(snap.team_conditional_buffs),
     )
 
@@ -132,8 +144,16 @@ def parse_sa_tags(sa_text: str) -> SATags:
 def parse_passive_tags(passive_text: str, sa_tags: SATags | None = None) -> PassiveTags:
     """Parses tactical tags from passive skill text into PassiveTags."""
     _ = sa_tags
-    snap = parse_passive_snapshot(passive_text or "")
-    return passive_tags_from_snapshot(snap)
+    text = passive_text or ""
+    snap = parse_passive_snapshot(text)
+    tags = passive_tags_from_snapshot(snap)
+    flags = extract_passive_tactical_flags(text)
+    tags.has_sa_nullification = tags.has_sa_nullification or flags.has_sa_nullification
+    tags.has_counter = tags.has_counter or flags.has_counter
+    tags.has_passive_revive = flags.has_passive_revive
+    tags.ally_granted_dr = max(tags.ally_granted_dr, flags.ally_granted_dr)
+    tags.ally_granted_guard = tags.ally_granted_guard or flags.ally_granted_guard
+    return tags
 
 
 def parse_leader_spec(
@@ -253,6 +273,90 @@ def _evaluate_team_buff(
     return False, 0, 0
 
 
+_ALLY_DR_PLUS_RE = re.compile(r"damage\s+reduction\s+rate\s*\+\s*(\d+)%", re.IGNORECASE)
+_ALLY_CAT_TARGET_RE = re.compile(r'"([^"]+)"\s+category\s+allies', re.IGNORECASE)
+
+
+@lru_cache(maxsize=2048)
+def _parse_ally_defense_grants(
+    passive: str,
+) -> tuple[tuple[str, tuple[str, ...], int, bool, int], ...]:
+    """Parse and cache ally-targeted DR/Guard/Dodge grants from a passive string."""
+    if not passive or "allies" not in passive.lower():
+        return ()
+    grants: list[tuple[str, tuple[str, ...], int, bool, int]] = []
+    for _header, content in split_sections_lower(passive):
+        for line in join_continuation_lines(content):
+            line_clean = " ".join(line.split())
+            if not is_ally_targeted_defense_line(line_clean):
+                continue
+            dr = sum(int(d) for d in DR_VALUE_RE.findall(line_clean)) + sum(
+                int(d) for d in _ALLY_DR_PLUS_RE.findall(line_clean)
+            )
+            guard = (
+                "guard" in line_clean
+                and "chance of guarding" not in line_clean
+                and "disables enemy" not in line_clean
+                and (
+                    any(k in line_clean for k in GUARD_PHRASES)
+                    or "guards all" in line_clean
+                    or "guard all" in line_clean
+                )
+            )
+            dodge = (
+                parse_dodge_percentage_from_text(line_clean)
+                if any(k in line_clean for k in ("evad", "evasion", "dodge"))
+                else 0
+            )
+            if dr <= 0 and not guard and dodge <= 0:
+                continue
+            if "super class allies" in line_clean:
+                target_kind = "super"
+                cats: tuple[str, ...] = ()
+            elif "extreme class allies" in line_clean:
+                target_kind = "extreme"
+                cats = ()
+            else:
+                cat_matches = tuple(
+                    cat.strip().lower() for cat in _ALLY_CAT_TARGET_RE.findall(line_clean)
+                )
+                target_kind = "cats" if cat_matches else "all"
+                cats = cat_matches
+            grants.append((target_kind, cats, dr, guard, dodge))
+    return tuple(grants)
+
+
+def _compute_incoming_ally_defense(card: Any, team: list[Any]) -> tuple[int, bool, int]:
+    """Aggregates DR%, Guard, and Dodge% granted to `card` by teammates' ally-targeted lines."""
+    card_id = getattr(card, "id", None)
+    card_cats = _card_cats_lower(card)
+    card_is_super = _card_is_super(card)
+    card_is_ext = _card_is_extreme(card)
+    ally_dr = 0
+    ally_guard = False
+    ally_dodge = 0
+    skipped_self = False
+    for ally in team:
+        if not skipped_self and (
+            ally is card or (card_id is not None and getattr(ally, "id", None) == card_id)
+        ):
+            skipped_self = True
+            continue
+        passive = str(getattr(ally, "passive_skill", "") or "")
+        for target_kind, cats, dr, guard, dodge in _parse_ally_defense_grants(passive):
+            if target_kind == "super" and not card_is_super:
+                continue
+            if target_kind == "extreme" and not card_is_ext:
+                continue
+            if target_kind == "cats" and not any(cat in card_cats for cat in cats):
+                continue
+            ally_dr += dr
+            if guard:
+                ally_guard = True
+            ally_dodge += dodge
+    return min(80, ally_dr), ally_guard, min(100, ally_dodge)
+
+
 def calculate_team_conditional_defense(card: Any, team: list[Any] | None) -> dict[str, Any]:
     """Calculates dynamic DR, Guard, and Dodge activated by team composition."""
     prof = get_defense_profile(card)
@@ -284,24 +388,29 @@ def calculate_team_conditional_defense(card: Any, team: list[Any] | None) -> dic
             "bypasses_orb_requirement": False,
         }
 
+    ally_dr, ally_guard, ally_dodge = _compute_incoming_ally_defense(card, team)
+
     if not buffs:
+        dr_tot = base_dr + ally_dr
+        guard_tot = base_guard or ally_guard
+        dodge_tot = base_dodge + ally_dodge
         is_safe = (
-            (base_guard and base_dr >= 30)
-            or base_dr >= 50
-            or base_dodge >= 70
+            (guard_tot and dr_tot >= 30)
+            or dr_tot >= 50
+            or dodge_tot >= 70
             or (
-                base_guard
+                guard_tot
                 and not prof.has_on_hit_defense
                 and not prof.has_orb_conditional_defense
                 and not prof.has_slot_2_3_guard
             )
         )
         return {
-            "dr": base_dr,
-            "post_attack_dr": base_dr,
-            "orb_post_attack_dr": base_dr,
-            "guard": base_guard,
-            "dodge": base_dodge,
+            "dr": dr_tot,
+            "post_attack_dr": dr_tot,
+            "orb_post_attack_dr": dr_tot,
+            "guard": guard_tot,
+            "dodge": dodge_tot,
             "def_pct_bonus": 0,
             "on_receive_def_pct": 0,
             "ki_with_orb_bonus": 0,
@@ -316,11 +425,11 @@ def calculate_team_conditional_defense(card: Any, team: list[Any] | None) -> dic
     total_allies = len(team)
     team_cats_list = [_card_cats_lower(c) for c in team]
 
-    dr = base_dr
-    post_dr = base_dr
-    orb_post_dr = base_dr
-    guard = base_guard
-    dodge = base_dodge
+    dr = base_dr + ally_dr
+    post_dr = base_dr + ally_dr
+    orb_post_dr = base_dr + ally_dr
+    guard = base_guard or ally_guard
+    dodge = base_dodge + ally_dodge
     def_pct_bonus = 0
     on_recv_def_pct = 0
     ki_with_orb_bonus = 0
@@ -387,11 +496,87 @@ def calculate_team_conditional_defense(card: Any, team: list[Any] | None) -> dic
     }
 
 
+_ALL_ALLIES_DEF_RE = re.compile(
+    r"all\s+allies['’]?\s+(?:ki\s*\+\d+\s+and\s+)?(?:atk\s*&\s*)?def\s*(?:\+\s*)?(\d+)%",
+    re.IGNORECASE,
+)
+_CAT_ALLIES_DEF_RE = re.compile(
+    r'"([^"]+)"\s+category\s+allies[\'’]?\s+(?:ki\s*\+\d+\s+and\s+)?(?:atk\s*&\s*)?def\s*(?:\+\s*)?(\d+)%',
+    re.IGNORECASE,
+)
+_CLASS_ALLIES_DEF_RE = re.compile(
+    r"(super|extreme)\s+class\s+allies['’]?\s+(?:ki\s*\+\d+\s+and\s+)?(?:atk\s*&\s*)?def\s*(?:\+\s*)?(\d+)%",
+    re.IGNORECASE,
+)
+
+
+@lru_cache(maxsize=2048)
+def _parse_ally_support_text(
+    passive: str,
+) -> tuple[float, tuple[tuple[str, float], ...], float, float]:
+    all_pct = 0.0
+    for m in _ALL_ALLIES_DEF_RE.finditer(passive):
+        all_pct += float(int(m.group(1)))
+    cat_pcts = tuple(
+        (m.group(1).strip().lower(), float(int(m.group(2))))
+        for m in _CAT_ALLIES_DEF_RE.finditer(passive)
+    )
+    sup_pct = 0.0
+    ext_pct = 0.0
+    for m in _CLASS_ALLIES_DEF_RE.finditer(passive):
+        cls_low = m.group(1).strip().lower()
+        val = float(int(m.group(2)))
+        if cls_low == "super":
+            sup_pct += val
+        else:
+            ext_pct += val
+    return all_pct, cat_pcts, sup_pct, ext_pct
+
+
+def compute_incoming_ally_support(card: Any, team: list[Any] | None) -> float:
+    """Estimate average per-turn DEF% support received by `card` from teammates on `team`."""
+    if not team:
+        return 0.0
+    card_id = getattr(card, "id", None)
+    card_cats = _card_cats_lower(card)
+    card_is_super = _card_is_super(card)
+    card_is_ext = _card_is_extreme(card)
+
+    support_values: list[float] = []
+    skipped_self = False
+    for ally in team:
+        if not skipped_self and (
+            ally is card or (card_id is not None and getattr(ally, "id", None) == card_id)
+        ):
+            skipped_self = True
+            continue
+        passive = str(getattr(ally, "passive_skill", "") or "")
+        if not passive or "allies" not in passive.lower():
+            continue
+        all_pct, cat_pcts, sup_pct, ext_pct = _parse_ally_support_text(passive)
+        ally_supp = all_pct
+        for cat_name, val in cat_pcts:
+            if cat_name in card_cats:
+                ally_supp += val
+        if card_is_super:
+            ally_supp += sup_pct
+        if card_is_ext:
+            ally_supp += ext_pct
+        if ally_supp > 0:
+            support_values.append(min(80.0, ally_supp))
+    if not support_values:
+        return 0.0
+    # In a 3-unit rotation (2 main + 1 floater), at most 2 teammates share the turn with `card`.
+    support_values.sort(reverse=True)
+    return min(80.0, sum(support_values[:2]) * 0.5)
+
+
 __all__ = [
     "BEFORE_RECEIVING_PATTERNS",
     "BUILDUP_ACTION_PATTERNS",
     "DOMAIN_CONDITIONAL_PATTERNS",
     "calculate_team_conditional_defense",
+    "compute_incoming_ally_support",
     "extract_enemy_condition_targets",
     "extract_sot_def_percent",
     "get_defense_profile",

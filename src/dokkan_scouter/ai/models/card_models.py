@@ -149,11 +149,13 @@ class DokkanCard:
     category_ids: list[int] = field(default_factory=list[int])
     links: list[str] = field(default_factory=list[str])
     link_ids: list[int] = field(default_factory=list[int])
+    special_types: list[str] = field(default_factory=list[str])
     defense: int = 0
     thumb_url: str = ""
     has_eza: bool = False
     is_eza: bool = False
     is_seza: bool = False
+    is_f2p: bool = False
     is_rainbow: bool = False
     potential_percent: int = 0
     swipe_page: int = 0
@@ -217,6 +219,8 @@ class DokkanCard:
             self.categories = []
         if not self.category_ids:
             self.category_ids = []
+        if not self.special_types:
+            self.special_types = []
 
         if precomputed_profile is not None:
             if self.base_form is None:
@@ -637,10 +641,12 @@ class DokkanCard:
             "category_ids": self.category_ids,
             "links": self.links,
             "link_ids": self.link_ids,
+            "special_types": self.special_types,
             "thumb_url": self.thumb_url,
             "has_eza": self.has_eza,
             "is_eza": self.is_eza,
             "is_seza": self.is_seza,
+            "is_f2p": self.is_f2p,
             "is_rainbow": self.is_rainbow,
             "potential_percent": self.potential_percent,
             "swipe_page": self.swipe_page,
@@ -705,10 +711,12 @@ class DokkanCard:
             category_ids=list(data.get("category_ids") or []),
             links=list(data.get("links") or []),
             link_ids=list(data.get("link_ids") or []),
+            special_types=list(data.get("special_types") or []),
             thumb_url=_safe_str(data.get("thumb_url"), ""),
             has_eza=_safe_bool(data.get("has_eza"), False),
             is_eza=_safe_bool(data.get("is_eza"), False),
             is_seza=_safe_bool(data.get("is_seza"), False),
+            is_f2p=_safe_bool(data.get("is_f2p"), False),
             is_rainbow=_safe_bool(data.get("is_rainbow"), False),
             potential_percent=snap_potential_percentage(data.get("potential_percent")),
             swipe_page=_safe_int(data.get("swipe_page"), 0),

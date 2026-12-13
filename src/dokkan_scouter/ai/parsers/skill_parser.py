@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
+from typing import Any
 
 from dokkan_scouter.ai.models.card_models import DokkanCard
+from dokkan_scouter.ai.models.skill_models import EntranceClause, EntranceCondition
 from dokkan_scouter.ai.parsers.passive_text_rules import (
     ALLY_CONDITIONAL_PATTERNS,
     BEFORE_RECEIVING_PATTERNS,
@@ -471,13 +474,105 @@ def _apply_dodge_line(
         if lf.turns:
             st.dodge_turn_limits.append(lf.turns)
     elif (
-        (hctx.is_basic or not hctx.is_conditional)
+        (
+            hctx.is_basic
+            or not hctx.is_conditional
+            or (
+                hctx.is_entrance
+                and "{passiveimg:forever}" in line
+                and not hctx.is_ally_cond
+                and not hctx.is_enemy_cond
+                and not any(k in hctx.header for k in ("when ", "if ", "hp is"))
+            )
+        )
         and not any(
-            (lf.on_hit, lf.once_only, lf.before_receiving, lf.buildup, lf.domain, lf.enemy_cond)
+            (
+                lf.on_hit,
+                lf.once_only,
+                lf.before_receiving,
+                lf.buildup,
+                lf.domain,
+                lf.slot_1,
+                lf.slot_2_3,
+                lf.enemy_cond,
+                lf.pre_attack,
+            )
         )
         and line_val > st.base_dodge
     ):
         st.base_dodge = line_val
+
+
+@dataclass(frozen=True, slots=True)
+class PassiveTacticalFlags:
+    """Additional tactical flags extracted from passive skill text."""
+
+    has_sa_nullification: bool = False
+    has_counter: bool = False
+    has_passive_revive: bool = False
+    ally_granted_dr: int = 0
+    ally_granted_guard: bool = False
+    ally_granted_dodge: int = 0
+
+
+_SA_NULLIFY_RE = re.compile(r"nullif(?:y|ies|ying)\b[^.\n]*?\bsuper\s+attack", re.IGNORECASE)
+_SA_ABSORB_RE = re.compile(
+    r"absorbs?\b[^.\n]*?\bsuper\s+attack|absorbs?\s+(?:it|ki\s+blast[^.\n]*)\s+and\s+recovers",
+    re.IGNORECASE,
+)
+_COUNTER_RE = re.compile(
+    r"counter(?:s|ing)?\s+with\s+(?:tremendous|ferocious|enormous)\s+power",
+    re.IGNORECASE,
+)
+_PASSIVE_REVIVE_RE = re.compile(r"\brevives?\s+with\b[^.\n]*?\bhp\b", re.IGNORECASE)
+_PASSIVE_KO_REVIVE_RE = re.compile(
+    r"when\s+the\s+character\s+or\s+an\s+ally[^.\n]*?\bis\s+k\.?o\.?'?d\b",
+    re.IGNORECASE,
+)
+_ALLY_DR_PLUS_RE = re.compile(r"damage\s+reduction\s+rate\s*\+\s*(\d+)%", re.IGNORECASE)
+
+
+def extract_passive_tactical_flags(passive_text: str) -> PassiveTacticalFlags:
+    """Extracts SA nullification, counter, passive revive, and ally-granted defense flags."""
+    if not passive_text or not passive_text.strip():
+        return PassiveTacticalFlags()
+    low = " ".join(passive_text.lower().split())
+    has_sa_nullification = bool(_SA_NULLIFY_RE.search(low) or _SA_ABSORB_RE.search(low))
+    has_counter = bool(_COUNTER_RE.search(low))
+    has_passive_revive = bool(_PASSIVE_REVIVE_RE.search(low) or _PASSIVE_KO_REVIVE_RE.search(low))
+    ally_dr = 0
+    ally_guard = False
+    ally_dodge = 0
+    for _header, content in split_sections_lower(passive_text):
+        for line in join_continuation_lines(content):
+            line_clean = " ".join(line.split())
+            if not is_ally_targeted_defense_line(line_clean):
+                continue
+            for d in DR_VALUE_RE.findall(line_clean):
+                ally_dr = max(ally_dr, int(d))
+            for d in _ALLY_DR_PLUS_RE.findall(line_clean):
+                ally_dr = max(ally_dr, int(d))
+            if (
+                "guard" in line_clean
+                and "chance of guarding" not in line_clean
+                and "disables enemy" not in line_clean
+                and (
+                    any(k in line_clean for k in GUARD_PHRASES)
+                    or "guards all" in line_clean
+                    or "guard all" in line_clean
+                )
+            ):
+                ally_guard = True
+            if any(k in line_clean for k in ("evad", "evasion", "dodge")):
+                ally_dodge = max(ally_dodge, parse_dodge_percentage_from_text(line_clean))
+    return PassiveTacticalFlags(
+        has_sa_nullification=has_sa_nullification,
+        has_counter=has_counter,
+        has_passive_revive=has_passive_revive,
+        ally_granted_dr=ally_dr,
+        ally_granted_guard=ally_guard,
+        ally_granted_dodge=ally_dodge,
+    )
 
 
 def parse_passive_snapshot(
@@ -528,6 +623,226 @@ def parse_passive_snapshot(
     )
 
 
+_ENTRANCE_HEADER_RE = re.compile(r"\*Activates the Entrance Animation([^*]*)\*", re.IGNORECASE)
+_QUOTED_RE = re.compile(r'"([^"]+)"')
+_ENTRANCE_COUNT_RE = re.compile(r"(?:another\s+)?(\d+)\s+or\s+more", re.IGNORECASE)
+_ENTRANCE_HP_RE = re.compile(r"hp\s+is\s+(\d+)%\s+or\s+(less|more)", re.IGNORECASE)
+
+
+def _split_or_outside_quotes(text: str) -> list[str]:
+    parts: list[str] = []
+    buf: list[str] = []
+    in_quotes = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            in_quotes = not in_quotes
+            buf.append(ch)
+            i += 1
+            continue
+        if not in_quotes:
+            if text[i : i + 5].lower() == ", or ":
+                parts.append("".join(buf).strip())
+                buf.clear()
+                i += 5
+                continue
+            if text[i : i + 4].lower() == " or ":
+                left = "".join(buf).lower()
+                right = text[i + 4 :].lower()
+                if any(k in left for k in ("ally", "allies", "enemy", "hp ")) and any(
+                    k in right for k in ("ally", "allies", "enemy", "hp ", "when ", '"')
+                ):
+                    parts.append("".join(buf).strip())
+                    buf.clear()
+                    i += 4
+                    continue
+        buf.append(ch)
+        i += 1
+    if buf:
+        parts.append("".join(buf).strip())
+    return [p for p in parts if p]
+
+
+def _parse_entrance_clause(raw: str) -> list[EntranceClause]:
+    low = " ".join(raw.lower().split())
+    quoted = tuple(q.strip().lower() for q in _QUOTED_RE.findall(raw) if q.strip())
+
+    if m_hp := _ENTRANCE_HP_RE.search(low):
+        pct = int(m_hp.group(1))
+        op = m_hp.group(2).lower()
+        return [EntranceClause(kind="hp", hp_max_pct=pct if op == "less" else 100)]
+
+    if "all allies are extreme class" in low:
+        return [EntranceClause(kind="ally_class", required_class="extreme", all_allies_class=True)]
+    if "all allies are super class" in low:
+        return [EntranceClause(kind="ally_class", required_class="super", all_allies_class=True)]
+
+    if ("super class allies" in low or "extreme class allies" in low) and not quoted:
+        req_cls = "super" if "super class allies" in low else "extreme"
+        m_cnt = _ENTRANCE_COUNT_RE.search(low)
+        min_cnt = int(m_cnt.group(1)) if m_cnt else 1
+        return [EntranceClause(kind="ally_class", required_class=req_cls, min_count=min_cnt)]
+
+    if "enemy" in low:
+        if "ally" in low and quoted:
+            excl = ("captain ginyu", "jr.") if "excluded" in low else ()
+            return [
+                EntranceClause(kind="enemy", enemy_names=quoted),
+                EntranceClause(
+                    kind="ally_name", ally_names=quoted, excluded_names=excl, exclude_self=True
+                ),
+            ]
+        if "category enemy" in low or "category" in low:
+            return [EntranceClause(kind="enemy", enemy_categories=quoted)]
+        return [EntranceClause(kind="enemy", enemy_names=quoted)]
+
+    if ("category ally" in low or "category allies" in low) and quoted:
+        excl_self = "another" in low or "(self excluded)" in low
+        m_cnt = _ENTRANCE_COUNT_RE.search(low)
+        min_cnt = int(m_cnt.group(1)) if m_cnt else 1
+        return [
+            EntranceClause(
+                kind="ally_category",
+                categories=quoted,
+                min_count=min_cnt,
+                exclude_self=excl_self,
+            )
+        ]
+
+    if quoted and ("ally" in low or "on the team" in low):
+        excl = ("captain ginyu", "jr.") if "excluded" in low else ()
+        return [
+            EntranceClause(
+                kind="ally_name",
+                ally_names=quoted,
+                excluded_names=excl,
+                exclude_self=True,
+            )
+        ]
+
+    return []
+
+
+@lru_cache(maxsize=2048)
+def parse_entrance_condition(passive_text: str) -> EntranceCondition | None:
+    """Parse `*Activates the Entrance Animation ...*` header into structured OR-clauses."""
+    if not passive_text or "entrance animation" not in passive_text.lower():
+        return None
+    m = _ENTRANCE_HEADER_RE.search(passive_text)
+    if not m:
+        return None
+    body = " ".join(m.group(1).split())
+    low = body.lower()
+    if "when " not in low and "if " not in low:
+        return EntranceCondition(header=body, clauses=(EntranceClause(kind="unconditional"),))
+
+    clauses: list[EntranceClause] = []
+    raw_parts = _split_or_outside_quotes(body)
+    for idx, part in enumerate(raw_parts):
+        parsed = _parse_entrance_clause(part)
+        if not parsed and "enemy" in part.lower() and idx + 1 < len(raw_parts):
+            next_quoted = tuple(
+                q.strip().lower() for q in _QUOTED_RE.findall(raw_parts[idx + 1]) if q.strip()
+            )
+            if next_quoted:
+                parsed = [EntranceClause(kind="enemy", enemy_names=next_quoted)]
+        clauses.extend(parsed)
+
+    if not clauses:
+        return EntranceCondition(header=body, clauses=(EntranceClause(kind="unconditional"),))
+    return EntranceCondition(header=body, clauses=tuple(clauses))
+
+
+def _other_allies_excluding_self(card: Any, team_cards: list[Any]) -> list[Any]:
+    card_id = getattr(card, "id", None)
+    skipped_self = False
+    others: list[Any] = []
+    for ally in team_cards:
+        if not skipped_self and (
+            ally is card or (card_id is not None and getattr(ally, "id", None) == card_id)
+        ):
+            skipped_self = True
+            continue
+        others.append(ally)
+    return others
+
+
+def _entrance_clause_satisfied(
+    clause: EntranceClause,
+    team_cards: list[Any],
+    other_allies: list[Any],
+    boss_stage: Any = None,
+) -> bool:
+    if clause.kind == "unconditional":
+        return True
+    if clause.kind == "hp":
+        return clause.hp_max_pct >= 80
+    if clause.kind == "ally_category":
+        pool = other_allies if clause.exclude_self else team_cards
+        req = set(clause.categories)
+        hits = sum(
+            1
+            for ally in pool
+            if req.intersection(str(c).lower() for c in (getattr(ally, "categories", None) or ()))
+        )
+        return hits >= clause.min_count
+    if clause.kind == "ally_name":
+        for ally in other_allies:
+            name_low = str(getattr(ally, "name", "") or "").lower()
+            if any(req in name_low for req in clause.ally_names) and not any(
+                ex in name_low for ex in clause.excluded_names
+            ):
+                return True
+        return False
+    if clause.kind == "ally_class":
+        if clause.all_allies_class:
+            if clause.required_class == "extreme":
+                return bool(team_cards) and all(
+                    bool(getattr(c, "is_extreme", False)) for c in team_cards
+                )
+            return bool(team_cards) and all(bool(getattr(c, "is_super", False)) for c in team_cards)
+        if clause.required_class == "super":
+            return (
+                sum(1 for c in team_cards if bool(getattr(c, "is_super", False)))
+                >= clause.min_count
+            )
+        return (
+            sum(1 for c in team_cards if bool(getattr(c, "is_extreme", False))) >= clause.min_count
+        )
+    if clause.kind == "enemy":
+        if boss_stage is None:
+            return False
+        if clause.enemy_names:
+            phases = getattr(boss_stage, "phases", None) or ()
+            for ph in phases:
+                bname = str(getattr(ph, "boss_name", "") or getattr(ph, "name", "") or "").lower()
+                if any(req in bname for req in clause.enemy_names):
+                    return True
+        if clause.enemy_categories:
+            stage_cats = {str(c).lower() for c in (getattr(boss_stage, "categories", None) or ())}
+            if stage_cats and any(cat in stage_cats for cat in clause.enemy_categories):
+                return True
+        return False
+    return False
+
+
+def is_entrance_active(card: Any, team_cards: list[Any] | None, boss_stage: Any = None) -> bool:
+    """Return True if `card`'s Entrance Animation activates on `team_cards` (or if unconditioned/no team)."""
+    passive = str(getattr(card, "passive_skill", "") or "")
+    cond = parse_entrance_condition(passive)
+    if cond is None or not cond.clauses:
+        return True
+    if team_cards is None:
+        return True
+    other_allies = _other_allies_excluding_self(card, team_cards)
+    return any(
+        _entrance_clause_satisfied(cl, team_cards, other_allies, boss_stage=boss_stage)
+        for cl in cond.clauses
+    )
+
+
 DokkanCard.bind_passive_snapshot_parser(parse_passive_snapshot)
 
 __all__ = [
@@ -538,11 +853,15 @@ __all__ = [
     "ParsedPassiveSnapshot",
     "ParsedSATags",
     "ParsedTeamBuff",
+    "PassiveTacticalFlags",
     "extract_enemy_condition_targets",
+    "extract_passive_tactical_flags",
     "extract_sot_def_percent",
     "has_orb_conditional_defense_clause",
     "is_ally_targeted_defense_line",
+    "is_entrance_active",
     "parse_dodge_percentage_from_text",
+    "parse_entrance_condition",
     "parse_leader_spec_data",
     "parse_passive_snapshot",
     "parse_sa_tags_data",

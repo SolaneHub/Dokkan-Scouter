@@ -56,6 +56,17 @@ def leader_meets_mission_constraints(
             if matching_cnt < req_cnt:
                 return False
 
+    req_characters = getattr(mission_batch, "required_characters", [])
+    if req_characters:
+        all_pool = [leader, *eligible]
+        for req_cnt, req_char in req_characters:
+            char_lower = req_char.strip().lower()
+            matching_cnt = sum(
+                1 for card in all_pool if char_lower in (card.name or "").strip().lower()
+            )
+            if matching_cnt < req_cnt:
+                return False
+
     if (
         getattr(mission_batch, "requires_all_super", False)
         and (1 if leader.is_super else 0) + sum(1 for o in eligible if o.is_super) < 6
@@ -177,12 +188,30 @@ def score_leader_friend_pair(
     mirror_bonus = (
         24.0 if (leader.id == friend.id and not getattr(leader, "has_domain", False)) else 0.0
     )
+    mech_team_delta = 0.0
+    stage_mech = boss_stage.mechanics if boss_stage is not None else None
+    if stage_mech is not None and stage_mech.has_active_mechanics:
+        if stage_mech.requires_rainbow_ki:
+            mech_team_delta += 40.0 if any(c.has_rainbow_orb_changing for c in roster_7) else -55.0
+        if stage_mech.requires_ki_spheres:
+            mech_team_delta += (
+                25.0
+                if any(c.has_orb_changing or c.has_rainbow_orb_changing for c in roster_7)
+                else -35.0
+            )
+        if stage_mech.counter_character_names:
+            c_names_low = [cn.strip().lower() for cn in stage_mech.counter_character_names if cn]
+            has_counter = any(
+                any(cn in (c.name or "").strip().lower() for cn in c_names_low) for c in roster_7
+            )
+            mech_team_delta += 45.0 if has_counter else -40.0
     total = (
         compressed_sum
         - neg_penalty
         - s1_penalty
         + synergy_bonus
         + mirror_bonus
+        + mech_team_delta
         - domain_penalty
         - weakest_link_penalty
     )

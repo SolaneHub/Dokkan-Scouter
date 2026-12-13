@@ -11,6 +11,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def card_matches_character_name(card: DokkanCard, target_name: str) -> bool:
+    """Checks whether `card`'s name includes `target_name` (case-insensitive Dokkan rule)."""
+    needle = target_name.strip().lower()
+    if not needle:
+        return False
+    return needle in (card.name or "").strip().lower()
+
+
 @dataclass(slots=True)
 class ChallengeMission:
     """Represents a single mission inside a Challenge Event."""
@@ -21,6 +29,9 @@ class ChallengeMission:
     categories: list[tuple[int, str]] = field(
         default_factory=list[tuple[int, str]]
     )  # [(count, category_name)]
+    required_characters: list[tuple[int, str]] = field(
+        default_factory=list[tuple[int, str]]
+    )  # [(count, character_name)]
     rainbow_types: bool = False  # Requires all 5 types: AGL, TEQ, INT, STR, PHY
     requires_all_super: bool = False  # Requires all 5 Super types
     requires_all_extreme: bool = False  # Requires all 5 Extreme types
@@ -35,6 +46,7 @@ class ChallengeMission:
     def is_restricted(self) -> bool:
         return bool(
             self.categories
+            or self.required_characters
             or self.rainbow_types
             or self.requires_all_super
             or self.requires_all_extreme
@@ -69,6 +81,8 @@ class ChallengeMission:
 
         for count, cat in self.categories:
             tags.append(f"{count}x '{cat}'")
+        for count, char_name in self.required_characters:
+            tags.append(f"{count}x '{char_name}'" if count > 1 else f"Char: '{char_name}'")
 
         if self.no_items:
             tags.append("No Items")
@@ -113,6 +127,41 @@ class MissionParser:
         )
         for count_str, cat_name in cat_matches:
             categories.append((int(count_str), cat_name.strip()))
+
+        cat_names_lower = {c.lower() for _, c in categories}
+        required_characters: list[tuple[int, str]] = []
+        seen_chars: set[str] = set()
+        for source_text in (desc, name):
+            counted_char_matches = re.findall(
+                r"with\s+(?:at\s+least\s+)?(\d+)(?:\s+or\s+more)?\s+"
+                r"(?:characters?\s+(?:whose\s+names?\s+includes?\s+)?)?"
+                r'["\']([^"\']+)["\'](?!\s+Category)\s+(?:characters?\s+)?on\s+your\s+team',
+                source_text,
+                re.IGNORECASE,
+            )
+            for cnt_str, char_name in counted_char_matches:
+                clean_char = char_name.strip()
+                key = clean_char.lower()
+                if clean_char and key not in cat_names_lower and key not in seen_chars:
+                    seen_chars.add(key)
+                    required_characters.append((max(1, int(cnt_str)), clean_char))
+
+            single_char_matches = re.findall(
+                r"(?:with|including)\s+"
+                r"(?:a\s+character\s+whose\s+name\s+includes\s+|"
+                r"characters?\s+whose\s+names?\s+includes?\s+)?"
+                r'["\']([^"\']+)["\'](?!\s+Category)\s+(?:characters?\s+)?on\s+your\s+team',
+                source_text,
+                re.IGNORECASE,
+            )
+            for char_name in single_char_matches:
+                clean_char = char_name.strip()
+                key = clean_char.lower()
+                if clean_char and key not in cat_names_lower and key not in seen_chars:
+                    seen_chars.add(key)
+                    required_characters.append((1, clean_char))
+            if required_characters:
+                break
 
         # Check for Super/Extreme or Rainbow Team missions
         lower_full = full_text.lower()
@@ -167,6 +216,7 @@ class MissionParser:
             name=name,
             description=desc,
             categories=categories,
+            required_characters=required_characters,
             rainbow_types=rainbow,
             requires_all_super=requires_all_super,
             requires_all_extreme=requires_all_extreme,
@@ -184,6 +234,7 @@ class MissionBatch:
 
     missions: list[ChallengeMission]
     required_categories: list[tuple[int, str]] = field(default_factory=list[tuple[int, str]])
+    required_characters: list[tuple[int, str]] = field(default_factory=list[tuple[int, str]])
     requires_rainbow: bool = False
     requires_all_super: bool = False
     requires_all_extreme: bool = False
@@ -203,6 +254,12 @@ class MissionBatch:
         if self.required_categories:
             cats = [f"{count}x '{name}'" for count, name in self.required_categories]
             parts.append(f"Categories: {', '.join(cats)}")
+        if self.required_characters:
+            chars = [
+                f"{count}x '{name}'" if count > 1 else f"'{name}'"
+                for count, name in self.required_characters
+            ]
+            parts.append(f"Characters: {', '.join(chars)}")
         if self.requires_no_items:
             parts.append("No Support Items")
         if self.max_turns:
@@ -227,6 +284,15 @@ class MissionBatch:
             else:
                 all_passed = False
                 reasons.append(f"❌ Category '{cat_name}': only {actual_count}/{count_req} cards")
+
+        # Check required characters by name
+        for count_req, char_name in self.required_characters:
+            actual_count = sum(1 for c in team_cards if card_matches_character_name(c, char_name))
+            if actual_count >= count_req:
+                reasons.append(f"✅ Character '{char_name}': {actual_count}/{count_req} cards")
+            else:
+                all_passed = False
+                reasons.append(f"❌ Character '{char_name}': only {actual_count}/{count_req} cards")
 
         # Check rainbow types
         if self.requires_rainbow or self.requires_all_super or self.requires_all_extreme:
@@ -307,6 +373,7 @@ class MissionBundler:
             current = unassigned.pop(0)
             batch_missions = [current]
             req_cats = list(current.categories)
+            req_chars = list(current.required_characters)
             req_rainbow = current.rainbow_types
             req_super = current.requires_all_super
             req_extreme = current.requires_all_extreme
@@ -327,6 +394,14 @@ class MissionBundler:
                             # Keep highest count
                             req_cats = [
                                 (max(c[0], cnt), c[1]) if c[1] == cat_name else c for c in req_cats
+                            ]
+                    for cnt, char_name in candidate.required_characters:
+                        if not any(c[1].lower() == char_name.lower() for c in req_chars):
+                            req_chars.append((cnt, char_name))
+                        else:
+                            req_chars = [
+                                (max(c[0], cnt), c[1]) if c[1].lower() == char_name.lower() else c
+                                for c in req_chars
                             ]
                     if candidate.rainbow_types:
                         req_rainbow = True
@@ -350,6 +425,7 @@ class MissionBundler:
                 MissionBatch(
                     missions=batch_missions,
                     required_categories=req_cats,
+                    required_characters=req_chars,
                     requires_rainbow=req_rainbow,
                     requires_all_super=req_super,
                     requires_all_extreme=req_extreme,
@@ -367,6 +443,7 @@ class MissionBundler:
             return MissionBatch(missions=[])
 
         req_cats: list[tuple[int, str]] = []
+        req_chars: list[tuple[int, str]] = []
         req_rainbow = False
         req_super = False
         req_extreme = False
@@ -384,6 +461,18 @@ class MissionBundler:
                 else:
                     req_cats.append((cnt, cat_name))
 
+            for cnt, char_name in m.required_characters:
+                existing_char = next(
+                    (c for c in req_chars if c[1].lower() == char_name.lower()), None
+                )
+                if existing_char:
+                    req_chars = [
+                        (max(c[0], cnt), c[1]) if c[1].lower() == char_name.lower() else c
+                        for c in req_chars
+                    ]
+                else:
+                    req_chars.append((cnt, char_name))
+
             if m.rainbow_types:
                 req_rainbow = True
             if m.requires_all_super:
@@ -398,6 +487,7 @@ class MissionBundler:
         return MissionBatch(
             missions=selected_missions,
             required_categories=req_cats,
+            required_characters=req_chars,
             requires_rainbow=req_rainbow or req_super or req_extreme,
             requires_all_super=req_super,
             requires_all_extreme=req_extreme,

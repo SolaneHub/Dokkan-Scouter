@@ -342,6 +342,64 @@ class DokkanDBClient:
             transform=_first_item_or_none,
         )
 
+    def get_news_details(
+        self, announcement_id: int, region: str = "glb", force_refresh: bool = False
+    ) -> dict[str, Any] | None:
+        """Retrieves an event announcement payload from DokkanDB (/api/news-details?code=...)."""
+        if not announcement_id or int(announcement_id) <= 0:
+            return None
+        ann_id = int(announcement_id)
+        return self._fetch_cached_json(
+            f"dokkandb_news_{ann_id}_{region.lower()}.json",
+            f"news-details?code={ann_id}",
+            region=region,
+            timeout=15,
+            force_refresh=force_refresh,
+            transform=_first_item_or_none,
+        )
+
+    def get_event_news_descriptions(
+        self,
+        event_id: int,
+        region: str = "glb",
+        *,
+        announcement_id: int | None = None,
+        force_refresh: bool = False,
+    ) -> tuple[int | None, list[str]]:
+        """Resolves an event's announcement ID and returns its news body description strings."""
+        ann_id: int | None = announcement_id
+        if not ann_id and event_id:
+            try:
+                for ev in self.get_events(region=region):
+                    if int(ev.get("id") or 0) == int(event_id):
+                        raw_ann = ev.get("announcement_id")
+                        if raw_ann is not None:
+                            ann_id = int(raw_ann)
+                        break
+            except _FETCH_ERRORS as e:
+                logger.debug(f"Could not resolve announcement_id for event {event_id}: {e}")
+        if not ann_id:
+            return None, []
+
+        news_data = self.get_news_details(ann_id, region=region, force_refresh=force_refresh)
+        if not isinstance(news_data, dict):
+            return ann_id, []
+        details = news_data.get("details")
+        if not isinstance(details, dict):
+            return ann_id, []
+        announcement = cast("dict[str, Any]", details).get("announcement")
+        if not isinstance(announcement, dict):
+            return ann_id, []
+        bodies: Any = cast("dict[str, Any]", announcement).get("bodies") or []
+        if not isinstance(bodies, list):
+            return ann_id, []
+        descriptions = [
+            str(cast("dict[str, Any]", b).get("description"))
+            for b in cast("list[Any]", bodies)
+            if isinstance(b, dict) and cast("dict[str, Any]", b).get("description")
+        ]
+        return ann_id, descriptions
+
     def _fetch_by_ids(
         self, prefix: str, endpoint: str, ids: list[int], region: str, force_refresh: bool
     ) -> list[dict[str, Any]]:

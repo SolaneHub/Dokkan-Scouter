@@ -511,6 +511,102 @@ def score_team_and_transformation_synergy(
     return delta
 
 
+def score_stage_mechanics(
+    card: DokkanCard,
+    prof: DefenseProfile,
+    mechanics: Any | None,
+    counters: list[str],
+    penalties: list[str],
+) -> float:
+    """Scores a card against news-derived StageMechanics (orb changers, SA types, blitz, counters)."""
+    if mechanics is None or not getattr(mechanics, "has_active_mechanics", False):
+        return 0.0
+
+    delta = 0.0
+    if getattr(mechanics, "requires_rainbow_ki", False):
+        if prof.has_rainbow_orb_changing:
+            delta += 18.0
+            counters.append("Stage Mechanic Counter: Rainbow Orb Changer (+18.0)")
+        elif prof.has_orb_changing:
+            delta += 6.0
+            counters.append("Stage Mechanic Aid: Orb Changer (+6.0)")
+
+    if getattr(mechanics, "requires_ki_spheres", False) and (
+        prof.has_orb_changing or prof.has_rainbow_orb_changing
+    ):
+        delta += 12.0
+        counters.append("Stage Mechanic Counter: Orb Changer for Ki Sphere gauge (+12.0)")
+
+    if getattr(mechanics, "ki_drain_or_super_check", False):
+        if prof.has_support:
+            delta += 10.0
+            counters.append("Stage Mechanic Aid: Support/Ki stabilizes against Ki drain (+10.0)")
+        if prof.has_additionals_or_crit:
+            delta += 8.0
+            counters.append("Stage Mechanic Aid: Additionals help meet Super Attack check (+8.0)")
+        if prof.is_orb_hungry and not prof.has_orb_changing:
+            delta -= 12.0
+            penalties.append("Stage Mechanic Risk: Orb-hungry unit under Ki drain (-12.0)")
+
+    card_sa_types = {s.strip().lower() for s in getattr(card, "special_types", []) if s}
+    req_sa: list[str] = list(getattr(mechanics, "required_sa_types", []) or [])
+    if req_sa and card_sa_types:
+        for req_t in req_sa:
+            if req_t.strip().lower() in card_sa_types:
+                delta += 16.0
+                counters.append(f"Stage Mechanic Counter: {req_t} Super Attack (+16.0)")
+                break
+
+    null_sa: list[str] = list(getattr(mechanics, "nullified_sa_types", []) or [])
+    if null_sa and card_sa_types:
+        null_lower = {n.strip().lower() for n in null_sa}
+        if card_sa_types.issubset(null_lower):
+            delta -= 25.0
+            penalties.append(
+                f"Stage Mechanic Penalty: {', '.join(null_sa)} Super Attack nullified by boss (-25.0)"
+            )
+
+    if getattr(mechanics, "charge_or_turn_limit", False) or getattr(
+        mechanics, "damage_threshold_zero", False
+    ):
+        if prof.has_additionals_or_crit:
+            delta += 10.0
+            counters.append("Stage Mechanic Counter: High Turn-1 DPS / Additionals & Crit (+10.0)")
+        elif prof.has_stacking_atk:
+            delta -= 6.0
+            penalties.append("Slow ATK stacker under strict turn/charge limit (-6.0)")
+
+    counter_chars: list[str] = list(getattr(mechanics, "counter_character_names", []) or [])
+    if counter_chars:
+        card_name_low = (card.name or "").strip().lower()
+        for cname in counter_chars:
+            if cname.strip().lower() in card_name_low:
+                delta += 45.0
+                counters.append(
+                    f"Stage Mechanic Counter: '{cname}' counters/gains advantage vs boss (+45.0)"
+                )
+                break
+
+    if getattr(mechanics, "recommends_dodge", False) and prof.dodge_chance_percent >= 30:
+        delta += 8.0
+        counters.append(
+            f"Stage Mechanic Aid: {prof.dodge_chance_percent}% Dodge recommended for stage (+8.0)"
+        )
+    if getattr(mechanics, "recommends_atk_def_down", False) and prof.lowers_enemy_atk:
+        delta += 6.0
+        counters.append("Stage Mechanic Aid: Lowers enemy ATK/DEF (+6.0)")
+
+    kit_text = f"{card.super_attack or ''} {card.passive_skill or ''}".lower()
+    if getattr(mechanics, "recommends_stun", False) and "stun" in kit_text:
+        delta += 6.0
+        counters.append("Stage Mechanic Aid: Stun effect recommended for stage (+6.0)")
+    if getattr(mechanics, "recommends_seal", False) and "seal" in kit_text:
+        delta += 6.0
+        counters.append("Stage Mechanic Aid: SA Seal effect recommended for stage (+6.0)")
+
+    return delta
+
+
 __all__ = [
     "evaluate_form_team_defense",
     "score_aoe_gimmick",
@@ -522,5 +618,6 @@ __all__ = [
     "score_multi_enemy_and_rainbow",
     "score_phase_matchups",
     "score_slot_lock_gimmick",
+    "score_stage_mechanics",
     "score_team_and_transformation_synergy",
 ]

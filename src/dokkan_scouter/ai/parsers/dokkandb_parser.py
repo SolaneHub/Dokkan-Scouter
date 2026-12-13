@@ -43,6 +43,42 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
+_F2P_NUMERIC_TAGS: frozenset[str] = frozenset({"4", "5", "6", "7", "9", "10"})
+_F2P_TEXT_TAG_TOKENS: tuple[str, ...] = (
+    "free to play",
+    "free-to-play",
+    "f2p",
+    "world tournament",
+    "battlefield",
+    "super battle road",
+    "sbr",
+    "prime battle",
+    "event",
+)
+
+
+def infer_is_f2p_flag(data: dict[str, Any]) -> bool:
+    """Determines whether a DokkanDB card payload represents a Free-to-Play / event card."""
+    if data.get("is_f2p") is not None:
+        return bool(data.get("is_f2p"))
+
+    raw_tag: Any = data.get("tag")
+    tags_to_check: list[str] = []
+    if isinstance(raw_tag, list):
+        tags_to_check = [
+            str(t).strip().lower() for t in cast("list[Any]", raw_tag) if t is not None
+        ]
+    elif raw_tag is not None:
+        tags_to_check = [str(raw_tag).strip().lower()]
+
+    for tag_val in tags_to_check:
+        if tag_val in _F2P_NUMERIC_TAGS or any(tok in tag_val for tok in _F2P_TEXT_TAG_TOKENS):
+            return True
+
+    pot_board = safe_int(data.get("potential_board_id"), 0)
+    return (10 <= pot_board <= 14) or pot_board >= 100
+
+
 def infer_eza_seza_flags(data: dict[str, Any]) -> tuple[bool, bool]:
     """Determines (has_eza_data, has_seza_data) from DokkanDB card metadata.
 
@@ -485,6 +521,15 @@ def parse_card_from_dokkandb(
     eff_pot = snap_potential_percentage(
         potential_percent if potential_percent > 0 else (100 if is_rainbow else 0)
     )
+    raw_special_types: Any = (
+        (data.get("special_types_eza") if card_is_eza else None) or data.get("special_types") or []
+    )
+    special_types: list[str] = []
+    if isinstance(raw_special_types, list):
+        for st in cast("list[Any]", raw_special_types):
+            st_s = safe_str(st, "").strip()
+            if st_s and st_s not in special_types:
+                special_types.append(st_s)
     common_kwargs: dict[str, Any] = {
         "id": cid,
         "name": name,
@@ -499,11 +544,13 @@ def parse_card_from_dokkandb(
         "category_ids": category_ids,
         "links": links,
         "link_ids": parsed_link_ids,
+        "special_types": special_types,
         "defense": safe_int(data.get("def_max") or data.get("defense"), 0),
         "thumb_url": thumb_url,
         "has_eza": bool(card_is_eza),
         "is_eza": bool(card_is_eza),
         "is_seza": bool(card_is_seza),
+        "is_f2p": infer_is_f2p_flag(data),
         "is_rainbow": bool(is_rainbow or eff_pot >= 100),
         "potential_percent": eff_pot,
         "swipe_page": swipe_page,
@@ -628,6 +675,7 @@ DokkanCard.bind_dokkandb_parser(parse_card_from_dokkandb)
 __all__ = [
     "build_category_leaders_map",
     "infer_eza_seza_flags",
+    "infer_is_f2p_flag",
     "parse_card_from_dokkandb",
     "parse_category_leader",
 ]
