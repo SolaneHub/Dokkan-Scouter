@@ -17,7 +17,6 @@ import numpy as np
 from dokkan_scouter.ai.combat.rotations import select_best_friend_leader
 from dokkan_scouter.ai.models.card_models import DokkanCard
 from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec
-from dokkan_scouter.automation.team_formation import apply_team_in_game
 from dokkan_scouter.automation.vision import Vision
 from dokkan_scouter.automation.vision.game_state import GameState, StateDetector
 from dokkan_scouter.core.bot_engine import BotEngine
@@ -177,19 +176,8 @@ class TestFriendLeaderFallback:
         assert friend_incompat.is_friend_leader is True
 
 
-class TestTeamFormationDryRun:
-    """Tests team formation logic in dry-run and disconnected environments."""
-
-    def test_apply_team_in_game_empty_team(self) -> None:
-        assert apply_team_in_game(None, None, None, team_cards=[]) is False
-
-    def test_apply_team_in_game_dry_run_flag(self) -> None:
-        team = [_make_card(1000 + i, f"Card {i}") for i in range(1, 7)]
-        assert apply_team_in_game(None, None, None, team_cards=team, dry_run=True) is True
-
-    def test_apply_team_in_game_none_adb(self) -> None:
-        team = [_make_card(1000 + i, f"Card {i}") for i in range(1, 7)]
-        assert apply_team_in_game(None, None, None, team_cards=team) is True
+class TestStageFarmLifecycle:
+    """Tests BotEngine stage farm task lifecycle."""
 
     def test_bot_engine_start_stage_farm_lifecycle(self) -> None:
         engine = BotEngine()

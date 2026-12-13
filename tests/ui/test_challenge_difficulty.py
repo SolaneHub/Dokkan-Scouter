@@ -1,8 +1,7 @@
 """Tests for Challenge Stage Difficulty selection, parsing, DokkanDB integration and UI wizards.
 
 Verifies multi-difficulty stages (e.g. Event 1779 'Alternate Art Clash' with Hard & Super3),
-declarative CLI flags, default fallback to highest difficulty, single-difficulty bypass,
-and EndgameRunner difficulty selection.
+declarative CLI flags, default fallback to highest difficulty, and single-difficulty bypass.
 """
 
 from __future__ import annotations
@@ -10,22 +9,19 @@ from __future__ import annotations
 import io
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
-import numpy as np
 import pytest
 import questionary
 from rich.console import Console
 from tests.harness.fake_adb import FakeADBClient
 from tests.harness.fake_clock import VirtualClock
 from tests.harness.fake_dokkandb import FakeDokkanDBClient
-from tests.harness.scenario_runner import FakeVision, FastSyntheticFrame
 
 from dokkan_scouter.ai.models.boss_models import (
     BossStage,
     infer_difficulty_from_stage_id,
     parse_difficulty_code,
 )
-from dokkan_scouter.automation.endgame import EndgameRunner
-from dokkan_scouter.core.bot_engine import BotEngine, EndgameRunnerTask
+from dokkan_scouter.core.bot_engine import BotEngine
 from dokkan_scouter.ui import wizards
 from dokkan_scouter.ui.cli import TerminalCLI
 
@@ -249,53 +245,44 @@ class TestEvent1779MultiDifficultyFlows:
     """Verifies event 1779 (Hard & Super3) handling in CLI and interactive wizards."""
 
     @pytest.mark.parametrize(
-        ("cli_args", "expected_diff", "expected_pref", "expected_stage_id", "expected_label"),
+        ("cli_args", "expected_diff", "expected_stage_id", "expected_label"),
         [
-            (["1779", "2", "--super3", "--dry-run", "-y"], 5, "super3", 17790025, "[Super3]"),
-            (["1779", "2", "--hard", "--dry-run", "-y"], 1, "hard", 17790021, "[Hard]"),
-            (
-                ["1779", "2", "--diff", "super3", "--dry-run", "-y"],
-                5,
-                "super3",
-                17790025,
-                "[Super3]",
-            ),
-            (["1779", "2", "-d", "1", "--dry-run", "-y"], 1, "hard", 17790021, "[Hard]"),
-            (
-                ["1779", "2", "--difficulty=super3", "--dry-run", "-y"],
-                5,
-                "super3",
-                17790025,
-                "[Super3]",
-            ),
-            (["1779", "2", "--dry-run", "-y"], 5, "super3", 17790025, "[Super3]"),
+            (["1779", "2", "--super3", "-y"], 5, 17790025, "[Super3]"),
+            (["1779", "2", "--hard", "-y"], 1, 17790021, "[Hard]"),
+            (["1779", "2", "--diff", "super3", "-y"], 5, 17790025, "[Super3]"),
+            (["1779", "2", "-d", "1", "-y"], 1, 17790021, "[Hard]"),
+            (["1779", "2", "--difficulty=super3", "-y"], 5, 17790025, "[Super3]"),
+            (["1779", "2", "-y"], 5, 17790025, "[Super3]"),
         ],
     )
     def test_declarative_cli_difficulty_resolution(
         self,
         challenge_engine: BotEngine,
+        monkeypatch: pytest.MonkeyPatch,
         cli_args: list[str],
         expected_diff: int,
-        expected_pref: str,
         expected_stage_id: int,
         expected_label: str,
     ) -> None:
         """Declarative CLI flags (and omitted-difficulty default) resolve stage and difficulty."""
+        built_stages: list[BossStage] = []
+
+        def fake_build(_eng: Any, _con: Any, stage: BossStage, **_kw: Any) -> None:
+            built_stages.append(stage)
+
+        monkeypatch.setattr(wizards, "ai_build_team_for_stage", fake_build)
         console, stream = _create_test_console()
         cli = TerminalCLI(challenge_engine)
         cli.console = console
 
         cli.handle_challenge_interactive(args=cli_args)
 
-        assert isinstance(challenge_engine.current_task, EndgameRunnerTask)
-        runner = challenge_engine.current_task.runner
-        assert runner.target_event == _ChallengeFakeDokkanDB.EVENT_1779
-        assert runner.stage_num == 2
-        assert runner.preferred_difficulty == expected_pref
-        assert runner.difficulty == expected_diff
-        assert isinstance(runner.boss_stage, BossStage)
-        assert runner.boss_stage.stage_id == expected_stage_id
-        assert runner.boss_stage.stage_name == "Vs. Super Gogeta"
+        assert len(built_stages) == 1
+        stage = built_stages[0]
+        assert isinstance(stage, BossStage)
+        assert stage.difficulty == expected_diff
+        assert stage.stage_id == expected_stage_id
+        assert stage.stage_name == "Vs. Super Gogeta"
 
         output = stream.getvalue()
         assert "Alternate Art Clash" in output
@@ -305,7 +292,13 @@ class TestEvent1779MultiDifficultyFlows:
     def test_interactive_difficulty_prompt_when_multiple_stages(
         self, challenge_engine: BotEngine, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """When interactive (no args), prompts for event, stage, difficulty, and confirmation."""
+        """When interactive (no args), prompts for event, stage, and difficulty."""
+        built_stages: list[BossStage] = []
+
+        def fake_build(_eng: Any, _con: Any, stage: BossStage, **_kw: Any) -> None:
+            built_stages.append(stage)
+
+        monkeypatch.setattr(wizards, "ai_build_team_for_stage", fake_build)
         console, stream = _create_test_console()
         stage_choice = {
             "stage_num": 2,
@@ -325,20 +318,23 @@ class TestEvent1779MultiDifficultyFlows:
             wizards.handle_challenge_interactive(challenge_engine, console, [])
 
         assert len(prompted) == 3
-        assert isinstance(challenge_engine.current_task, EndgameRunnerTask)
-        runner = challenge_engine.current_task.runner
-        assert runner.target_event == _ChallengeFakeDokkanDB.EVENT_1779
-        assert runner.stage_num == 2
-        assert runner.preferred_difficulty == "hard"
-        assert runner.difficulty == 1
-        assert runner.boss_stage.stage_id == 17790021
-        assert runner.boss_stage.stage_name == "Vs. Super Gogeta"
+        assert len(built_stages) == 1
+        stage = built_stages[0]
+        assert stage.difficulty == 1
+        assert stage.stage_id == 17790021
+        assert stage.stage_name == "Vs. Super Gogeta"
         assert "[Hard]" in stream.getvalue()
 
     def test_single_difficulty_event_skips_difficulty_prompt(
         self, challenge_engine: BotEngine, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Single difficulty event (Union Master 1728) does not prompt for difficulty."""
+        built_stages: list[BossStage] = []
+
+        def fake_build(_eng: Any, _con: Any, stage: BossStage, **_kw: Any) -> None:
+            built_stages.append(stage)
+
+        monkeypatch.setattr(wizards, "ai_build_team_for_stage", fake_build)
         console, stream = _create_test_console()
         stage_choice = {
             "stage_num": 20,
@@ -354,14 +350,11 @@ class TestEvent1779MultiDifficultyFlows:
             wizards.handle_challenge_interactive(challenge_engine, console, [])
 
         assert len(prompted) == 2
-        assert isinstance(challenge_engine.current_task, EndgameRunnerTask)
-        runner = challenge_engine.current_task.runner
-        assert runner.target_event == _ChallengeFakeDokkanDB.EVENT_1728
-        assert runner.stage_num == 20
-        assert runner.preferred_difficulty == "super3"
-        assert runner.difficulty == 5
-        assert runner.boss_stage.stage_id == 17280205
-        assert runner.boss_stage.stage_name == "Stage 20"
+        assert len(built_stages) == 1
+        stage = built_stages[0]
+        assert stage.difficulty == 5
+        assert stage.stage_id == 17280205
+        assert stage.stage_name == "Stage 20"
         assert "Union Master" in stream.getvalue()
         assert "[Super3]" in stream.getvalue()
 
@@ -391,27 +384,3 @@ class TestEvent1779MultiDifficultyFlows:
         assert stage.stage_id == 17790021
         assert stage.difficulty == 1
         assert stage.difficulty_name == "Hard"
-
-
-class TestEndgameRunnerDifficultyAutomation:
-    """Verifies that EndgameRunner stores preferred difficulty and resolves STAGE_SELECT taps."""
-
-    def test_endgame_runner_difficulty_mapping_and_stage_select(self) -> None:
-        adb = FakeADBClient(screen_size=(1080, 1920))
-        vision = FakeVision()
-        screen = np.zeros((1920, 1080, 3), dtype=np.uint8).view(FastSyntheticFrame)
-        screen.meta_lookup = {"diff_super3": (540, 1200, 0.99)}
-
-        runner = EndgameRunner(
-            adb=adb,
-            vision=vision,
-            dokkandb=FakeDokkanDBClient(),
-            target_event={"id": 1779, "name": "Alternate Art Clash"},
-            stage_num=2,
-            preferred_difficulty="super3",
-            difficulty=5,
-        )
-        assert runner.preferred_difficulty == "super3"
-        assert runner.difficulty == 5
-        runner.select_difficulty_on_stage_select(screen, 1080, 1920, {})
-        assert adb.tap_history == [{"x": 540, "y": 1200, "delay_after": 1.5}]

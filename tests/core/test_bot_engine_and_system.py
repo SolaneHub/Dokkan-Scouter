@@ -127,7 +127,7 @@ class TestSystemTools:
             raw_cfg = yaml.safe_load(f)
         assert "ai_teambuilder" not in raw_cfg
         assert "ai" not in raw_cfg
-        assert raw_cfg.get("endgame", {}).get("max_attempts") == 5
+        assert "endgame" not in raw_cfg
 
     def test_diagnose_system_structure(self) -> None:
         diag = ToolLocator.diagnose_system()
@@ -151,7 +151,6 @@ class TestAppPaths:
         assert AppPaths.get_base_dir() == expected_base
         assert AppPaths.get_user_box_path() == os.path.join(expected_base, "user_box.json")
         assert AppPaths.get_box_scan_log_path() == os.path.join(expected_base, "box_scan.log")
-        assert AppPaths.get_ai_memory_path() == os.path.join(expected_base, "ai_memory.json")
         assert AppPaths.get_cache_dir() == os.path.join(expected_base, "cache")
         assert AppPaths.get_thumbnails_cache_dir() == os.path.join(expected_base, "cache", "thumbs")
 
@@ -165,7 +164,6 @@ class TestAppPaths:
         assert AppPaths.get_base_dir() == expected_base
         assert AppPaths.get_user_box_path() == os.path.join(expected_base, "user_box.json")
         assert AppPaths.get_box_scan_log_path() == os.path.join(expected_base, "box_scan.log")
-        assert AppPaths.get_ai_memory_path() == os.path.join(expected_base, "ai_memory.json")
 
         expected_cache = os.path.join(expected_base, "cache")
         assert AppPaths.get_cache_dir() == expected_cache
@@ -248,15 +246,6 @@ class TestAppPaths:
         resolved = resolve_box_path()
         assert resolved == str(canonical_user_box)
 
-    def test_episodic_memory_runtime_override(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        from dokkan_scouter.core.storage.memory import EpisodicMemory
-
-        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
-        mem = EpisodicMemory()
-        assert str(mem.cache_path) == str(tmp_path / "ai_memory.json")
-
     def test_box_scanner_task_runtime_override(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -279,25 +268,6 @@ class TestAppPaths:
         assert task.output_file == str(tmp_path / "user_box.json")
         assert task.log_file == str(tmp_path / "box_scan.log")
 
-    def test_endgame_runner_runtime_override(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        from tests.harness.fake_adb import FakeADBClient
-        from tests.harness.scenario_runner import FakeVision
-
-        from dokkan_scouter.automation.endgame import EndgameRunner
-        from dokkan_scouter.automation.vision.game_state import StateDetector
-
-        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
-        fake_vision = FakeVision()
-        runner = EndgameRunner(
-            adb=FakeADBClient(),
-            vision=fake_vision,
-            detector=StateDetector(fake_vision),
-        )
-        assert str(runner.user_box_path) == str(tmp_path / "user_box.json")
-        assert str(runner.memory_path) == str(tmp_path / "ai_memory.json")
-
     def test_dokkandb_client_candidate_paths_honors_apppaths(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -309,43 +279,6 @@ class TestAppPaths:
 
         ids = get_user_box_card_ids()
         assert 9999999 in ids
-
-    def test_endgame_runner_enrichment_uses_cache_dir(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        import json
-
-        from tests.harness.fake_adb import FakeADBClient
-        from tests.harness.scenario_runner import FakeVision
-
-        from dokkan_scouter.automation.endgame import EndgameRunner
-        from dokkan_scouter.automation.vision.game_state import StateDetector
-        from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
-        from dokkan_scouter.core.storage.box_store import load_user_box_data
-
-        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
-
-        box_file = tmp_path / "user_box.json"
-        box_file.write_text(
-            json.dumps({"cards": [{"id": 1001, "name": "LR Goku"}]}),
-            encoding="utf-8",
-        )
-
-        fake_vision = FakeVision()
-        runner = EndgameRunner(
-            adb=FakeADBClient(),
-            vision=fake_vision,
-            detector=StateDetector(fake_vision),
-            dokkandb=FakeDokkanDBClient(),
-            box_syncer=DokkanSyncer(cache_dir=AppPaths.get_cache_dir()),
-            box_data_loader=load_user_box_data,
-            user_box_path=str(box_file),
-        )
-
-        loaded = runner.load_user_box()
-        assert len(loaded) >= 1
-        assert (tmp_path / "cache").is_dir()
-        assert (tmp_path / "cache" / "thumbs").is_dir()
 
     def test_bot_engine_save_screenshot_delegates_to_vision(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

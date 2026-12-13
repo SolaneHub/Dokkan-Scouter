@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from dokkan_scouter.ai.combat.card_heuristics import evaluate_kit_power
 from dokkan_scouter.ai.models.boss_models import BossEnemy, BossPhase, BossStage
 from dokkan_scouter.ai.models.card_models import DokkanCard
@@ -386,3 +388,299 @@ def test_slot1_buff_and_on_hit_crit_tank_prefers_slot1_over_slot2_tank() -> None
     )
     assert slot23_changer.defense_profile.mechanics.has_slot_2_3_orb_or_support is True
     assert slot23_changer.defense_profile.mechanics.has_on_evade_buildup is True
+
+
+def test_entrance_animation_conditions_and_stats_engine_gating() -> None:
+    """Verifies generalized Entrance Animation condition parsing, team checks, and stats gating."""
+    from dokkan_scouter.ai.combat.stats_engine import compute_defense_profile
+    from dokkan_scouter.ai.parsers.skill_parser import is_entrance_active, parse_entrance_condition
+
+    arinsu = DokkanCard(
+        id=1034431,
+        name="Dr. Arinsu",
+        element=22,
+        card_class="Extreme",
+        categories=["Demonic Power", "Peppy Gals"],
+        passive_skill=(
+            '*Activates the Entrance Animation when there is another "Demonic Power" '
+            'or "Battle of Wits" Category ally on the team upon the character\'s entry*\n'
+            "- {passiveImg:once}{passiveImg:forever}ATK & DEF 250%\n"
+            "- {passiveImg:once}{passiveImg:forever}Damage reduction rate 40%"
+        ),
+    )
+    cond = parse_entrance_condition(arinsu.passive_skill)
+    assert cond is not None
+    assert len(cond.clauses) == 1
+    assert cond.clauses[0].kind == "ally_category"
+    assert cond.clauses[0].categories == ("demonic power", "battle of wits")
+    assert cond.clauses[0].exclude_self is True
+
+    peppy_ally = DokkanCard(
+        id=910030, name="Mamba", element=20, card_class="Extreme", categories=["Peppy Gals"]
+    )
+    demonic_ally = DokkanCard(
+        id=910031, name="Gomah", element=20, card_class="Extreme", categories=["Demonic Power"]
+    )
+    assert is_entrance_active(arinsu, [arinsu, peppy_ally]) is False
+    assert is_entrance_active(arinsu, [arinsu, demonic_ally]) is True
+    # Friend copy of Dr. Arinsu satisfies "another Demonic Power ally"
+    arinsu_friend = DokkanCard(
+        id=1034431,
+        name="Dr. Arinsu",
+        element=22,
+        card_class="Extreme",
+        categories=["Demonic Power", "Peppy Gals"],
+    )
+    assert is_entrance_active(arinsu, [arinsu, peppy_ally, arinsu_friend]) is True
+
+    goku_excl = DokkanCard(
+        id=910032,
+        name="Goku Helper",
+        element=10,
+        card_class="Super",
+        passive_skill=(
+            '*Activates the Entrance Animation when there is an ally whose name includes "Goku" '
+            "(Captain Ginyu, Jr., etc. excluded) on the team upon the character's entry*"
+        ),
+    )
+    ginyu = DokkanCard(id=910033, name="Captain Ginyu", element=22, card_class="Extreme")
+    goku = DokkanCard(id=910034, name="Super Saiyan Goku", element=13, card_class="Super")
+    assert is_entrance_active(goku_excl, [goku_excl, ginyu]) is False
+    assert is_entrance_active(goku_excl, [goku_excl, goku]) is True
+
+    class_or_cat = DokkanCard(
+        id=910035,
+        name="SSJ4 Goku Mini",
+        element=13,
+        card_class="Super",
+        categories=["Demonic Power"],
+        passive_skill=(
+            '*Activates the Entrance Animation when there is another "Demonic Power" Category ally '
+            "on the team or when 5 or more Super Class allies are on the team upon the character's entry*"
+        ),
+    )
+    super_unit = DokkanCard(id=910036, name="Super Ally", element=10, card_class="Super")
+    assert is_entrance_active(class_or_cat, [class_or_cat, peppy_ally]) is False
+    assert is_entrance_active(class_or_cat, [class_or_cat] + [super_unit] * 4) is True
+
+    class _FakeStatsClient:
+        def get_card(
+            self,
+            card_id: int,
+            region: str = "glb",
+            force_refresh: bool = False,
+            cache_only: bool = False,
+        ) -> dict[str, Any]:
+            _ = card_id, region, force_refresh, cache_only
+            return {"id": 1034431, "element": 22, "rarity": 4}
+
+        def get_card_stats_with_hp(
+            self,
+            card_id: int,
+            region: str = "glb",
+            force_refresh: bool = False,
+            cache_only: bool = False,
+        ) -> dict[str, Any]:
+            _ = card_id, region, force_refresh, cache_only
+            return {"def": 7090}
+
+        def get_card_calculator_passive(
+            self,
+            card_id: int,
+            region: str = "glb",
+            force_refresh: bool = False,
+            cache_only: bool = False,
+        ) -> dict[str, Any]:
+            _ = card_id, region, force_refresh, cache_only
+            return {
+                "variants": [
+                    {
+                        "rows": [
+                            {
+                                "exec_timing_type": 1,
+                                "efficacy_type": 3,
+                                "calc_option": 2,
+                                "probability": 100,
+                                "eff_value1": 250,
+                                "eff_value2": 250,
+                                "turn": 999,
+                                "is_once": 1,
+                                "causality_rows": [{"causality_type": 34, "cau_val2": 93}],
+                            },
+                            {
+                                "exec_timing_type": 1,
+                                "efficacy_type": 13,
+                                "calc_option": 2,
+                                "probability": 100,
+                                "eff_value1": 60,
+                                "turn": 999,
+                                "is_once": 1,
+                                "causality_rows": [{"causality_type": 34, "cau_val2": 93}],
+                            },
+                            {
+                                "exec_timing_type": 1,
+                                "efficacy_type": 3,
+                                "calc_option": 2,
+                                "probability": 100,
+                                "eff_value1": 250,
+                                "eff_value2": 250,
+                                "turn": 1,
+                                "is_once": 0,
+                                "causality_rows": [],
+                            },
+                        ]
+                    }
+                ]
+            }
+
+        def get_link_skills_lv10(
+            self,
+            link_ids: list[int],
+            region: str = "glb",
+            force_refresh: bool = False,
+            cache_only: bool = False,
+        ) -> dict[int, dict[str, Any]]:
+            _ = link_ids, region, force_refresh, cache_only
+            return {}
+
+    fake_client = _FakeStatsClient()
+    active_prof = compute_defense_profile(
+        1034431,
+        lead_pct=220.0,
+        client=fake_client,
+        fallback_base_def_55=7090,
+        entrance_active=True,
+    )
+    inactive_prof = compute_defense_profile(
+        1034431,
+        lead_pct=220.0,
+        client=fake_client,
+        fallback_base_def_55=7090,
+        entrance_active=False,
+    )
+    assert active_prof.pre_attack_def > inactive_prof.pre_attack_def
+    assert active_prof.pre_hit_dr == 40.0
+    assert inactive_prof.pre_hit_dr == 0.0
+
+
+def test_slot1_timing11_dr_buildup_and_incoming_ally_support() -> None:
+    """Verifies Slot 1 timing=11, Turn-1 temp DR/Guard, DR buildup, and incoming ally support."""
+    from dokkan_scouter.ai.combat.stats_engine import compute_defense_profile
+    from dokkan_scouter.ai.parsers.passive_parser import compute_incoming_ally_support
+
+    class _MockClient:
+        def get_card(
+            self,
+            card_id: int,
+            region: str = "glb",
+            force_refresh: bool = False,
+            cache_only: bool = False,
+        ) -> dict[str, Any]:
+            _ = card_id, region, force_refresh, cache_only
+            return {"id": 999, "element": 13, "rarity": 4}
+
+        def get_card_stats_with_hp(
+            self,
+            card_id: int,
+            region: str = "glb",
+            force_refresh: bool = False,
+            cache_only: bool = False,
+        ) -> dict[str, Any]:
+            _ = card_id, region, force_refresh, cache_only
+            return {"def": 8000}
+
+        def get_card_calculator_passive(
+            self,
+            card_id: int,
+            region: str = "glb",
+            force_refresh: bool = False,
+            cache_only: bool = False,
+        ) -> dict[str, Any]:
+            _ = card_id, region, force_refresh, cache_only
+            return {
+                "variants": [
+                    {
+                        "rows": [
+                            {
+                                "exec_timing_type": 1,
+                                "efficacy_type": 3,
+                                "calc_option": 2,
+                                "probability": 100,
+                                "eff_value1": 100,
+                                "eff_value2": 100,
+                                "turn": 1,
+                                "is_once": 0,
+                                "causality_rows": [],
+                            },
+                            {
+                                "exec_timing_type": 1,
+                                "efficacy_type": 13,
+                                "calc_option": 2,
+                                "probability": 100,
+                                "eff_value1": 70,
+                                "turn": 1,
+                                "is_once": 1,
+                                "causality_rows": [],
+                            },
+                            {
+                                "exec_timing_type": 11,
+                                "efficacy_type": 13,
+                                "calc_option": 2,
+                                "probability": 100,
+                                "eff_value1": 80,
+                                "turn": 1,
+                                "is_once": 0,
+                                "causality_rows": [{"causality_type": 19, "cau_val1": 0}],
+                            },
+                            {
+                                "exec_timing_type": 5,
+                                "efficacy_type": 98,
+                                "calc_option": 2,
+                                "probability": 100,
+                                "eff_value1": 10,
+                                "eff_value2": 50,
+                                "eff_value3": 2,
+                                "turn": 999,
+                                "is_once": 0,
+                                "causality_rows": [],
+                            },
+                        ]
+                    }
+                ]
+            }
+
+        def get_link_skills_lv10(
+            self,
+            link_ids: list[int],
+            region: str = "glb",
+            force_refresh: bool = False,
+            cache_only: bool = False,
+        ) -> dict[int, dict[str, Any]]:
+            _ = link_ids, region, force_refresh, cache_only
+            return {}
+
+    prof = compute_defense_profile(
+        999,
+        lead_pct=200.0,
+        client=_MockClient(),
+        fallback_base_def_55=8000,
+        ally_support_def_pct=40.0,
+    )
+    assert prof.temp_dr_turns == 1
+    assert prof.temp_pre_hit_dr == 30.0
+    assert prof.slot1_dr == 20.0
+    assert prof.per_attack_dr_step == 10.0
+    assert prof.per_attack_dr_cap == 50.0
+    assert prof.incoming_support_def_pct == 40.0
+
+    main_card = DokkanCard(
+        id=910050, name="Main Unit", element=13, card_class="Super", categories=["Peppy Gals"]
+    )
+    supp_card = DokkanCard(
+        id=910051,
+        name="Support Unit",
+        element=10,
+        card_class="Super",
+        passive_skill="*Basic effect(s)*\n- All allies' Ki +2 and ATK & DEF 40%",
+    )
+    assert compute_incoming_ally_support(main_card, [main_card, supp_card]) == 20.0

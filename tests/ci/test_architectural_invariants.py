@@ -221,21 +221,13 @@ def test_automation_layer_isolation() -> None:
         "dokkan_scouter.ai.models.art_variants",
         "dokkan_scouter.ai.parsers.dokkandb_parser",
     )
-    allowed_endgame_ai = (
-        "dokkan_scouter.ai.solver",
-        "dokkan_scouter.ai.models",
-        "dokkan_scouter.ai.catalogs",
-        "dokkan_scouter.ai.endgame",
-    )
     automation_dir = SRC_DIR / "automation"
-    endgame_dir = automation_dir / "endgame"
     for py_file in automation_dir.rglob("*.py"):
         imported = _extract_imported_modules(py_file)
-        whitelist = allowed_endgame_ai if endgame_dir in py_file.parents else allowed_ai
         forbidden = [
             mod
             for mod in imported
-            if mod.startswith("dokkan_scouter.ai") and not mod.startswith(whitelist)
+            if mod.startswith("dokkan_scouter.ai") and not mod.startswith(allowed_ai)
         ]
         rel = py_file.relative_to(SRC_DIR)
         assert not forbidden, f"{rel} imports non-whitelisted ai/ modules: {forbidden}"
@@ -264,11 +256,10 @@ def test_settings_yaml_contract() -> None:
         "farming",
         "link_leveling",
         "vision",
-        "endgame",
     }
     missing = sorted(expected_sections - data.keys())
     assert not missing, f"settings.yaml missing expected sections: {missing}"
-    removed_sections = {"ai", "discord", "language"}
+    removed_sections = {"ai", "discord", "endgame", "language"}
     present_removed = sorted(removed_sections & data.keys())
     assert not present_removed, f"settings.yaml contains removed sections: {present_removed}"
 
@@ -503,7 +494,7 @@ def test_core_leaf_primitives_have_zero_upward_imports() -> None:
 
 
 def test_ai_internal_sublayer_acyclic() -> None:
-    """Verify ai/ subpackages form a strict DAG: models -> parsers -> catalogs -> combat -> solver -> endgame."""
+    """Verify ai/ subpackages form a strict DAG: models -> parsers -> catalogs -> combat -> solver."""
     rules: tuple[tuple[Path, tuple[str, ...]], ...] = (
         (
             SRC_DIR / "ai" / "models",
@@ -512,7 +503,6 @@ def test_ai_internal_sublayer_acyclic() -> None:
                 "dokkan_scouter.ai.catalogs",
                 "dokkan_scouter.ai.combat",
                 "dokkan_scouter.ai.solver",
-                "dokkan_scouter.ai.endgame",
             ),
         ),
         (
@@ -521,7 +511,6 @@ def test_ai_internal_sublayer_acyclic() -> None:
                 "dokkan_scouter.ai.catalogs",
                 "dokkan_scouter.ai.combat",
                 "dokkan_scouter.ai.solver",
-                "dokkan_scouter.ai.endgame",
             ),
         ),
         (
@@ -529,19 +518,11 @@ def test_ai_internal_sublayer_acyclic() -> None:
             (
                 "dokkan_scouter.ai.combat",
                 "dokkan_scouter.ai.solver",
-                "dokkan_scouter.ai.endgame",
             ),
         ),
         (
             SRC_DIR / "ai" / "combat",
-            (
-                "dokkan_scouter.ai.solver",
-                "dokkan_scouter.ai.endgame",
-            ),
-        ),
-        (
-            SRC_DIR / "ai" / "solver",
-            ("dokkan_scouter.ai.endgame",),
+            ("dokkan_scouter.ai.solver",),
         ),
     )
     violations: list[str] = []

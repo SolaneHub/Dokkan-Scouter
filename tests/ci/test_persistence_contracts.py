@@ -13,7 +13,6 @@ from dokkan_scouter.core.storage.box_store import (
     load_user_box_data,
     save_box,
 )
-from dokkan_scouter.core.storage.memory import EpisodicMemory
 from dokkan_scouter.core.storage.ownership_store import OwnershipStore
 
 if TYPE_CHECKING:
@@ -66,31 +65,6 @@ def test_ownership_roundtrip_and_invalid_inputs(tmp_path: Path) -> None:
     corrupt_store = OwnershipStore(path=ownership_path)
     assert not corrupt_store.is_owned(1001)
     assert (tmp_path / "ownership.json.bak").exists()
-
-
-def test_ai_memory_roundtrip_and_invalid_inputs(tmp_path: Path) -> None:
-    mem_path = tmp_path / "ai_memory.json"
-    mem = EpisodicMemory(cache_path=mem_path)
-    stage_data = mem.get_stage_data(999)
-    stage_data["attempts"] = 3
-    mem.save()
-
-    reloaded = EpisodicMemory(cache_path=mem_path)
-    assert reloaded.get_stage_data(999)["attempts"] == 3
-
-    mem_path.write_text(
-        json.dumps(["not", "a", "dict"]),
-        encoding="utf-8",
-    )
-    non_dict = EpisodicMemory(cache_path=mem_path)
-    assert non_dict.get_stage_data(999)["attempts"] == 0
-    assert (tmp_path / "ai_memory.json.bak").exists()
-
-    (tmp_path / "ai_memory.json.bak").unlink()
-    mem_path.write_text("{not json", encoding="utf-8")
-    corrupt = EpisodicMemory(cache_path=mem_path)
-    assert corrupt.get_stage_data(999)["attempts"] == 0
-    assert (tmp_path / "ai_memory.json.bak").exists()
 
 
 def test_settings_yaml_roundtrip_and_invalid_inputs(tmp_path: Path) -> None:

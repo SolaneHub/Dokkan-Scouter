@@ -63,21 +63,6 @@ class _FakeCLIBotEngine:
     def register_run_callback(self, cb: Callable[[int, int], None]) -> None:
         _ = cb
 
-    def start_ai_endgame(self, **kwargs: Any) -> bool:
-        self.start_calls.append(kwargs)
-        return True
-
-    def run_ai_endgame_sync(self, **kwargs: Any) -> Any:
-        from dokkan_scouter.automation.endgame.runner import EndgameResult
-
-        self.sync_calls.append(kwargs)
-        stage = kwargs.get("stage_identifier")
-        return EndgameResult(
-            success=True,
-            attempts=1,
-            stage=stage if isinstance(stage, BossStage) else None,
-        )
-
     def __getattr__(self, name: str) -> Any:
         raise AttributeError(name)
 
@@ -402,46 +387,6 @@ class TestDokkanAI:
         assert len(batches[0].missions) == 2
         assert batches[0].requires_rainbow is True
         assert batches[0].required_categories[0][1] == "Dragon Ball Seekers"
-
-    def test_endgame_runner_initialization_and_bundling(self) -> None:
-        from dokkan_scouter.automation.endgame import EndgameRunner
-
-        class _MissionDokkanDBClient(FakeDokkanDBClient):
-            def get_challenge_missions(
-                self,
-                event_name: str | int,
-                region: str = "glb",
-                force_refresh: bool = False,
-                stage_num: int | None = None,
-                event_id: int | None = None,
-            ) -> list[dict[str, Any]]:
-                _ = (event_name, region, force_refresh, stage_num, event_id)
-                return [
-                    {
-                        "id": 101,
-                        "name": "Mission 1",
-                        "description": "Clear Stage 1 with 6 'Pure Saiyans' Category characters!",
-                    },
-                    {
-                        "id": 102,
-                        "name": "Mission 2",
-                        "description": "Clear Stage 1 with 5 Types (Rainbow Team)!",
-                    },
-                ]
-
-        runner = EndgameRunner(
-            adb=FakeADBClient(),
-            vision=FakeVision(),
-            dokkandb=_MissionDokkanDBClient(),
-            target_event={"name": "Ultimate Red Zone [Movie Bosses]"},
-            stage_num=1,
-        )
-
-        batches = runner.load_and_bundle_missions()
-        assert len(batches) == 1
-        assert len(batches[0].missions) == 2
-        assert batches[0].requires_rainbow is True
-        assert batches[0].required_categories[0][1] == "Pure Saiyans"
 
     def test_build_best_team_for_batch_and_retry_permutation(self) -> None:
         from dokkan_scouter.ai.solver.team_builder import TeamBuilder
@@ -915,8 +860,11 @@ class TestDokkanAI:
         assert 2 not in all_s6_ids
         assert 3 not in all_s6_ids
 
-    def test_cli_challenge_interactive_stage_selection(self) -> None:
-        """Verifies that CLI handle_challenge_interactive queries stages and starts EndgameRunner with correct stage."""
+    def test_cli_challenge_interactive_stage_selection(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Verifies that CLI handle_challenge_interactive queries stages and invokes the team optimizer with correct stage."""
+        from dokkan_scouter.ui import wizards
         from dokkan_scouter.ui.cli import TerminalCLI
 
         mock_event = {
@@ -1001,20 +949,25 @@ class TestDokkanAI:
                     }
                 ]
 
+        built: list[dict[str, Any]] = []
+
+        def fake_build_team_for_stage(
+            _engine: Any, _console: Any, stage: Any, **kwargs: Any
+        ) -> None:
+            built.append({"stage": stage, **kwargs})
+
+        monkeypatch.setattr(wizards, "ai_build_team_for_stage", fake_build_team_for_stage)
         engine = _FakeCLIBotEngine(dokkandb=_ChallengeDokkanDB())
         cli = TerminalCLI(cast("BotEngineProtocol", engine))
 
         # Test direct CLI args: challenge 795 3 -y
         cli.handle_challenge_interactive(args=["795", "3", "-y"])
-        assert len(engine.start_calls) == 1
-        kw = engine.start_calls[0]
-        assert kw["target_event"] == mock_event
-        assert kw["stage_num"] == 3
-        assert kw["preferred_difficulty"] == "super3"
-        assert kw["difficulty"] == 5
-        assert isinstance(kw["stage_identifier"], BossStage)
-        assert kw["stage_identifier"].stage_id == 7950035
-        assert kw["stage_identifier"].stage_name == "Vs. Gohan & Piccolo"
+        assert len(built) == 1
+        stage = built[0]["stage"]
+        assert isinstance(stage, BossStage)
+        assert stage.stage_id == 7950035
+        assert stage.stage_name == "Vs. Gohan & Piccolo"
+        assert stage.difficulty == 5
 
     def test_cli_ai_interactive_challenge_event_selection(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1093,6 +1046,7 @@ class TestDokkanAI:
                     "stage_id": 17280244,
                     "stage_name": "Joined Forces [5 Required]",
                 },
+                "challenge",
                 mock_event,
                 {
                     "stage_num": 1,
@@ -1112,15 +1066,21 @@ class TestDokkanAI:
         def _fake_select(*_args: Any, **_kwargs: Any) -> _SelectStub:
             return _SelectStub(next(answers))
 
+        built_stages: list[BossStage] = []
+
+        def _capture_build(stage: BossStage, **_kw: Any) -> None:
+            built_stages.append(stage)
+
         monkeypatch.setattr(questionary, "select", _fake_select)
+        monkeypatch.setattr(cli, "_ai_build_team_for_stage", _capture_build)
         boss_stage = cli.select_challenge_boss_stage()
         assert isinstance(boss_stage, BossStage)
         assert boss_stage.stage_id == 17280244
         assert boss_stage.event_name == "Union Master"
 
-        cli.handle_ai_interactive(["run"])
-        assert len(engine.sync_calls) == 1
-        assert engine.sync_calls[0]["stage_identifier"].stage_id == 17280244
+        cli.handle_ai_interactive(["build"])
+        assert len(built_stages) == 1
+        assert built_stages[0].stage_id == 17280244
 
     def test_render_team_presentation_rotations_table_and_markdown_panel(
         self, monkeypatch: pytest.MonkeyPatch
