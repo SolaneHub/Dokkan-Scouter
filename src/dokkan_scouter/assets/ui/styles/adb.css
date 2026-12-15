@@ -1,0 +1,70 @@
+/* ADB & TOOLS SECTION */
+.adb-hero {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  padding: 16px 22px; border-radius: 20px;
+  background:
+    radial-gradient(ellipse at 85% 20%, rgba(167, 139, 250, 0.14), transparent 55%),
+    radial-gradient(ellipse at 10% 80%, rgba(14, 165, 233, 0.16), transparent 55%),
+    rgba(10, 17, 34, 0.86);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 12px 34px rgba(0, 0, 0, 0.38);
+}
+.adb-hero-left { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.adb-hero-ico {
+  width: 44px; height: 44px; border-radius: 13px; display: grid; place-items: center; flex-shrink: 0;
+  background: linear-gradient(135deg, rgba(167, 139, 250, 0.22), rgba(56, 189, 248, 0.18));
+  border: 1px solid rgba(167, 139, 250, 0.35); color: #c4b5fd;
+  box-shadow: 0 0 20px rgba(167, 139, 250, 0.18);
+}
+.adb-kicker { font-size: 10.5px; font-weight: 900; letter-spacing: 1.5px; color: var(--accent); text-transform: uppercase; }
+.adb-title { font-size: 20px; font-weight: 900; color: #fff; letter-spacing: -.3px; line-height: 1.15; margin-top: 2px; }
+.adb-hero-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+.adb-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+@media (max-width: 1060px) { .adb-cols { grid-template-columns: 1fr; } }
+
+.adb-pod { min-width: 0; }
+.adb-pod-title { display: inline-flex; align-items: center; gap: 7px; }
+
+.adb-dev-list { display: flex; flex-direction: column; gap: 8px; }
+.adb-dev-row {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 9px 12px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.06);
+  transition: border-color .15s, background .15s;
+}
+.adb-dev-row:hover { border-color: rgba(56, 189, 248, 0.28); background: rgba(56, 189, 248, 0.06); }
+.adb-dev-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.adb-dev-serial { font-size: 13px; font-weight: 800; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.adb-dev-model { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.adb-empty {
+  font-size: 12.5px; color: var(--muted); padding: 14px 12px; text-align: center;
+  border-radius: 12px; background: rgba(255, 255, 255, 0.02); border: 1px dashed rgba(255, 255, 255, 0.08);
+}
+
+.adb-form { display: flex; flex-direction: column; gap: 9px; }
+.adb-inp { padding: 9px 15px; font-size: 13px; }
+.adb-btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.adb-msg { font-size: 12px; font-weight: 600; color: var(--accent); min-height: 16px; line-height: 1.4; }
+
+.adb-qr-wrap {
+  display: flex; flex-direction: column; gap: 10px; align-items: center;
+  padding: 12px; border-radius: 14px;
+  background: rgba(3, 7, 18, 0.65); border: 1px solid rgba(56, 189, 248, 0.16);
+}
+.qr-pre {
+  font-family: ui-monospace, SFMono-Regular, monospace; font-size: 8px; line-height: 1;
+  background: #fff; color: #000; padding: 10px; border-radius: 10px; overflow: auto;
+  max-width: 100%; align-self: center;
+}
+
+.adb-shot-pod { min-width: 0; }
+.adb-shot-stage {
+  display: flex; align-items: center; justify-content: center; min-height: 140px;
+  padding: 12px; border-radius: 14px;
+  background: rgba(3, 7, 18, 0.78); border: 1px solid rgba(255, 255, 255, 0.06);
+}
+.adb-shot-img {
+  max-width: 100%; max-height: 360px; object-fit: contain; border-radius: 10px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55); display: block;
+}

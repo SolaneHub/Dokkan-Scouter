@@ -115,6 +115,12 @@ def _add_farming_and_ai_arguments(parser: argparse.ArgumentParser) -> None:
         "--config", type=str, default="config/settings.yaml", help="Path to YAML configuration file"
     )
     parser.add_argument(
+        "--gui",
+        action="store_true",
+        default=False,
+        help="Launch the native PyWebView desktop interface",
+    )
+    parser.add_argument(
         "--version", "-v", action="version", version=f"Dokkan-Scouter v{__version__}"
     )
 
@@ -208,6 +214,12 @@ def _dispatch_ai_and_challenge_modes(
     engine: BotEngine,
     cmd: str,
 ) -> bool:
+    if cmd in ("gui", "app", "ui") or getattr(args, "gui", False):
+        from dokkan_scouter.ui.desktop_app import launch_desktop_app
+
+        launch_desktop_app(engine)
+        return True
+
     if cmd in ("enrich-box", "enrich_box", "enrich") or args.enrich_box:
         cli = TerminalCLI(engine)
         cli.handle_enrich_box(args.subcommand_args)

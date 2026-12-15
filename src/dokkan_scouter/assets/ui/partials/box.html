@@ -1,0 +1,59 @@
+<div id="view-box" class="workspace hidden">
+  <div class="box-cols">
+    <div class="pod box-main-pod">
+      <div class="pod-head">
+        <span class="pod-title" id="box-title">Scanned Box</span>
+        <div class="box-head-actions">
+          <button class="btn-ghost box-btn-sm" onclick="enrichBox(false)">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3z"/><path d="M5 19l1-2.5L8.5 15 6 14l-1-2.5L4 14l-2.5 1L4 16.5 5 19z"/></svg>
+            Enrich Box
+          </button>
+          <button class="btn-ghost box-btn-sm" onclick="enrichBox(true)">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+            Force Sync
+          </button>
+          <button class="btn-primary box-btn-sm" onclick="goTab('bot')">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V5a1 1 0 0 1 1-1h2M20 7V5a1 1 0 0 0-1-1h-2M4 17v2a1 1 0 0 0 1 1h2M20 17v2a1 1 0 0 1-1 1h-2"/><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+            Scan Box
+          </button>
+        </div>
+      </div>
+      <div class="box-search-wrap">
+        <svg class="ico box-search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+        <input id="box-filter" class="gallery-search" placeholder="Filter scanned units..." oninput="renderBoxView()" />
+      </div>
+      <div id="box-msg" class="box-msg"></div>
+      <div id="box-grid" class="box-grid"></div>
+    </div>
+
+    <div class="box-side-col">
+      <div class="pod box-own-pod">
+        <div class="pod-head own-head">
+          <div class="own-title-row">
+            <span class="pod-title" id="own-title">Box Ownership</span>
+            <div class="own-badges">
+              <span id="own-owned-pill" class="pill ok">0 Owned</span>
+              <span id="own-miss-pill" class="pill bad">0 Excluded</span>
+            </div>
+          </div>
+          <div class="own-actions">
+            <button class="btn-ghost box-btn-sm" onclick="resetBox('missing')">Restore Missing</button>
+            <button class="btn-ghost box-btn-sm own-reset-btn" onclick="resetBox('all')">Reset All</button>
+          </div>
+        </div>
+        <div id="own-list" class="box-list"></div>
+      </div>
+
+      <div class="pod">
+        <div class="pod-head">
+          <span class="pod-title">Partner Finder</span>
+        </div>
+        <div class="box-search-wrap">
+          <svg class="ico box-search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+          <input id="partner-inp" class="gallery-search" placeholder="Search unit for linking partners..." oninput="searchPartnersInline()" />
+        </div>
+        <div id="partner-res" class="partner-list"></div>
+      </div>
+    </div>
+  </div>
+</div>

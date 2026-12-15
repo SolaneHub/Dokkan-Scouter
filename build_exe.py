@@ -121,6 +121,8 @@ def build(onefile: bool = False) -> None:
         "rich.text",
         "--hidden-import",
         "rich.prompt",
+        "--hidden-import",
+        "webview",
         "--collect-all",
         "rapidocr_onnxruntime",
     ]

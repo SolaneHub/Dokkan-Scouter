@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<link rel="icon" href="data:," />
+<title>Dokkan Scouter</title>
+<style>
+<!-- @include styles/base.css -->
+<!-- @include styles/team_ai.css -->
+<!-- @include styles/sections.css -->
+<!-- @include styles/auto_bot.css -->
+<!-- @include styles/box.css -->
+<!-- @include styles/adb.css -->
+<!-- @include styles/animations.css -->
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="brand-mark">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+    </span>
+    SCOUTER <span id="ver-lbl" class="ver"></span>
+  </div>
+  <div class="nav-pills">
+    <button id="nav-home" class="nav-pill active" onclick="switchTab('home', this)">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 10v9a1 1 0 001 1h4v-5h4v5h4a1 1 0 001-1v-9"/></svg>
+      HOME
+    </button>
+    <button id="nav-ai" class="nav-pill" onclick="switchTab('ai', this)">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6M16 16l4 4M19 21l2-2"/></svg>
+      TEAM AI
+    </button>
+    <button id="nav-bot" class="nav-pill" onclick="switchTab('bot', this)">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9 16h6"/></svg>
+      AUTO BOT
+    </button>
+    <button id="nav-box" class="nav-pill" onclick="switchTab('box', this)">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      BOX
+    </button>
+    <button id="nav-adb" class="nav-pill" onclick="switchTab('adb', this)">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>
+      ADB
+    </button>
+  </div>
+  <div class="top-right">
+    <button id="excl-btn" class="excl-chip hidden" onclick="openExcludedModal()">0 Excluded</button>
+    <button id="adb-chip" class="status-chip" onclick="openDeviceModal()"><span class="status-dot"></span><span>0 ADB</span></button>
+  </div>
+</header>
+
+<!-- @include partials/home.html -->
+<!-- @include partials/team_ai.html -->
+<!-- @include partials/auto_bot.html -->
+<!-- @include partials/box.html -->
+<!-- @include partials/adb.html -->
+
+<div id="modal" class="modal-bg hidden" onclick="closeModal()">
+  <div id="modal-body" class="modal-card" onclick="event.stopPropagation()"></div>
+</div>
+
+<script>
+<!-- @include js/core.js -->
+<!-- @include js/team_ai.js -->
+<!-- @include js/auto_bot.js -->
+<!-- @include js/box.js -->
+<!-- @include js/adb.js -->
+</script>
+</body>
+</html>

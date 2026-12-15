@@ -453,6 +453,10 @@ class TerminalCLI:
             self.handle_challenge_interactive(cmd_args)
         elif cmd in ("scan-box", "box-scan", "scan"):
             self.handle_box_scan_interactive(cmd_args)
+        elif cmd in ("gui", "app", "ui"):
+            from dokkan_scouter.ui.desktop_app import launch_desktop_app
+
+            launch_desktop_app(self.engine)
         else:
             return False
         return True

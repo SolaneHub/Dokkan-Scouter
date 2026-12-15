@@ -1,0 +1,44 @@
+<div id="view-ai" class="workspace hidden">
+  <div class="event-hero">
+    <div class="hero-wrap">
+      <div class="hero-left">
+        <div class="hero-banner" title="Select Event" onclick="event.stopPropagation();toggleEventMenu()"><img id="hero-banner-img" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" onerror="this.style.display='none'" /></div>
+        <div class="hero-meta">
+          <div id="hero-title" class="hero-title">Loading...</div>
+        </div>
+      </div>
+      <div id="event-menu" class="event-menu hidden" onclick="event.stopPropagation()">
+        <div id="event-menu-list" class="event-menu-list"></div>
+      </div>
+    </div>
+    <div class="hero-controls">
+      <div class="stage-wrap">
+        <button id="stage-btn" class="stage-btn" onclick="event.stopPropagation();toggleStageMenu()"><span id="stage-btn-lbl">Loading stages...</span></button>
+        <div id="stage-menu" class="stage-menu hidden" onclick="event.stopPropagation()"></div>
+      </div>
+      <div id="diff-select" class="diff-wrap hidden">
+        <button id="diff-btn" class="diff-btn" onclick="event.stopPropagation();toggleDiffMenu()">
+          <span id="diff-dot" class="diff-dot"></span>
+          <span id="diff-btn-lbl">Difficulty</span>
+        </button>
+        <div id="diff-menu" class="diff-menu hidden" onclick="event.stopPropagation()"></div>
+      </div>
+      <button id="lead-lock-btn" class="btn-ghost hero-lock-btn" onclick="openCardSearchModal('leader')">Lock Leader</button>
+    </div>
+  </div>
+
+  <div class="ai-grid">
+    <div id="battlefield" class="battlefield"></div>
+    <aside class="sidebar">
+      <div class="side-sec pool-pod">
+        <div class="side-head"><span>Team Pool</span></div>
+        <div id="pool-switch" class="pool-grid">
+          <button id="btn-lazy" class="pool-opt active" onclick="setMode('lazy')">Lazy Box</button>
+          <button id="btn-bis" class="pool-opt" onclick="setMode('bis')">Best-in-Slot</button>
+          <button id="btn-scanned" class="pool-opt" onclick="setMode('scanned')" disabled>Scanned</button>
+        </div>
+      </div>
+      <div id="sidebar" class="sidebar-dyn"></div>
+    </aside>
+  </div>
+</div>

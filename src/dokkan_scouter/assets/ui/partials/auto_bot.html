@@ -1,0 +1,77 @@
+<div id="view-bot" class="workspace hidden">
+  <div class="bot-deck">
+    <div class="bot-hero">
+      <div class="bot-hero-left">
+        <h1 class="bot-hero-title">Auto Bot</h1>
+      </div>
+      <div class="bot-hero-meta">
+        <span id="bot-status-pill" class="pill"><span class="status-dot"></span><span>IDLE</span></span>
+        <button class="btn-ghost" onclick="openDeviceModal()">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>
+          ADB Setup
+        </button>
+      </div>
+    </div>
+
+    <div class="mode-row">
+      <div class="mode-card active" style="--mode-color:#f59e0b" onclick="pickBotMode(this, 'eza')">
+        <span class="mc-ico"><svg class="ico-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span>
+        <div><b>EZA Climb</b><span>Zeni &amp; Medals</span></div>
+      </div>
+      <div class="mode-card" style="--mode-color:#38bdf8" onclick="pickBotMode(this, 'stage')">
+        <span class="mc-ico"><svg class="ico-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3"/></svg></span>
+        <div><b>Stage Farm</b><span>Auto-Clear &amp; Links</span></div>
+      </div>
+      <div class="mode-card" style="--mode-color:#a78bfa" onclick="pickBotMode(this, 'scan')">
+        <span class="mc-ico"><svg class="ico-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></span>
+        <div><b>Box Scanner</b><span>OCR Sync</span></div>
+      </div>
+    </div>
+
+    <div id="bot-opts" class="opt-row"></div>
+
+    <div class="bot-split">
+      <div class="bot-main">
+        <div class="pod-head">
+          <span class="pod-title">Telemetry &amp; Control</span>
+          <span id="bot-mode-pill" class="pill mode-pill" style="--mode-color:#f59e0b">EZA Climb</span>
+        </div>
+        <div class="bot-main-body">
+          <div class="ring-wrap">
+            <div class="ring-reticle"></div>
+            <svg viewBox="0 0 120 120">
+              <circle cx="60" cy="60" r="52" stroke="rgba(148,163,184,0.14)" stroke-width="7" fill="none"/>
+              <circle id="hud-ring" cx="60" cy="60" r="52" stroke="#22c55e" stroke-width="7" fill="none"
+                      stroke-linecap="round" stroke-dasharray="326.7" stroke-dashoffset="326.7" style="transition:stroke-dashoffset .4s ease, stroke .25s ease;"/>
+            </svg>
+            <div class="ring-center">
+              <div id="hud-state" class="hud-state-lbl">READY</div>
+              <div id="hud-sub" class="hud-sub-lbl">Standby</div>
+            </div>
+          </div>
+
+          <div class="bot-controls-col">
+            <div class="kpi-row">
+              <div class="kpi"><div class="kpi-val" id="kpi-task">IDLE</div><div class="kpi-lbl">State</div></div>
+              <div class="kpi"><div class="kpi-val" id="kpi-runs">0</div><div class="kpi-lbl">Runs</div></div>
+              <div class="kpi"><div class="kpi-val" id="kpi-dev">0</div><div class="kpi-lbl">Devices</div></div>
+            </div>
+            <div class="bot-btns">
+              <button id="bot-cta" class="cta-btn" onclick="toggleBot()">START SCOUTER</button>
+              <button id="bot-pause" class="btn-ghost hidden" onclick="pauseResumeBot()">Pause</button>
+            </div>
+            <div id="bot-err" class="bot-err"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="log-pod">
+        <div class="pod-head">
+          <span class="pod-title">Execution Log</span>
+          <span class="pill">Live Feed</span>
+        </div>
+        <div id="bot-logs" class="log-box">Ready. Select a mode and press START SCOUTER.</div>
+      </div>
+    </div>
+  </div>
+</div>

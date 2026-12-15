@@ -1,0 +1,112 @@
+<div id="view-home" class="workspace">
+  <div class="home-bento">
+    <div class="bento-main">
+      <section class="bento-spotlight">
+        <img id="spot-ev-bg" class="spot-ev-bg hidden" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" referrerpolicy="no-referrer" onerror="this.classList.add('hidden')" />
+        <img id="spot-char-art" class="spot-char-art hidden" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" referrerpolicy="no-referrer" onerror="this.classList.add('hidden')" />
+        <div class="spot-scrim" aria-hidden="true"></div>
+        <div class="spot-top">
+          <div class="spot-brand">
+            <h1 class="spot-title">Dokkan Scouter</h1>
+            <div id="home-status-pills" class="home-pills">
+              <span class="pill">Syncing...</span>
+            </div>
+          </div>
+          <div class="spot-ctas">
+            <button class="btn-primary spot-play-btn" onclick="goTab('ai')">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6M16 16l4 4"/></svg>
+              Open Team AI
+            </button>
+          </div>
+        </div>
+
+        <div id="home-squad-preview" class="spot-squad">
+          <div class="squad-empty">Analyzing active event &amp; optimal squad...</div>
+        </div>
+      </section>
+
+      <section class="bento-discovery">
+        <div class="sec-head">
+          <h2 class="sec-head-title">Challenge Discovery</h2>
+          <button id="tile-ai-stat" class="pill click item" onclick="goTab('ai')">All Events</button>
+        </div>
+        <div id="home-events-strip" class="events-strip"></div>
+      </section>
+    </div>
+
+    <aside class="bento-rail">
+      <section class="bento-card b-bot">
+        <div class="bc-head">
+          <div class="bc-title-wrap">
+            <span class="hc-ico c-green">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9 16h6"/></svg>
+            </span>
+            <div>
+              <h2 class="bc-title">Auto Bot</h2>
+              <div class="bc-sub">One-tap autonomous run</div>
+            </div>
+          </div>
+          <span id="tile-bot-stat" class="pill ok">IDLE</span>
+        </div>
+
+        <div class="quick-modes">
+          <button class="qm-btn" onclick="quickBotGo('eza')">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            EZA
+          </button>
+          <button class="qm-btn" onclick="quickBotGo('stage')">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>
+            Stage
+          </button>
+          <button class="qm-btn" onclick="quickBotGo('scan')">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            Scan
+          </button>
+        </div>
+
+        <button class="btn-primary b-bot-cta" onclick="goTab('bot')">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+          Open Bot Console
+        </button>
+      </section>
+
+      <div class="bento-pair">
+        <section class="bento-card b-box" onclick="goTab('box')">
+          <div class="bc-head">
+            <span class="hc-ico c-amber">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            </span>
+            <span id="tile-box-stat" class="pill warn">0 Units</span>
+          </div>
+          <div>
+            <h2 class="bc-title">Box &amp; Partners</h2>
+            <div class="bc-sub">Inspect units &amp; links</div>
+          </div>
+        </section>
+
+        <section class="bento-card b-adb" onclick="goTab('adb')">
+          <div class="bc-head">
+            <span class="hc-ico c-violet">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>
+            </span>
+            <span id="tile-adb-stat" class="pill">0 ADB</span>
+          </div>
+          <div>
+            <h2 class="bc-title">ADB &amp; Mirror</h2>
+            <div class="bc-sub">Wireless &amp; scrcpy</div>
+          </div>
+        </section>
+      </div>
+
+      <section class="bento-card b-sys">
+        <div class="bc-head">
+          <h2 class="sec-head-title">System Diagnostics</h2>
+          <button class="pill click" onclick="runHomeDoctor()">Refresh</button>
+        </div>
+        <div id="home-doctor" class="sys-badges">
+          <span class="pill">Checking environment...</span>
+        </div>
+      </section>
+    </aside>
+  </div>
+</div>
