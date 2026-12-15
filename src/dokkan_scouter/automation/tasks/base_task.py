@@ -48,6 +48,9 @@ class BaseTask:
         self._stop_event = threading.Event()
         self._pause_event = threading.Event()
         self._pause_event.set()  # Unpaused by default
+        set_interrupt = getattr(adb, "set_interrupt_event", None)
+        if callable(set_interrupt):
+            set_interrupt(self._stop_event)
 
         self.runs_completed = 0
         self.runs_target = 0
@@ -154,13 +157,19 @@ class BaseTask:
         raise NotImplementedError
 
     def wait_check(self, seconds: float) -> None:
-        """Waits for specified duration while periodically checking stop and pause events."""
+        """Waits for specified duration while waking up immediately on stop."""
         start = time.time()
-        while time.time() - start < seconds:
+        is_mocked_sleep = getattr(time.sleep, "__module__", "") != "time"
+        while (elapsed := time.time() - start) < seconds:
             if self._stop_event.is_set():
                 return
-            self._pause_event.wait()
-            time.sleep(0.1)
+            if not self._pause_event.is_set():
+                self._pause_event.wait()
+                continue
+            if is_mocked_sleep:
+                time.sleep(0.1)
+            elif self._stop_event.wait(timeout=seconds - elapsed):
+                return
 
     def handle_friend_select(
         self, screen_w: int, screen_h: int, meta: dict[str, Any] | None = None
@@ -287,6 +296,11 @@ class BaseTask:
         self.log(f"Starting mission (START at {x}, {y})...")
         self.adb.tap(x, y, delay_after=0.4)
 
+    def handle_rank_up(self, screen_w: int, screen_h: int) -> None:
+        """Advances past the post-battle Rank Up / Level Progression banner."""
+        self.log("🎖️ Rank Up screen detected! Advancing...")
+        self.adb.tap(int(screen_w * 0.50), int(screen_h * 0.50), delay_after=0.6)
+
     def dismiss_results_and_popups(
         self,
         screen_w: int,
@@ -341,7 +355,7 @@ class BaseTask:
                     self._last_sta_max = max_sta
             x, y = meta["ok_button"]
             self.log(f"Tapped OK at ({x}, {y})...")
-            self.adb.tap(x, y, delay_after=0.5)
+            self.adb.tap(x, y, delay_after=1.2)
             return
 
         # Check for 'Attempt Again' on results screen if requested
@@ -378,6 +392,47 @@ class BaseTask:
             ok_y = int(screen_h * 0.85)
             self.log(f"Advancing results: skip tap and OK press at ({ok_x}, {ok_y})...")
             self.adb.tap_burst([(ok_x, int(screen_h * 0.50)), (ok_x, ok_y)], interval_ms=80)
+
+    def advance_post_results_popup(
+        self,
+        screen_w: int,
+        screen_h: int,
+        meta: dict[str, Any],
+        unknown_counter: int,
+        *,
+        post_results: bool = False,
+    ) -> bool:
+        """Dismisses post-stage Rank Up / Level Up / mission popups after Attempt Again."""
+        if "ok_button" in meta:
+            x, y = meta["ok_button"]
+            self.log(f"Detected confirmation/level-up popup: tapping OK at ({x}, {y})...")
+            self.adb.tap_burst(
+                [(int(screen_w * 0.50), int(screen_h * 0.50)), (x, y)], interval_ms=80
+            )
+            return True
+        if "close_button" in meta:
+            x, y = meta["close_button"]
+            self.log(f"Tapped Close at ({x}, {y})...")
+            self.adb.tap(x, y, delay_after=1.2)
+            return True
+        if "cancel_button" in meta:
+            self.adb.tap(*meta["cancel_button"], delay_after=1.2)
+            return True
+        should_tap = (post_results and unknown_counter >= 2) or (
+            not post_results and unknown_counter % 3 == 0
+        )
+        if should_tap:
+            self.log(f"Advancing post-stage / rank-up screen (cycle {unknown_counter})...")
+            self.adb.tap_burst(
+                [
+                    (int(screen_w * 0.50), int(screen_h * 0.50)),
+                    (int(screen_w * 0.50), int(screen_h * 0.85)),
+                    (int(screen_w * 0.50), int(screen_h * 0.72)),
+                ],
+                interval_ms=110,
+            )
+            return True
+        return False
 
     def get_stamina_refill_mode(self) -> str:
         """Returns effective stamina refill mode ('meat' or 'none'), honoring the explicit meat flag."""

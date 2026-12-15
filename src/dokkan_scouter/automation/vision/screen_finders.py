@@ -324,7 +324,7 @@ def find_stage_saiyan_training(
 
 def find_deck_remove_all(vision: VisionProtocol, screen: np.ndarray) -> tuple[int, int] | None:
     """Finds the 'Remove All' button on the team deck in Team Formation."""
-    m = vision.find_template(screen, "button_deck_remove_all", threshold=0.80)
+    m = vision.find_template(screen, "button_deck_remove_all", threshold=0.65)
     if m:
         return (m[0], m[1])
     return None
@@ -535,3 +535,42 @@ def has_auto_controls(vision: VisionProtocol, screen: np.ndarray) -> bool:
         or find_auto_battle_off(vision, screen) is not None
         or find_auto_battle_on(vision, screen) is not None
     )
+
+
+def is_rank_up_screen(screen: np.ndarray) -> bool:
+    """
+    Detects Dokkan's post-battle Rank Up / Level Progression or EZA Clear Bonus banner
+    (green RANK header panel + dark modal band + cyan or yellow border line).
+    """
+    if screen.ndim != 3 or screen.shape[2] < 3:
+        return False
+    h, w = screen.shape[:2]
+    if h < 200 or w < 200:
+        return False
+
+    hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
+    x_lo, x_hi = int(w * 0.10), int(w * 0.90)
+
+    # 1. Green RANK header panel (y = 0.22..0.32)
+    rank_roi = hsv[int(h * 0.22) : int(h * 0.32), x_lo:x_hi]
+    green_mask = cv2.inRange(rank_roi, np.array([40, 80, 50]), np.array([80, 255, 200]))
+    if float(np.mean(green_mask > 0)) < 0.45:
+        return False
+
+    # 2a. Rank Up banner: dark modal (y = 0.38..0.54) + cyan top border (y = 0.335..0.355)
+    mid_roi = screen[int(h * 0.38) : int(h * 0.54), x_lo:x_hi]
+    if float(np.mean(mid_roi.max(axis=2) < 35)) >= 0.70:
+        cyan_roi = hsv[int(h * 0.335) : int(h * 0.355), x_lo:x_hi]
+        cyan_mask = cv2.inRange(cyan_roi, np.array([80, 150, 150]), np.array([105, 255, 255]))
+        if float(np.mean(cyan_mask > 0)) >= 0.12:
+            return True
+
+    # 2b. EZA Clear Bonus banner: dark modal (y = 0.44..0.56) + yellow bottom border (y = 0.575..0.595)
+    bonus_roi = screen[int(h * 0.44) : int(h * 0.56), x_lo:x_hi]
+    if float(np.mean(bonus_roi.max(axis=2) < 35)) >= 0.70:
+        yel_roi = hsv[int(h * 0.575) : int(h * 0.595), x_lo:x_hi]
+        yel_mask = cv2.inRange(yel_roi, np.array([20, 150, 150]), np.array([38, 255, 255]))
+        if float(np.mean(yel_mask > 0)) >= 0.10:
+            return True
+
+    return False

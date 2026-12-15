@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from dokkan_scouter.automation.tasks import link_level_deck as _deck
 from dokkan_scouter.automation.tasks.base_task import BaseTask
 from dokkan_scouter.automation.vision.game_state import GameState
 
@@ -36,6 +37,9 @@ class StageFarmTask(BaseTask):
         use_boost: bool | None = None,
         use_meat: bool | None = None,
         preferred_difficulty: str | None = None,
+        auto_swap_links: bool = False,
+        filter_ur: bool = False,
+        filter_lr: bool = False,
         on_status: Callable[[str], None] | None = None,
         on_run_complete: Callable[[int, int], None] | None = None,
     ) -> None:
@@ -45,7 +49,74 @@ class StageFarmTask(BaseTask):
         self.preferred_difficulty: str | None = (
             preferred_difficulty.lower() if preferred_difficulty else None
         )
+        self.auto_swap = auto_swap_links
+        self.filter_ur = filter_ur
+        self.filter_lr = filter_lr
+        self.protected_slots: list[int] = list(
+            self.config.get("link_leveling", {}).get("protected_slots", [])
+        )
+        self.box_filter_initialized = False
+        self.ensure_filter_every_run = False
+        self.box_confirm_coords: tuple[float, float] = (0.88, 0.88)
+        self.cached_filter_screen: np.ndarray | None = None
+        self._needs_team_link_check = self.auto_swap
+        self._team_prepared_for_run = False
+        self.pending_slot_replacement: int | None = None
+        self.swapped_count = 0
         self.stamina_depleted = False
+
+    def open_box_filter(
+        self, screen_w: int, screen_h: int, meta: dict[str, Any] | None = None
+    ) -> bool:
+        """Opens the Character Box Filter / Sort modal from Team Formation screen."""
+        return _deck.open_box_filter(self, screen_w, screen_h, meta)
+
+    def set_box_link_filter(
+        self,
+        mode: str = "level_up_possible",
+        screen_w: int | None = None,
+        screen_h: int | None = None,
+    ) -> bool:
+        """Configures Display Order and Link Skill Level filter in the Filter / Sort modal."""
+        return _deck.set_box_link_filter(self, mode=mode, screen_w=screen_w, screen_h=screen_h)
+
+    def check_team_links_via_filter(self, screen_w: int, screen_h: int) -> dict[int, bool]:
+        """Checks current team slots against Link Level filter and returns maxed slot map."""
+        return _deck.check_team_links_via_filter(self, screen_w, screen_h)
+
+    def rebuild_team_from_box(
+        self,
+        screen_w: int,
+        screen_h: int,
+        meta: dict[str, Any] | None = None,
+        *,
+        screen: np.ndarray | None = None,
+    ) -> bool:
+        """Rebuilds the team from the 'Level Up Possible' box when maxed units are detected."""
+        return _deck.rebuild_team_from_box(self, screen_w, screen_h, meta, screen=screen)
+
+    def check_and_swap_team_via_filter(
+        self,
+        screen_w: int,
+        screen_h: int,
+        meta: dict[str, Any] | None = None,
+        *,
+        screen: np.ndarray | None = None,
+    ) -> bool:
+        """Inspects and swaps maxed-link units on Team Formation if auto_swap is active."""
+        return _deck.check_and_swap_team_via_filter(self, screen_w, screen_h, meta, screen=screen)
+
+    def _record_run_completed(self) -> None:
+        """Records a completed run and schedules link check for next run if auto_swap is active."""
+        self.runs_completed += 1
+        if self.auto_swap:
+            self._needs_team_link_check = True
+        self._team_prepared_for_run = False
+        tot_display = self.runs_target if self.runs_target is not None else "∞"
+        self.log(f"Stage cleared! [{self.runs_completed}/{tot_display}]")
+        self.on_run_complete(
+            self.runs_completed, self.runs_target if self.runs_target is not None else 0
+        )
 
     def handle_boost_toggle(self, screen: np.ndarray, w: int, h: int, meta: dict[str, Any]) -> None:
         """Controls the Boost feature according to self.use_boost flag and handles 0/3 depletion."""
@@ -116,14 +187,18 @@ class StageFarmTask(BaseTask):
         )
         diff_display = self.preferred_difficulty.upper() if self.preferred_difficulty else "Auto"
 
+        swap_display = "ON" if self.auto_swap else "OFF"
         self.log(
-            f"Starting Stage Farm: {runs_display} runs scheduled (Boost: {boost_display}, Diff: {diff_display})."
+            f"Starting Stage Farm: {runs_display} runs scheduled "
+            f"(Boost: {boost_display}, Diff: {diff_display}, Auto-Swap Links: {swap_display})."
         )
 
         unknown_counter = 0
         in_run = False
         battle_seen = False
-        loop_delay = self.config.get("bot", {}).get("loop_delay", 0.4)
+        post_results = False
+        battle_poll_delay = min(float(self.config.get("bot", {}).get("loop_delay", 0.4)), 0.35)
+        fast_poll_delay = 0.08
 
         while not self._stop_event.is_set() and (
             self.runs_target is None or self.runs_completed < self.runs_target
@@ -139,198 +214,231 @@ class StageFarmTask(BaseTask):
                 self.log(f"⚠️ Screencap error: {e!s}")
                 self.wait_check(0.5)
                 continue
+            if self._stop_event.is_set():
+                break
 
             h, w = screen.shape[:2]
-            state, meta = self.detector.detect(
-                screen,
-                expected_states=(
-                    GameState.BATTLE_SCREEN,
-                    GameState.MAP_SCREEN,
+            with self.vision.frame_context(screen):
+                state, meta = self.detector.detect(
+                    screen,
+                    expected_states=(
+                        GameState.BATTLE_SCREEN,
+                        GameState.MAP_SCREEN,
+                        GameState.RESULTS_SCREEN,
+                        GameState.RANK_UP,
+                        GameState.TEAM_CONFIRM,
+                        GameState.TEAM_EDIT,
+                        GameState.STAGE_SELECT,
+                        GameState.FRIEND_SELECT,
+                        GameState.KO_SCREEN,
+                        GameState.HOME_SCREEN,
+                    ),
+                    prev_state=self.current_state,
+                    only_expected=True,
+                )
+                if self._stop_event.is_set():
+                    break
+                self.current_state = state
+                if state not in (
+                    GameState.UNKNOWN,
                     GameState.RESULTS_SCREEN,
-                    GameState.TEAM_CONFIRM,
-                    GameState.STAGE_SELECT,
-                    GameState.FRIEND_SELECT,
+                    GameState.RANK_UP,
+                    GameState.FRIEND_REQUEST,
                     GameState.KO_SCREEN,
-                ),
-                prev_state=self.current_state,
-            )
-            self.current_state = state
+                ):
+                    post_results = False
 
-            # Check for character box full safety
-            if self.vision.find_template(screen, "popup_box_full"):
-                self.log("📦 Character Box full! Sell or train Hercule statues and restart.")
-                self.stop()
-                break
-
-            # 1. Stamina Empty (Refill with Aged Meat if meat mode enabled, otherwise stop cleanly)
-            if state == GameState.STAMINA_EMPTY:
-                unknown_counter = 0
-                if self.get_stamina_refill_mode() == "meat":
-                    if self.handle_stamina_refill(w, h, meta):
-                        self.wait_check(0.6)
-                        continue
-                elif "cancel_button" in meta:
-                    self.adb.tap(*meta["cancel_button"], delay_after=1.5)
-                else:
-                    self.adb.tap(int(w * 0.50), int(h * 0.785), delay_after=1.5)
-
-                self.stamina_depleted = True
-                self.log("⚡ Stamina depleted! Stage farming completed successfully.")
-                self.stop()
-                break
-
-            # 2. Stage & Difficulty Selection
-            if state == GameState.STAGE_SELECT:
-                unknown_counter = 0
-                if in_run and battle_seen:
-                    self.runs_completed += 1
-                    in_run = False
-                    battle_seen = False
-                    tot_display = self.runs_target if self.runs_target is not None else "∞"
-                    self.log(f"Stage cleared! [{self.runs_completed}/{tot_display}]")
-                    self.on_run_complete(
-                        self.runs_completed, self.runs_target if self.runs_target is not None else 0
-                    )
-
-                if self.runs_target is not None and self.runs_completed >= self.runs_target:
-                    self.log(f"Target of {self.runs_completed} runs reached!")
+                # Box full safety check (only possible on post-battle / unknown modal screens)
+                if state in (
+                    GameState.UNKNOWN,
+                    GameState.RESULTS_SCREEN,
+                ) and self.vision.find_template(screen, "popup_box_full"):
+                    self.log("📦 Character Box full! Sell or train Hercule statues and restart.")
                     self.stop()
                     break
 
-                self.handle_stage_selection(screen, w, h, meta)
-                self.wait_check(0.5)
+                # 1. Stamina Empty (Refill with Aged Meat if meat mode enabled, otherwise stop cleanly)
+                if state == GameState.STAMINA_EMPTY:
+                    unknown_counter = 0
+                    if self.get_stamina_refill_mode() == "meat":
+                        if self.handle_stamina_refill(w, h, meta):
+                            self.wait_check(0.35)
+                            continue
+                    elif "cancel_button" in meta:
+                        self.adb.tap(*meta["cancel_button"], delay_after=0.6)
+                    else:
+                        self.adb.tap(int(w * 0.50), int(h * 0.785), delay_after=0.6)
 
-            # 3. Friend Selection
-            elif state == GameState.FRIEND_SELECT:
-                unknown_counter = 0
-                if in_run and battle_seen:
-                    self.runs_completed += 1
-                    in_run = False
-                    battle_seen = False
-                    tot_display = self.runs_target if self.runs_target is not None else "∞"
-                    self.log(f"Stage cleared! [{self.runs_completed}/{tot_display}]")
-                    self.on_run_complete(
-                        self.runs_completed, self.runs_target if self.runs_target is not None else 0
-                    )
-
-                if self.runs_target is not None and self.runs_completed >= self.runs_target:
-                    self.log(f"Target of {self.runs_completed} runs reached!")
+                    self.stamina_depleted = True
+                    self.log("⚡ Stamina depleted! Stage farming completed successfully.")
                     self.stop()
                     break
 
-                self.handle_friend_select(w, h, meta)
-                self.wait_check(0.5)
-
-            # 4. Team Confirmation Screen
-            elif state == GameState.TEAM_CONFIRM:
-                unknown_counter = 0
-                self.handle_boost_toggle(screen, w, h, meta)
-                self.handle_team_confirm_friend_reset(w, h, meta, screen=screen)
-                self.tap_start_team(w, h, meta)
-                in_run = True
-                battle_seen = False
-                self.wait_check(0.5)
-
-            # 5. Map Screen
-            elif state == GameState.MAP_SCREEN:
-                unknown_counter = 0
-                in_run = True
-                battle_seen = True
-                self.handle_map(w, h, meta, screen=screen)
-                self.wait_check(0.5)
-
-            # 6. Battle Screen
-            elif state == GameState.BATTLE_SCREEN:
-                unknown_counter = 0
-                in_run = True
-                battle_seen = True
-                self.handle_battle(w, h, meta, screen=screen)
-                self.wait_check(0.5)
-
-            # 7. KO Screen
-            elif state == GameState.KO_SCREEN:
-                unknown_counter = 0
-                battle_seen = True
-                self.adb.tap(int(w * 0.50), int(h * 0.50), delay_after=0.4)
-
-            # 8. Results Screen & Rewards
-            elif state == GameState.RESULTS_SCREEN:
-                unknown_counter = 0
-                if in_run and battle_seen:
-                    self.runs_completed += 1
-                    in_run = False
-                    battle_seen = False
-                    tot_display = self.runs_target if self.runs_target is not None else "∞"
-                    self.log(f"Stage cleared! [{self.runs_completed}/{tot_display}]")
-                    self.on_run_complete(
-                        self.runs_completed, self.runs_target if self.runs_target is not None else 0
-                    )
+                # 2. Stage & Difficulty Selection
+                if state == GameState.STAGE_SELECT:
+                    unknown_counter = 0
+                    if in_run and battle_seen:
+                        in_run = False
+                        battle_seen = False
+                        self._record_run_completed()
 
                     if self.runs_target is not None and self.runs_completed >= self.runs_target:
                         self.log(f"Target of {self.runs_completed} runs reached!")
-                        self.dismiss_results_and_popups(
-                            w, h, meta, prefer_again=False, screen=screen
-                        )
                         self.stop()
                         break
 
-                prefer_again = self.runs_target is None or self.runs_completed < self.runs_target
-                self.dismiss_results_and_popups(
-                    w, h, meta, prefer_again=prefer_again, screen=screen
-                )
-                self.wait_check(0.5)
+                    self.handle_stage_selection(screen, w, h, meta)
+                    self.wait_check(0.25)
+                    continue
 
-            # 9. Friend Request Popup
-            elif state == GameState.FRIEND_REQUEST:
-                unknown_counter = 0
-                self.dismiss_results_and_popups(w, h, meta, prefer_again=False, screen=screen)
-                if in_run and battle_seen:
-                    self.runs_completed += 1
-                    in_run = False
+                # 3. Friend Selection
+                if state == GameState.FRIEND_SELECT:
+                    unknown_counter = 0
+                    if in_run and battle_seen:
+                        in_run = False
+                        battle_seen = False
+                        self._record_run_completed()
+
+                    if self.runs_target is not None and self.runs_completed >= self.runs_target:
+                        self.log(f"Target of {self.runs_completed} runs reached!")
+                        self.stop()
+                        break
+
+                    self.handle_friend_select(w, h, meta)
+                    self.wait_check(0.25)
+                    continue
+
+                # 4. Team Confirmation Screen
+                if state == GameState.TEAM_CONFIRM:
+                    unknown_counter = 0
+                    self.handle_boost_toggle(screen, w, h, meta)
+                    if self.auto_swap and (
+                        not self.box_filter_initialized or self._needs_team_link_check
+                    ):
+                        self.check_and_swap_team_via_filter(w, h, meta, screen=screen)
+                        self.box_filter_initialized = True
+                        self._needs_team_link_check = False
+                        self._team_prepared_for_run = True
+                        self.wait_check(0.25)
+                        continue
+                    self.handle_team_confirm_friend_reset(w, h, meta, screen=screen)
+                    self.tap_start_team(w, h, meta)
+                    in_run = True
                     battle_seen = False
-                    tot_display = self.runs_target if self.runs_target is not None else "∞"
-                    self.log(f"Stage cleared! [{self.runs_completed}/{tot_display}]")
-                    self.on_run_complete(
-                        self.runs_completed, self.runs_target if self.runs_target is not None else 0
+                    self._team_prepared_for_run = False
+                    self.wait_check(0.35)
+                    continue
+
+                # 4b. Team Edit Screen (confirm formation after swap)
+                if state == GameState.TEAM_EDIT:
+                    unknown_counter = 0
+                    c_match = self.vision.find_template(screen, "button_confirm_formation")
+                    if c_match:
+                        self.adb.tap(c_match[0], c_match[1], delay_after=0.5)
+                    else:
+                        self.adb.tap(int(w * 0.88), int(h * 0.88), delay_after=0.5)
+                    continue
+
+                # 5. Map Screen
+                if state == GameState.MAP_SCREEN:
+                    unknown_counter = 0
+                    in_run = True
+                    battle_seen = True
+                    self.handle_map(w, h, meta, screen=screen)
+                    self.wait_check(battle_poll_delay)
+                    continue
+
+                # 6. Battle Screen
+                if state == GameState.BATTLE_SCREEN:
+                    unknown_counter = 0
+                    in_run = True
+                    battle_seen = True
+                    self.handle_battle(w, h, meta, screen=screen)
+                    self.wait_check(battle_poll_delay)
+                    continue
+
+                # 7. KO Screen
+                if state == GameState.KO_SCREEN:
+                    unknown_counter = 0
+                    battle_seen = True
+                    self.adb.tap(int(w * 0.50), int(h * 0.50), delay_after=0.2)
+                    continue
+
+                # 7b. Rank Up / Level Progression Screen
+                if state == GameState.RANK_UP:
+                    unknown_counter = 0
+                    post_results = True
+                    battle_seen = True
+                    self.handle_rank_up(w, h)
+                    continue
+
+                # 8. Results Screen & Rewards
+                if state == GameState.RESULTS_SCREEN:
+                    unknown_counter = 0
+                    post_results = True
+                    if in_run and battle_seen:
+                        in_run = False
+                        battle_seen = False
+                        self._record_run_completed()
+
+                        if self.runs_target is not None and self.runs_completed >= self.runs_target:
+                            self.log(f"Target of {self.runs_completed} runs reached!")
+                            self.dismiss_results_and_popups(
+                                w, h, meta, prefer_again=False, screen=screen
+                            )
+                            self.stop()
+                            break
+
+                    prefer_again = (
+                        self.runs_target is None or self.runs_completed < self.runs_target
                     )
-                self.wait_check(0.5)
+                    self.dismiss_results_and_popups(
+                        w, h, meta, prefer_again=prefer_again, screen=screen
+                    )
+                    self.wait_check(0.35)
+                    continue
 
-            # 10. Game Over Screen
-            elif state == GameState.GAME_OVER:
-                self.log("Defeat detected (Game Over)! Cancelling revival and stopping task.")
-                if "cancel_button" in meta:
-                    self.adb.tap(*meta["cancel_button"], delay_after=1.5)
-                else:
-                    self.adb.tap(int(w * 0.35), int(h * 0.60), delay_after=1.5)
-                self.stop()
-                break
+                # 9. Friend Request Popup
+                if state == GameState.FRIEND_REQUEST:
+                    unknown_counter = 0
+                    post_results = True
+                    self.dismiss_results_and_popups(w, h, meta, prefer_again=False, screen=screen)
+                    if in_run and battle_seen:
+                        in_run = False
+                        battle_seen = False
+                        self._record_run_completed()
+                    self.wait_check(0.25)
+                    continue
 
-            # 11. Home Screen notice
-            elif state == GameState.HOME_SCREEN:
-                self.log("Home screen detected: please enter the desired stage manually.")
-                self.wait_check(2.0)
+                # 10. Game Over Screen
+                if state == GameState.GAME_OVER:
+                    self.log("Defeat detected (Game Over)! Cancelling revival and stopping task.")
+                    if "cancel_button" in meta:
+                        self.adb.tap(*meta["cancel_button"], delay_after=0.6)
+                    else:
+                        self.adb.tap(int(w * 0.35), int(h * 0.60), delay_after=0.6)
+                    self.stop()
+                    break
 
-            # 12. Modal dialogs or unknown screens
-            else:
+                # 11. Home Screen notice
+                if state == GameState.HOME_SCREEN:
+                    self.log("Home screen detected: please enter the desired stage manually.")
+                    self.wait_check(1.0)
+                    continue
+
+                # 12. Modal dialogs or unknown screens
                 unknown_counter += 1
-                if "ok_button" in meta:
-                    self.log(f"Tapped OK at ({meta['ok_button'][0]}, {meta['ok_button'][1]})...")
-                    self.adb.tap(*meta["ok_button"], delay_after=1.5)
-                elif "close_button" in meta:
-                    self.log(
-                        f"Tapped Close at ({meta['close_button'][0]}, {meta['close_button'][1]})..."
+                if (
+                    "ok_button" in meta
+                    or "close_button" in meta
+                    or "cancel_button" in meta
+                    or not in_run
+                ):
+                    self.advance_post_results_popup(
+                        w, h, meta, unknown_counter, post_results=post_results
                     )
-                    self.adb.tap(*meta["close_button"], delay_after=1.5)
-                elif "cancel_button" in meta:
-                    self.adb.tap(*meta["cancel_button"], delay_after=1.5)
-                elif in_run:
-                    # Do not tap blindly during in-run transitions/animations; Auto Map & Auto Battle handle progression
-                    pass
-                elif unknown_counter % 5 == 0:
-                    self.log(f"Waiting on screen (cycle {unknown_counter})...")
-                    self.adb.tap(int(w * 0.50), int(h * 0.50), delay_after=0.8)
 
-            self.wait_check(loop_delay)
+            self.wait_check(battle_poll_delay if in_run and not post_results else fast_poll_delay)
 
         self.is_running = False
         self.log(f"Stage farming finished: {self.runs_completed} runs executed.")

@@ -357,37 +357,6 @@ def discover_pairing_endpoints(
     return entries
 
 
-def pair_wireless_auto(
-    discover_fn: Callable[[], list[tuple[str, str]]],
-    pair_fn: Callable[[str, str], str],
-    pairing_code: str,
-    *,
-    wait_timeout_s: float = 15.0,
-) -> str:
-    """Auto-discovers the pairing endpoint via mDNS and pairs using only the 6-digit code."""
-    code = pairing_code.strip()
-    if not code:
-        raise ValueError("Pairing code must not be empty.")
-    deadline = time.monotonic() + wait_timeout_s
-    while True:
-        entries = discover_fn()
-        if entries:
-            last_err: Exception | None = None
-            for _, endpoint in entries:
-                try:
-                    return pair_fn(endpoint, code)
-                except _ADB_CMD_ERRORS as e:
-                    last_err = e
-            if last_err is not None:
-                raise last_err
-        if time.monotonic() >= deadline:
-            raise RuntimeError(
-                "No Wireless Debugging pairing service found on the local network. "
-                "Open 'Pair device with pairing code' on your phone and retry."
-            )
-        time.sleep(0.8)
-
-
 def build_wireless_qr_payload(
     service_name: str | None = None, password: str | None = None
 ) -> tuple[str, str, str]:

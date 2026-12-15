@@ -33,7 +33,7 @@ def render_help(console: Console | None = None) -> None:
     table.add_row(
         "connect",
         "[serial]",
-        "Connect to device ('connect qr', 'connect pair [code]', 'connect wifi', or [serial])",
+        "Connect to device ('connect qr', 'connect wifi', or [serial])",
     )
     table.add_row("scrcpy", "", "Open scrcpy zero-latency screen mirroring")
     table.add_row("scrcpy-stop", "", "Close scrcpy window")

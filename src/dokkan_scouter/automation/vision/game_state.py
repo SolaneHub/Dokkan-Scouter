@@ -26,6 +26,7 @@ class GameState(enum.Enum):
     BATTLE_SCREEN = "BATTLE_SCREEN"
     DOKKAN_MODE = "DOKKAN_MODE"
     KO_SCREEN = "KO_SCREEN"
+    RANK_UP = "RANK_UP"
     RESULTS_SCREEN = "RESULTS_SCREEN"
     FRIEND_REQUEST = "FRIEND_REQUEST"
     GAME_OVER = "GAME_OVER"
@@ -54,6 +55,7 @@ class StateDetector:
         (
             GameState.FILTER_MODAL,
             GameState.RESULTS_SCREEN,
+            GameState.RANK_UP,
             GameState.BATTLE_SCREEN,
             GameState.MAP_SCREEN,
             GameState.KO_SCREEN,
@@ -72,6 +74,7 @@ class StateDetector:
     _DEFAULT_ORDER: tuple[GameState, ...] = (
         GameState.FILTER_MODAL,
         GameState.RESULTS_SCREEN,
+        GameState.RANK_UP,
         GameState.BATTLE_SCREEN,
         GameState.TEAM_CONFIRM,
         GameState.TEAM_EDIT,
@@ -256,6 +259,9 @@ class StateDetector:
 
         if state == GameState.KO_SCREEN:
             return bool(self.vision.find_template(screen, "banner_ko"))
+
+        if state == GameState.RANK_UP:
+            return screen_finders.is_rank_up_screen(screen)
 
         return False
 
@@ -500,6 +506,8 @@ class StateDetector:
         screen: np.ndarray,
         expected_states: Sequence[GameState] | None = None,
         prev_state: GameState | None = None,
+        *,
+        only_expected: bool = False,
     ) -> tuple[GameState, dict[str, Any]]:
         """
         Analyzes the screen and returns (GameState, action_metadata).
@@ -538,6 +546,9 @@ class StateDetector:
                 checked.add(state)
                 if self._check_state(state, screen, meta, w, h, cache):
                     return (state, meta)
+
+            if only_expected and expected_states:
+                return (GameState.UNKNOWN, meta)
 
             # 3. Full fallback scan in canonical priority order
             for state in self._DEFAULT_ORDER:

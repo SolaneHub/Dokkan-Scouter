@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import gzip
 import logging
 import os
 import shutil
@@ -129,6 +130,20 @@ class ADBClient:
         self._shell_proc: subprocess.Popen[Any] | None = None
         self._shell_lock = threading.Lock()
         self._reconnecting = False
+        self._interrupt_event: threading.Event | None = None
+
+    def set_interrupt_event(self, event: threading.Event | None) -> None:
+        """Registers an event that wakes up post-action delays immediately on stop."""
+        self._interrupt_event = event
+
+    def sleep_interruptible(self, seconds: float) -> None:
+        """Sleeps for `seconds`, waking up immediately if the interrupt event is set."""
+        if seconds <= 0:
+            return
+        if self._interrupt_event is not None:
+            self._interrupt_event.wait(timeout=seconds)
+        else:
+            time.sleep(seconds)
 
     def is_connected(self) -> bool:
         """Returns True if a device is currently selected and screen size resolved."""
@@ -265,21 +280,12 @@ class ADBClient:
         return adb_discovery.discover_pairing_endpoints(self.run_cmd, timeout_s=timeout_s)
 
     def pair_wireless(self, host_port: str, pairing_code: str) -> str:
-        """Pairs with an Android device over Wi-Fi using Wireless Debugging pairing code."""
+        """Pairs with an Android device over Wi-Fi using Wireless Debugging."""
         out = self.run_cmd(["pair", host_port.strip(), pairing_code.strip()], timeout=15)
         if "successfully paired" not in out.lower():
             raise RuntimeError(f"Wireless pairing failed: {out}")
         self.probe_and_connect_wireless()
         return out
-
-    def pair_wireless_auto(self, pairing_code: str, *, wait_timeout_s: float = 15.0) -> str:
-        """Auto-discovers the pairing endpoint via mDNS and pairs using only the 6-digit code."""
-        return adb_discovery.pair_wireless_auto(
-            self.discover_pairing_endpoints,
-            self.pair_wireless,
-            pairing_code,
-            wait_timeout_s=wait_timeout_s,
-        )
 
     def pair_wireless_qr(
         self,
@@ -476,7 +482,7 @@ class ADBClient:
             self.run_cmd(["shell", "input", "tap", str(int(x)), str(int(y))])
 
         if delay_after > 0:
-            time.sleep(delay_after)
+            self.sleep_interruptible(delay_after)
 
     def tap_burst(self, coords: list[tuple[int, int]], interval_ms: int = 60) -> None:
         """Executes a rapid sequence of taps to quickly skip animations/popups."""
@@ -498,7 +504,7 @@ class ADBClient:
             return
 
         if delay_sec > 0:
-            time.sleep(delay_sec)
+            self.sleep_interruptible(delay_sec)
 
     def tap(self, x: int, y: int, delay_after: float = 0.5) -> None:
         """Sends a tap event to coordinates (x, y) using persistent shell when available."""
@@ -540,7 +546,7 @@ class ADBClient:
         if delay_after > 0:
             total_delay += delay_after
         if total_delay > 0:
-            time.sleep(total_delay)
+            self.sleep_interruptible(total_delay)
 
     def key_back(self) -> None:
         """Presses the Android back button (KEYCODE_BACK = 4)."""
@@ -554,33 +560,55 @@ class ADBClient:
         """Captures device screen directly into an OpenCV BGR image without disk I/O."""
         return self._screencap_impl(allow_reconnect=True)
 
+    def _decode_raw_rgba(self, raw: bytes) -> np.ndarray | None:
+        """Decodes Android raw screencap RGBA buffer into a contiguous BGR ndarray."""
+        if len(raw) < 16:
+            return None
+        w, h, _fmt = np.frombuffer(raw[:12], dtype=np.int32)
+        expected_bytes = int(w) * int(h) * 4
+        if len(raw) < 16 + expected_bytes or w <= 0 or h <= 0:
+            return None
+        ih, iw = int(h), int(w)
+        img_raw = np.frombuffer(raw[16 : 16 + expected_bytes], dtype=np.uint8).reshape((ih, iw, 4))
+        with self._frame_lock:
+            if (
+                self._frame_buffer is None
+                or self._frame_buffer.shape != (ih, iw, 3)
+                or not self._frame_buffer.flags.c_contiguous
+            ):
+                self._frame_buffer = np.empty((ih, iw, 3), dtype=np.uint8)
+            cv2.cvtColor(img_raw, cv2.COLOR_RGBA2BGR, dst=self._frame_buffer)
+            return self._frame_buffer.copy()
+
     def _screencap_impl(self, *, allow_reconnect: bool = True) -> np.ndarray:
-        # Fast raw screencap (up to 3x faster than PNG compression on mobile CPU)
-        try:
-            cmd = self._build_cmd(["exec-out", "screencap"])
-            proc = (self._run_fn or subprocess.run)(
-                cmd, capture_output=True, env=sanitize_process_env(), timeout=8, check=False
-            )
-            raw = proc.stdout
-            if proc.returncode == 0 and len(raw) >= 16:
-                w, h, _fmt = np.frombuffer(raw[:12], dtype=np.int32)
-                expected_bytes = int(w) * int(h) * 4
-                if len(raw) >= 16 + expected_bytes and w > 0 and h > 0:
-                    ih, iw = int(h), int(w)
-                    img_raw = np.frombuffer(raw[16 : 16 + expected_bytes], dtype=np.uint8).reshape(
-                        (ih, iw, 4)
-                    )
-                    with self._frame_lock:
-                        if (
-                            self._frame_buffer is None
-                            or self._frame_buffer.shape != (ih, iw, 3)
-                            or not self._frame_buffer.flags.c_contiguous
-                        ):
-                            self._frame_buffer = np.empty((ih, iw, 3), dtype=np.uint8)
-                        cv2.cvtColor(img_raw, cv2.COLOR_RGBA2BGR, dst=self._frame_buffer)
-                        return self._frame_buffer.copy()
-        except (OSError, ValueError, subprocess.SubprocessError, cv2.error) as e:
-            logger.debug(f"Fast raw screencap failed, falling back to PNG: {e}")
+        # Over Wi-Fi ADB, gzip -1 on raw screencap (~1.4s) is ~2.5x faster than PNG (~3.8s)
+        # and ~2x faster than uncompressed 10MB RGBA (~2.6s). Over USB, raw screencap is fastest.
+        is_wireless = bool(self.serial and adb_discovery.is_wireless_serial(self.serial))
+        if is_wireless:
+            try:
+                cmd = self._build_cmd(["exec-out", "screencap | gzip -1"])
+                proc = (self._run_fn or subprocess.run)(
+                    cmd, capture_output=True, env=sanitize_process_env(), timeout=8, check=False
+                )
+                if proc.returncode == 0 and len(proc.stdout) >= 16:
+                    raw = gzip.decompress(proc.stdout)
+                    img = self._decode_raw_rgba(raw)
+                    if img is not None:
+                        return img
+            except (OSError, ValueError, subprocess.SubprocessError, cv2.error, EOFError) as e:
+                logger.debug(f"Wireless gzip screencap failed, falling back to PNG: {e}")
+        else:
+            try:
+                cmd = self._build_cmd(["exec-out", "screencap"])
+                proc = (self._run_fn or subprocess.run)(
+                    cmd, capture_output=True, env=sanitize_process_env(), timeout=8, check=False
+                )
+                if proc.returncode == 0 and len(proc.stdout) >= 16:
+                    img = self._decode_raw_rgba(proc.stdout)
+                    if img is not None:
+                        return img
+            except (OSError, ValueError, subprocess.SubprocessError, cv2.error) as e:
+                logger.debug(f"Fast raw screencap failed, falling back to PNG: {e}")
 
         # Fallback to standard PNG screencap
         cmd = self._build_cmd(["exec-out", "screencap", "-p"])

@@ -13,7 +13,6 @@ import yaml
 from dokkan_scouter.ai.solver.team_builder import TeamBuilder
 from dokkan_scouter.automation.tasks.box_scanner import BoxScannerTask
 from dokkan_scouter.automation.tasks.eza_farm import EZAFarmTask
-from dokkan_scouter.automation.tasks.link_level_farm import LinkLevelFarmTask
 from dokkan_scouter.automation.tasks.stage_farm import StageFarmTask
 from dokkan_scouter.automation.vision import Vision
 from dokkan_scouter.automation.vision.game_state import GameState, StateDetector
@@ -85,21 +84,7 @@ class BotEngineProtocol(Protocol):
 
     def get_status_summary(self) -> dict[str, Any]: ...
 
-    def start_eza_farm(
-        self, target_level: int = 999, target_eza: dict[str, Any] | None = None
-    ) -> bool: ...
-
-    def start_link_level_farm(
-        self,
-        runs: int | None = None,
-        target_event: dict[str, Any] | None = None,
-        use_boost: bool | None = None,
-        use_meat: bool | None = None,
-        filter_ur: bool = False,
-        filter_lr: bool = False,
-        target_stage: str | None = None,
-        stage_name: str | None = None,
-    ) -> bool: ...
+    def start_eza_farm(self, target_level: int | None = None) -> bool: ...
 
     def start_stage_farm(
         self,
@@ -107,6 +92,9 @@ class BotEngineProtocol(Protocol):
         use_boost: bool | None = None,
         use_meat: bool | None = None,
         preferred_difficulty: str | None = None,
+        auto_swap_links: bool = False,
+        filter_ur: bool = False,
+        filter_lr: bool = False,
     ) -> bool: ...
 
     def start_box_scanner(
@@ -290,10 +278,8 @@ class BotEngine:
         state, _ = self.detector.detect(screen)
         return state
 
-    def start_eza_farm(
-        self, target_level: int = 999, target_eza: dict[str, Any] | None = None
-    ) -> bool:
-        """Starts EZA continuous battle climbing task."""
+    def start_eza_farm(self, target_level: int | None = None) -> bool:
+        """Starts EZA repeated clearing task on the currently open EZA."""
         if self.is_task_running():
             self.emit_log("A task is already running! Stop the current task first.")
             return False
@@ -303,42 +289,6 @@ class BotEngine:
             self.vision,
             self.config,
             target_level=target_level,
-            target_eza=target_eza,
-            on_status=self.emit_log,
-            on_run_complete=self.emit_run,
-        )
-        self._start_task_thread()
-        return True
-
-    def start_link_level_farm(
-        self,
-        runs: int | None = None,
-        target_event: dict[str, Any] | None = None,
-        use_boost: bool | None = None,
-        use_meat: bool | None = None,
-        filter_ur: bool = False,
-        filter_lr: bool = False,
-        target_stage: str | None = None,
-        stage_name: str | None = None,
-    ) -> bool:
-        """Starts Link Level farming with stage selection, rarity filtering, and auto-swap."""
-        if self.is_task_running():
-            self.emit_log("A task is already running! Stop the current task first.")
-            return False
-
-        self.current_task = LinkLevelFarmTask(
-            self.adb,
-            self.vision,
-            self.config,
-            runs=runs,
-            target_event=target_event,
-            dokkandb=self.dokkandb,
-            use_boost=use_boost,
-            use_meat=use_meat,
-            filter_ur=filter_ur,
-            filter_lr=filter_lr,
-            target_stage=target_stage,
-            stage_name=stage_name,
             on_status=self.emit_log,
             on_run_complete=self.emit_run,
         )
@@ -351,6 +301,9 @@ class BotEngine:
         use_boost: bool | None = None,
         use_meat: bool | None = None,
         preferred_difficulty: str | None = None,
+        auto_swap_links: bool = False,
+        filter_ur: bool = False,
+        filter_lr: bool = False,
     ) -> bool:
         """Starts repeated clearing of currently selected stage until stamina runs out."""
         if self.is_task_running():
@@ -365,6 +318,9 @@ class BotEngine:
             use_boost=use_boost,
             use_meat=use_meat,
             preferred_difficulty=preferred_difficulty,
+            auto_swap_links=auto_swap_links,
+            filter_ur=filter_ur,
+            filter_lr=filter_lr,
             on_status=self.emit_log,
             on_run_complete=self.emit_run,
         )

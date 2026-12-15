@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import re
 from typing import TYPE_CHECKING, Any, cast
 
@@ -102,11 +101,12 @@ def handle_eza_interactive(
     with wizards.ui_boundary(console):
         choices = [
             questionary.Choice(
-                title="🎯 Select a specific EZA from DokkanDB (Arrow navigation & search)",
-                value="select",
+                title="🔁 Start Infinite EZA (∞ clears from current screen)",
+                value="infinite",
             ),
             questionary.Choice(
-                title="⚡ Classic Auto-Farm (first available EZA from bottom)", value="auto"
+                title="🎯 Set target clears from current screen",
+                value="target",
             ),
             questionary.Choice(title="❌ Cancel", value="cancel"),
         ]
@@ -115,7 +115,11 @@ def handle_eza_interactive(
             console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
             return
 
-        if action == "auto":
+        if action == "infinite":
+            engine.start_eza_farm(target_level=None)
+            return
+
+        if action == "target":
             lvl = _ask_target_level(default_lvl)
             if lvl is None:
                 console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
@@ -123,204 +127,12 @@ def handle_eza_interactive(
             engine.start_eza_farm(target_level=lvl)
             return
 
-        if action == "select":
-            console.print(f"[cyan]{'⏳ Fetching events and Z-Battles from DokkanDB...'}[/cyan]")
-            events: list[dict[str, Any]] = engine.dokkandb.get_zbattles()
-            if not events:
-                console.print(
-                    f"[red]{f'⚠️ Failed to retrieve data from DokkanDB: {"No events returned"}'}[/red]"
-                )
-                return
-
-            events.sort(key=lambda x: (not x.get("is_currently_open", False), -int(x.get("id", 0))))
-            choices_eza = [
-                questionary.Choice(
-                    title=f"{'🟢 [OPEN]' if e.get('is_currently_open') else '🔑 [PORTAL]'} {e.get('name', 'Unknown EZA')} (ID: {e.get('id', '?')})",
-                    value=e,
-                )
-                for e in events
-            ]
-            choices_eza.append(questionary.Choice(title="❌ Cancel", value="cancel"))
-
-            chosen = questionary.select(
-                "🔍 Use ↑/↓ arrows to navigate or type to filter EZAs:",
-                choices=choices_eza,
-                use_search_filter=True,
-                use_arrow_keys=True,
-                use_jk_keys=False,
-            ).ask()
-            if not chosen or chosen == "cancel":
-                console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
-                return
-
-            lvl = _ask_target_level(default_lvl)
-            if lvl is None:
-                console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
-                return
-
-            chosen_name = chosen.get("name", "Selected EZA")
-            console.print(f"[dim]{f"Downloading banner image for '{chosen_name}'..."}[/dim]")
-            banner_path = engine.dokkandb.download_banner(chosen)
-            if banner_path:
-                chosen["banner_local_path"] = banner_path
-                console.print(
-                    f"[green]{f'✓ Banner ready ({os.path.basename(banner_path)})'}[/green]"
-                )
-            else:
-                console.print(
-                    f"[yellow]{'⚠️ Banner download unavailable, will attempt in-game search.'}[/yellow]"
-                )
-
-            console.print(
-                f"[bold green]{f'🎯 Selected: {chosen_name} (Target Lv: {lvl})'}[/bold green]"
-            )
-            engine.start_eza_farm(target_level=lvl, target_eza=chosen)
-
 
 def handle_link_interactive(
     engine: BotEngineProtocol, console: Console, args: list[str] | None = None
 ) -> None:
-    """Handles Link Leveling command: declarative flag execution or interactive wizard."""
-    args = list(args) if args else []
-    runs: int | None = None
-    use_boost: bool | None = None
-    use_meat: bool | None = None
-    filter_ur = False
-    filter_lr = False
-    target_stage: str | None = None
-    stage_name: str | None = None
-    skip_wizard = False
-
-    skip_next = False
-    for idx, arg in enumerate(args):
-        if skip_next:
-            skip_next = False
-            continue
-        low = str(arg).lower()
-        if low in ("--link", "link"):
-            skip_wizard = True
-        elif low in ("--ur", "-ur", "ur"):
-            filter_ur = True
-        elif low in ("--lr", "-lr", "lr"):
-            filter_lr = True
-        elif low in ("boost", "--boost", "-b"):
-            use_boost = True
-        elif low in ("noboost", "no-boost", "--no-boost", "-nb"):
-            use_boost = False
-        elif low in ("meat", "--meat"):
-            use_meat = True
-        elif low in ("nomeat", "no-meat", "--no-meat"):
-            use_meat = False
-        elif low in ("--runs", "-r") and idx + 1 < len(args) and str(args[idx + 1]).isdigit():
-            runs, skip_next = int(args[idx + 1]), True
-        elif low.startswith("--runs=") and (v := low.split("=", 1)[1]).isdigit():
-            runs = int(v)
-        elif low in ("--stage", "-s") and idx + 1 < len(args):
-            target_stage, stage_name = _resolve_link_stage(str(args[idx + 1]))
-            skip_wizard, skip_next = True, True
-        elif low.startswith("--stage="):
-            target_stage, stage_name = _resolve_link_stage(low.split("=", 1)[1])
-            skip_wizard = True
-        elif str(arg).isdigit() and int(arg) > 0:
-            runs = int(arg)
-        elif not low.startswith("-"):
-            target_stage, stage_name = _resolve_link_stage(low)
-            skip_wizard = True
-
-    # Open interactive menu whenever stage wasn't explicitly specified (e.g. `link --boost --meat`)
-    if not skip_wizard:
-        with wizards.ui_boundary(console):
-            stage_choices = [
-                questionary.Choice(title=STAGE_NAMES["area_39_3"], value="area_39_3"),
-                questionary.Choice(title=STAGE_NAMES["area_35_1"], value="area_35_1"),
-                questionary.Choice(
-                    title="⏳ Chamber of Spirit and Time: High boost daily/event",
-                    value="spirit_and_time",
-                ),
-                questionary.Choice(title="❌ Cancel", value="cancel"),
-            ]
-            selected_stage = questionary.select(
-                "⚡ Select Link Level Stage to Farm:", choices=stage_choices
-            ).ask()
-            if not selected_stage or selected_stage == "cancel":
-                console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
-                return
-
-            target_stage = str(selected_stage)
-            stage_name = STAGE_NAMES.get(
-                target_stage, "⏳ Chamber of Spirit and Time: High boost daily/event"
-            )
-
-            if runs is None:
-                runs_str = questionary.text(
-                    "🔢 Enter number of runs (leave empty for unlimited / until stamina runs out):",
-                    default="",
-                ).ask()
-                if runs_str is None:
-                    console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
-                    return
-                if runs_str.isdigit():
-                    runs = int(runs_str)
-
-            if not filter_ur and not filter_lr:
-                rarity_choices = [
-                    questionary.Choice(title="💎 UR (Ultra Rare)", value="ur"),
-                    questionary.Choice(title="👑 LR (Legendary Rare)", value="lr"),
-                ]
-                selected_rarities = questionary.checkbox(
-                    "🏷️ Select card rarities to farm (press Space to select, Enter to confirm):",
-                    choices=rarity_choices,
-                ).ask()
-                if selected_rarities is None:
-                    console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
-                    return
-                filter_ur = "ur" in selected_rarities
-                filter_lr = "lr" in selected_rarities
-        if not target_stage:
-            return
-
-    if not target_stage:
-        target_stage, stage_name = "area_39_3", STAGE_NAMES["area_39_3"]
-
-    boost_label = (
-        "Boost: ON"
-        if use_boost is True
-        else ("Boost: OFF" if use_boost is False else "Boost: From config")
-    )
-    runs_display = f"{runs} runs" if runs is not None else "Until stamina depleted (Unlimited)"
-    rarity_tags = [r for r, cond in [("UR", filter_ur), ("LR", filter_lr)] if cond]
-    rarity_label = " + ".join(rarity_tags) if rarity_tags else "All Rarities (default)"
-
-    meat_suffix = (
-        " | Meat: ON" if use_meat is True else (" | Meat: OFF" if use_meat is False else "")
-    )
-    console.print(f"[bold green]{f'Selected Stage: {stage_name}'}[/bold green]")
-    console.print(
-        f"[dim]{f'Runs: {runs_display} | {boost_label} | Rarity: {rarity_label}'}{meat_suffix}[/dim]"
-    )
-
-    spirit_event = None
-    if target_stage == "spirit_and_time":
-        console.print(f"[cyan]{'⏳ Fetching events and Z-Battles from DokkanDB...'}[/cyan]")
-        spirit_event = engine.dokkandb.get_chamber_of_spirit_and_time()
-        if spirit_event:
-            status_text = "🟢 [OPEN]" if spirit_event.get("is_currently_open") else "🟡 [ROTATING]"
-            console.print(
-                f"[bold green]{f'⚡ [Link Level] Event: {spirit_event.get("name", stage_name)} {status_text}'}[/bold green]"
-            )
-
-    link_kwargs: dict[str, Any] = {
-        "runs": runs,
-        "target_event": spirit_event,
-        "use_boost": use_boost,
-        "filter_ur": filter_ur,
-        "filter_lr": filter_lr,
-        "target_stage": target_stage,
-        "stage_name": stage_name,
-    }
-    if use_meat is not None:
-        link_kwargs["use_meat"] = use_meat
-    engine.start_link_level_farm(**link_kwargs)
+    """Handles Link Leveling via unified Stage Farm with auto-swap enabled."""
+    handle_stage_farm_interactive(engine, console, ["--swap-links", *(args or [])])
 
 
 def handle_stage_farm_interactive(
@@ -332,6 +144,9 @@ def handle_stage_farm_interactive(
     use_boost: bool | None = None
     use_meat: bool | None = None
     preferred_diff: str | None = None
+    auto_swap_links = False
+    filter_ur = False
+    filter_lr = False
 
     skip_next = False
     for idx, arg in enumerate(args):
@@ -339,7 +154,13 @@ def handle_stage_farm_interactive(
             skip_next = False
             continue
         low = str(arg).lower()
-        if low in ("boost", "--boost", "-b"):
+        if low in ("--swap-links", "--links", "swap-links"):
+            auto_swap_links = True
+        elif low in ("--ur", "-ur", "ur"):
+            filter_ur = True
+        elif low in ("--lr", "-lr", "lr"):
+            filter_lr = True
+        elif low in ("boost", "--boost", "-b"):
             use_boost = True
         elif low in ("noboost", "no-boost", "--no-boost", "-nb"):
             use_boost = False
@@ -374,9 +195,10 @@ def handle_stage_farm_interactive(
     runs_display = f"{runs} runs" if runs is not None else "until stamina is depleted"
     boost_label = "ON" if use_boost is True else ("OFF" if use_boost is False else "unchanged")
     diff_label = preferred_diff.upper() if preferred_diff else "Auto"
+    swap_label = "ON" if auto_swap_links else "OFF"
 
     console.print(
-        f"[bold green]{f'Stage Auto-Clear | Runs: {runs_display} | Boost: {boost_label} | Difficulty: {diff_label}'}[/bold green]"
+        f"[bold green]{f'Stage Auto-Clear | Runs: {runs_display} | Boost: {boost_label} | Difficulty: {diff_label} | Auto-Swap Links: {swap_label}'}[/bold green]"
     )
     console.print(
         f"[dim cyan]{'Tip: Navigate to your desired stage in-game (Difficulty Select, Friend Select, or Team Confirm).'}[/dim cyan]"
@@ -387,6 +209,12 @@ def handle_stage_farm_interactive(
         "use_boost": use_boost,
         "preferred_difficulty": preferred_diff,
     }
+    if auto_swap_links:
+        stage_kwargs["auto_swap_links"] = True
+    if filter_ur:
+        stage_kwargs["filter_ur"] = True
+    if filter_lr:
+        stage_kwargs["filter_lr"] = True
     if use_meat is not None:
         stage_kwargs["use_meat"] = use_meat
     engine.start_stage_farm(**stage_kwargs)

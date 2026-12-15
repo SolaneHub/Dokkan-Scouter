@@ -8,7 +8,6 @@ from dokkan_scouter.automation.tasks.box_scanner import (
     BoxScannerTask,
 )
 from dokkan_scouter.automation.tasks.eza_farm import EZAFarmTask
-from dokkan_scouter.automation.tasks.link_level_farm import LinkLevelFarmTask
 from dokkan_scouter.automation.tasks.stage_farm import StageFarmTask
 
 __all__ = [
@@ -16,6 +15,5 @@ __all__ = [
     "BaseTask",
     "BoxScannerTask",
     "EZAFarmTask",
-    "LinkLevelFarmTask",
     "StageFarmTask",
 ]

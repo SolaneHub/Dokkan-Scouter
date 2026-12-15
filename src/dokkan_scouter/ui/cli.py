@@ -321,16 +321,7 @@ class TerminalCLI:
     def _dispatch_connect(self, cmd_args: list[str]) -> None:
         sub = cmd_args[0].lower() if cmd_args else ""
         try:
-            if sub == "pair":
-                if len(cmd_args) >= 3:
-                    self.engine.adb.pair_wireless(cmd_args[1], cmd_args[2])
-                elif len(cmd_args) == 2:
-                    self.engine.adb.pair_wireless_auto(cmd_args[1])
-                else:
-                    code = self.console.input("[cyan]Pairing code (6 digits): [/cyan]").strip()
-                    self.engine.adb.pair_wireless_auto(code)
-                self.engine.connect()
-            elif sub == "qr":
+            if sub == "qr":
                 svc, pwd, payload = self.engine.adb.build_wireless_qr_payload()
                 qr_art = self.engine.adb.render_qr_terminal(payload)
                 self.console.print(
@@ -372,7 +363,7 @@ class TerminalCLI:
         except Exception as e:
             self.console.print(f"[yellow]{f'No Android device connected at startup ({e!s}).'}[/]")
             self.console.print(
-                f"[dim]{"Enable Wireless Debugging on the same Wi-Fi (or connect USB) and type 'connect', 'connect qr', 'connect pair <code>', or 'connect wifi'."}[/dim]\n"
+                f"[dim]{"Enable Wireless Debugging on the same Wi-Fi (or connect USB) and type 'connect', 'connect qr', or 'connect wifi'."}[/dim]\n"
             )
 
         while True:
@@ -462,6 +453,10 @@ class TerminalCLI:
             self.handle_challenge_interactive(cmd_args)
         elif cmd in ("scan-box", "box-scan", "scan"):
             self.handle_box_scan_interactive(cmd_args)
+        elif cmd in ("gui", "app", "ui"):
+            from dokkan_scouter.ui.desktop_app import launch_desktop_app
+
+            launch_desktop_app(self.engine)
         else:
             return False
         return True

@@ -9,16 +9,8 @@ farming:
   friend_selection_mode: reset_on_confirm
   stamina_refill_mode: none
 link_leveling:
-  box_confirm_coords:
-  - 0.88
-  - 0.88
-  ensure_filter_every_run: false
   preferred_difficulty: super
   protected_slots: []
-  rebuild_team_every_run: false
-  target_event: spirit_and_time
-  target_stage: saiyan_training
-  use_attempt_again: true
   use_boost: false
 vision:
   confidence_threshold: 0.78
