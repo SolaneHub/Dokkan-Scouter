@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v4.6.1] - 2026-12-15
+
+### Automation, Core & Integrations
+- **Farming Task Overhaul & `LinkLevelFarmTask` Removal (`automation.tasks.*`, `automation.vision.*`, `core.bot_engine`, `integrations.adb_client`, `integrations.adb_discovery`, `assets/config/settings.yaml`, `ui.cli`, `ui.panels`, `ui.wizards.farming`)**: overhauled `eza_farm`, `stage_farm`, `link_level_deck`, and `base_task`, removed `LinkLevelFarmTask` (`link_level_farm.py`), simplified ADB client/discovery and `bot_engine`, and updated `settings.yaml`, `ui.cli`, `ui.panels`, and `ui.wizards.farming`.
+
+### Testing
+- **Farming, CLI & E2E Test Alignment (`tests/automation/*`, `tests/e2e/test_farming.py`, `tests/ui/test_cli_and_wizards.py`)**: aligned farming, CLI/wizard, and E2E test suites with the farming task overhaul and `LinkLevelFarmTask` removal.
+
 ## [v4.6.0] - 2026-12-13
 
 ### Breaking & Architecture
