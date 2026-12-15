@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v4.7.0] - 2026-12-15
+
+### Desktop GUI
+- **Native PyWebView Desktop Interface (`--gui` / `gui` / `app` / `ui`, `ui.desktop_app`, `ui.desktop_api`, `ui.desktop_tactical`, `assets/ui/`, `pyproject.toml`, `build_exe.py`)**: added a native PyWebView desktop application (`pywebview>=5.0.0`) with interactive sections (`home`, `adb`, `auto_bot`, `box`, `team_ai`), tactical bridge helpers, and PyInstaller `webview` hidden-import support.
+
+### Testing
+- **Desktop GUI & HTML Flow Tests (`tests/ui/test_desktop_api.py`, `tests/ui/test_desktop_html_flows.py`)**: added unit and flow tests covering the PyWebView desktop API and HTML/JS UI interactions.
+
 ## [v4.6.1] - 2026-12-15
 
 ### Automation, Core & Integrations
