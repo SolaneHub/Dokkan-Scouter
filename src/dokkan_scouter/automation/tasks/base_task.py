@@ -288,6 +288,8 @@ class BaseTask:
 
     def tap_start_team(self, screen_w: int, screen_h: int, meta: dict[str, Any]) -> None:
         """Taps the START button on the team preview screen."""
+        self._last_auto_map_tap_ts = 0.0
+        self._last_auto_battle_tap_ts = 0.0
         if "start_button" in meta:
             x, y = meta["start_button"]
         else:
