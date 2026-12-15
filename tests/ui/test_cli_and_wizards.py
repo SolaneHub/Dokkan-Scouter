@@ -241,10 +241,6 @@ class FakeBotEngine:
         self.calls.append(("start_stage_farm", kwargs))
         return True
 
-    def start_link_level_farm(self, *_args: Any, **kwargs: Any) -> bool:
-        self.calls.append(("start_link_level_farm", kwargs))
-        return True
-
     def start_eza_farm(self, *_args: Any, **kwargs: Any) -> bool:
         self.calls.append(("start_eza_farm", kwargs))
         return True
@@ -563,30 +559,24 @@ class TestUIWizards:
             {"runs": None, "use_boost": None, "preferred_difficulty": None}
         ]
 
-    def test_handle_link_interactive_none_and_args(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_handle_link_interactive_none_and_args(self) -> None:
         engine = FakeBotEngine()
         console, _ = _create_test_console()
         wizards.handle_link_interactive(
             engine,
             console,
-            ["15", "--ur", "--lr", "39-3", "--boost"],
+            ["15", "--ur", "--lr", "--boost"],
         )
-        assert engine.calls_for("start_link_level_farm") == [
+        assert engine.calls_for("start_stage_farm") == [
             {
                 "runs": 15,
-                "target_event": None,
                 "use_boost": True,
+                "preferred_difficulty": None,
+                "auto_swap_links": True,
                 "filter_ur": True,
                 "filter_lr": True,
-                "target_stage": "area_39_3",
-                "stage_name": "Area 39 Stage 3: Great stamina-friendly option (also drops green gems) | 5 fights",
             }
         ]
-
-        engine.reset()
-        _script_prompts(monkeypatch, select=["cancel"])
-        wizards.handle_link_interactive(engine, console, None)
-        assert engine.calls_for("start_link_level_farm") == []
 
     def test_handle_eza_interactive_direct_and_cancel(
         self, monkeypatch: pytest.MonkeyPatch
@@ -601,14 +591,13 @@ class TestUIWizards:
         wizards.handle_eza_interactive(engine, console, None)
         assert engine.calls_for("start_eza_farm") == []
 
-        _script_prompts(monkeypatch, select=["auto"], text=[None])
+        _script_prompts(monkeypatch, select=["target"], text=[None])
         wizards.handle_eza_interactive(engine, console, None)
         assert engine.calls_for("start_eza_farm") == []
 
-        engine.dokkandb.zbattles = [{"id": 1, "name": "EZA Event"}]
-        _script_prompts(monkeypatch, select=["select", {"id": 1, "name": "EZA Event"}], text=[None])
+        _script_prompts(monkeypatch, select=["infinite"])
         wizards.handle_eza_interactive(engine, console, None)
-        assert engine.calls_for("start_eza_farm") == []
+        assert engine.calls_for("start_eza_farm") == [{"target_level": None}]
 
     def test_select_challenge_boss_stage_selection_and_cancellation(
         self, monkeypatch: pytest.MonkeyPatch
@@ -804,13 +793,13 @@ class TestUITerminalCLI:
         cli_eza.run()
         assert engine.calls_for("start_eza_farm") == [{"target_level": 999}]
 
-        # 2. Direct --link 39-3 with --boost and --runs
+        # 2. Direct --link with --boost and --runs (delegates to unified StageFarm)
         engine.reset()
-        cli_link = TerminalCLI(engine, args=["--link", "39-3", "--boost", "--runs", "10"])
+        cli_link = TerminalCLI(engine, args=["--link", "--boost", "--runs", "10"])
         cli_link.run()
-        link_calls = engine.calls_for("start_link_level_farm")
+        link_calls = engine.calls_for("start_stage_farm")
         assert len(link_calls) == 1
-        assert link_calls[0]["target_stage"] == "area_39_3"
+        assert link_calls[0]["auto_swap_links"] is True
         assert link_calls[0]["use_boost"] is True
         assert link_calls[0]["runs"] == 10
 
@@ -869,19 +858,13 @@ class TestUITerminalCLI:
         cli_eza_auto.run()
         assert engine.calls_for("start_eza_farm") == [{"target_level": 50}]
 
-        # 8. Direct --link with = syntax and --runs
+        # 8. Direct --link with --runs=10
         engine.reset()
-        cli_link_eq = TerminalCLI(engine, args=["--link=35-1", "--runs=10"])
+        cli_link_eq = TerminalCLI(engine, args=["--link", "--runs=10"])
         cli_link_eq.run()
-        link_calls = engine.calls_for("start_link_level_farm")
-        assert link_calls[0]["target_stage"] == "area_35_1"
+        link_calls = engine.calls_for("start_stage_farm")
+        assert link_calls[0]["auto_swap_links"] is True
         assert link_calls[0]["runs"] == 10
-
-        # 9. Direct --link with arbitrary positional stage
-        engine.reset()
-        cli_link_pos = TerminalCLI(engine, args=["--link", "area_12_3"])
-        cli_link_pos.run()
-        assert engine.calls_for("start_link_level_farm")[0]["target_stage"] == "area_12_3"
 
         # 10. Direct --challenge with --stage flag bypasses stage farm
         built_stages.clear()
@@ -981,50 +964,32 @@ class TestUITerminalCLI:
             wizards.handle_eza_interactive(engine, console, flag_args)
             assert engine.calls_for("start_eza_farm") == [{"target_level": expected_lvl}]
 
-    def test_handle_link_interactive_declarative_flags(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Verifies that handle_link_interactive parses stage and options with zero secondary prompts."""
+    def test_link_level_cli_flags_delegate_to_stage_farm(self) -> None:
+        """Verifies that handle_link_interactive delegates to unified StageFarm with auto_swap_links."""
         engine = FakeBotEngine()
         console, _ = _create_test_console()
 
-        # Positional stage
-        engine.reset()
-        wizards.handle_link_interactive(engine, console, ["35-1"])
-        assert engine.calls_for("start_link_level_farm")[0]["target_stage"] == "area_35_1"
-
-        # Explicit --stage flag with --runs
         engine.reset()
         wizards.handle_link_interactive(
             engine,
             console,
-            ["--stage", "39-3", "--runs", "20", "--no-boost"],
+            ["--runs", "20", "--no-boost", "--lr"],
         )
-        kw = engine.calls_for("start_link_level_farm")[0]
-        assert kw["target_stage"] == "area_39_3"
+        kw = engine.calls_for("start_stage_farm")[0]
+        assert kw["auto_swap_links"] is True
         assert kw["runs"] == 20
         assert kw["use_boost"] is False
+        assert kw["filter_lr"] is True
 
-        # Standalone --link flag defaults cleanly
         engine.reset()
         wizards.handle_link_interactive(engine, console, ["--link"])
-        assert engine.calls_for("start_link_level_farm")[0]["target_stage"] == "area_39_3"
+        assert engine.calls_for("start_stage_farm")[0]["auto_swap_links"] is True
 
         engine.reset()
-        cli_meat = TerminalCLI(engine, args=["--link", "39-3", "--meat"])
+        cli_meat = TerminalCLI(engine, args=["--link", "--meat"])
         cli_meat.run()
-        assert engine.calls_for("start_link_level_farm")[0]["use_meat"] is True
-
-        # Interactive `link --boost --meat` (without stage) still shows stage menu while keeping flags
-        engine.reset()
-        providers = _script_prompts(monkeypatch, select=["area_35_1"], text=[""], checkbox=[["lr"]])
-        wizards.handle_link_interactive(engine, console, ["--boost", "--meat"])
-        assert len(providers["select"].calls) == 1
-        kw_menu = engine.calls_for("start_link_level_farm")[0]
-        assert kw_menu["target_stage"] == "area_35_1"
-        assert kw_menu["use_boost"] is True
-        assert kw_menu["use_meat"] is True
-        assert kw_menu["filter_lr"] is True
+        assert engine.calls_for("start_stage_farm")[0]["use_meat"] is True
+        assert engine.calls_for("start_stage_farm")[0]["auto_swap_links"] is True
 
         # Regex resolution for arbitrary story quest stage
         stage_id, stage_desc = wizards.resolve_link_stage("34-4")

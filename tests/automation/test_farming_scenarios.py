@@ -9,7 +9,7 @@ from __future__ import annotations
 from tests.harness.scenario_runner import AutomatedScenarioRunner
 
 from dokkan_scouter.automation.tasks.eza_farm import EZAFarmTask
-from dokkan_scouter.automation.tasks.link_level_farm import LinkLevelFarmTask
+from dokkan_scouter.automation.tasks.stage_farm import StageFarmTask
 from dokkan_scouter.automation.vision.game_state import GameState
 
 
@@ -113,12 +113,11 @@ class TestScenarioFarmingIntegration:
         runner = AutomatedScenarioRunner()
         config = runner.create_default_config()
 
-        task = LinkLevelFarmTask(
+        task = StageFarmTask(
             adb=runner.adb,
             vision=runner.vision,
             config=config,
             runs=2,
-            target_stage="event",
             on_status=runner.on_status_handler,
         )
 
@@ -153,69 +152,24 @@ class TestScenarioFarmingIntegration:
         assert any("Target of 2 runs reached!" in log for log in runner.status_logs)
         assert any("2 runs executed" in log for log in runner.status_logs)
 
-    def test_link_level_farming_limit_reached_clean_exit(self) -> None:
-        """Simulates Link Leveling detecting daily/attempt limit popup and exiting cleanly."""
-        runner = AutomatedScenarioRunner()
-        config = runner.create_default_config()
-
-        task = LinkLevelFarmTask(
-            adb=runner.adb,
-            vision=runner.vision,
-            config=config,
-            runs=None,  # Infinite until limit reached
-            target_stage="event",
-            on_status=runner.on_status_handler,
-        )
-
-        runner.set_initial_state(GameState.STAGE_SELECT)
-        runner.register_state_sequence(["DIALOG_LIMIT_OK"])
-
-        # When OK on the limit dialog is tapped, signal task stop safely
-        runner.adb.add_transition(
-            x=540,
-            y=1400,
-            radius=2000,
-            callback=lambda _x, _y: (
-                task.stop() if task.current_state == GameState.RESULTS_SCREEN else None
-            ),
-        )
-
-        runner.run_task_until_complete(task)
-
-        assert task.is_stopped()
-        assert not task.is_running
-        assert any("Tapped OK at" in log or "OK press" in log for log in runner.status_logs)
-
     def test_scenario_stamina_depletion_and_recovery_stop(self) -> None:
-        """Simulates full flow: Home -> Quest -> Fight -> Stamina Empty -> Safe Stop.
-
-        Asserts invariants:
-        - Task terminates safely (task.is_running is False, task.is_stopped() is True).
-        - Completed runs is tracked accurately (runs_completed == 1).
-        - Zero unhandled crashes and zero real sleeps (execution time < 300ms).
-        """
+        """Simulates Stage Farm flow: Stage Select -> Fight -> Stamina Empty -> Safe Stop."""
         import time
 
         runner = AutomatedScenarioRunner()
         config = runner.create_default_config()
-        config["link_leveling"]["rebuild_team_every_run"] = False
-        config["link_leveling"]["auto_swap_maxed_units"] = False
         config["link_leveling"]["stamina_refill_mode"] = "none"
 
-        task = LinkLevelFarmTask(
+        task = StageFarmTask(
             adb=runner.adb,
             vision=runner.vision,
             config=config,
             runs=None,
-            target_stage="area_39_3",
             on_status=runner.on_status_handler,
         )
 
-        runner.set_initial_state(GameState.HOME_SCREEN)
+        runner.set_initial_state(GameState.STAGE_SELECT)
         sequence = [
-            GameState.MODE_SELECT,
-            GameState.QUEST_SELECT,
-            GameState.STAGE_SELECT,
             GameState.FRIEND_SELECT,
             GameState.TEAM_CONFIRM,
             GameState.MAP_SCREEN,

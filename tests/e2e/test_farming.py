@@ -26,7 +26,6 @@ from tests.harness.fake_vision_frames import (
 )
 
 from dokkan_scouter.automation.tasks.eza_farm import EZAFarmTask
-from dokkan_scouter.automation.tasks.link_level_farm import LinkLevelFarmTask
 from dokkan_scouter.automation.tasks.stage_farm import StageFarmTask
 from dokkan_scouter.automation.vision import Vision
 
@@ -225,12 +224,12 @@ def test_link_level_farm_blackbox_two_runs_with_deck_rebuild() -> None:
         },
     }
 
-    task = LinkLevelFarmTask(
+    task = StageFarmTask(
         adb=adb,
         vision=vision,
         config=config,
         runs=2,
-        target_stage="area_39_3",
+        auto_swap_links=True,
         on_status=on_status,
         on_run_complete=on_run_complete,
     )

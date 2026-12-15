@@ -22,7 +22,6 @@ from tests.harness.scenario_runner import FakeVision, FastSyntheticFrame
 from dokkan_scouter.automation import stamina_meat
 from dokkan_scouter.automation import vision as vision_mod
 from dokkan_scouter.automation.tasks.base_task import BaseTask
-from dokkan_scouter.automation.tasks.link_level_farm import LinkLevelFarmTask
 from dokkan_scouter.automation.tasks.stage_farm import StageFarmTask
 from dokkan_scouter.automation.vision import SHARED_OCR_CACHE, Vision
 from dokkan_scouter.automation.vision.game_state import GameState, StateDetector
@@ -263,10 +262,10 @@ class TestLinkLevelFarmingRevamp:
         fake_adb = FakeADBClient()
         vision = FakeVision(fallback=shared_vision)
         config = {"link_leveling": {}}
-        task = LinkLevelFarmTask(adb=fake_adb, vision=vision, config=config)
+        task = StageFarmTask(adb=fake_adb, vision=vision, config=config)
 
-        # Must be False by default so user's deck is NOT wiped every run
-        assert task.rebuild_team_every_run is False
+        # Auto-swap must be opt-in (False by default) so user's deck is NOT modified unless requested
+        assert task.auto_swap is False
 
     def test_check_and_swap_rebuilds_team_when_any_slot_missing(
         self, shared_vision: Vision
@@ -279,7 +278,7 @@ class TestLinkLevelFarmingRevamp:
                 "protected_slots": [],
             }
         }
-        task = LinkLevelFarmTask(adb=fake_adb, vision=vision, config=config)
+        task = StageFarmTask(adb=fake_adb, vision=vision, config=config, auto_swap_links=True)
         task.box_filter_initialized = True
 
         # TEAM_EDIT frame with slot 2 missing from 'Level Up Possible' box (maxed to Lv. 10)
@@ -308,7 +307,7 @@ class TestLinkLevelFarmingRevamp:
         fake_adb = FakeADBClient()
         vision = shared_vision
         config = {"link_leveling": {"rebuild_team_every_run": False}}
-        task = LinkLevelFarmTask(
+        task = StageFarmTask(
             adb=fake_adb,
             vision=vision,
             config=config,
@@ -400,7 +399,7 @@ class TestAutoControlHardening:
     ) -> None:
         fake_adb = FakeADBClient()
         vision = FakeVision(fallback=shared_vision)
-        task = LinkLevelFarmTask(adb=fake_adb, vision=vision, config={})
+        task = StageFarmTask(adb=fake_adb, vision=vision, config={}, auto_swap_links=True)
 
         frame_all_6 = np.zeros((2400, 1080, 3), dtype=np.uint8).view(FastSyntheticFrame)
         frame_all_6.state = GameState.TEAM_EDIT
@@ -685,7 +684,7 @@ class TestADBWirelessDiscovery:
         assert out == "Physical size: 1080x2400"
         assert client.serial == "192.168.1.169:49999"
 
-    def test_pair_wireless_auto_and_qr_discovery(
+    def test_pair_wireless_qr_discovery(
         self, isolated_app_dir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _ = isolated_app_dir
@@ -708,15 +707,9 @@ class TestADBWirelessDiscovery:
             return ""
 
         _stub_adb_subprocess(monkeypatch, handle)
-        out_auto = client.pair_wireless_auto("599596")
-        assert "Successfully paired" in out_auto
-
         out_qr = client.pair_wireless_qr(svc, pwd, timeout_s=2.0, poll_interval_s=0.05)
         assert "Successfully paired" in out_qr
-        assert seen_pairs == [
-            ("192.168.1.169:33055", "599596"),
-            ("192.168.1.169:37777", "secretpw"),
-        ]
+        assert seen_pairs == [("192.168.1.169:37777", "secretpw")]
 
     def test_enable_wifi_from_usb(
         self, isolated_app_dir: Path, monkeypatch: pytest.MonkeyPatch
