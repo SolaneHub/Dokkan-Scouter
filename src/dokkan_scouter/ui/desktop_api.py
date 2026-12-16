@@ -19,176 +19,37 @@ from dokkan_scouter.ai.solver.mission_solver import (
 from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
 from dokkan_scouter.core.storage.ownership_store import OwnershipStore
 from dokkan_scouter.core.system_tools import AppPaths
+from dokkan_scouter.ui.desktop_serializers import (
+    build_solve_error_payload,
+    card_rarity_label,
+    card_type_code,
+    card_type_color,
+    check_threat_coverage,
+    collect_unconfirmed_cards,
+    extract_boss_threats,
+    pack_team_slot,
+    serialize_card,
+    serialize_event_stages,
+    serialize_events,
+    serialize_excluded,
+    serialize_mission_batches,
+    serialize_missions,
+)
 from dokkan_scouter.ui.desktop_tactical import (
     build_bench_shortlist,
     build_loadout,
     build_phase_telemetry,
     build_stage_meta,
     build_tactical_notes,
-    build_unit_eval,
-    extract_rich_kit_tags,
 )
 from dokkan_scouter.ui.wizards.common import (
     build_boss_stage,
     extract_mission_category_ids,
     extract_mission_category_names,
-    extract_stage_difficulty,
 )
 
 if TYPE_CHECKING:
     from dokkan_scouter.core.bot_engine import BotEngineProtocol
-
-_ELEMENT_COLORS: dict[int, str] = {
-    0: "#3b82f6",  # AGL
-    1: "#22c55e",  # TEQ
-    2: "#a855f7",  # INT
-    3: "#ef4444",  # STR
-    4: "#f59e0b",  # PHY
-}
-
-_ELEMENT_SHORT: dict[int, str] = {
-    0: "AGL",
-    1: "TEQ",
-    2: "INT",
-    3: "STR",
-    4: "PHY",
-}
-
-_SUPABASE_THUMB_TMPL = (
-    "https://enaskhebnjtktdfszdcb.supabase.co/storage/v1/object/public/assets"
-    "/character/thumb/card_{thumb_id}_thumb_folder/card_{thumb_id}_thumb.png"
-)
-_DOKKANDB_ASSET_BASE = (
-    "https://enaskhebnjtktdfszdcb.supabase.co/storage/v1/object/public/assets/mirror/"
-)
-_DIFF_LABELS: dict[int, str] = {
-    0: "Normal",
-    1: "Hard",
-    2: "Z-Hard",
-    3: "Super",
-    4: "Super2",
-    5: "Super3",
-}
-
-
-def _card_type_code(card: Any) -> str:
-    elem = int(getattr(card, "element", -1) or -1)
-    if elem in _ELEMENT_SHORT:
-        return _ELEMENT_SHORT[elem]
-    ename = str(getattr(card, "element_name", "") or "").upper()
-    for code in ("AGL", "TEQ", "INT", "STR", "PHY"):
-        if code in ename:
-            return code
-    return "STR"
-
-
-def _card_type_color(card: Any) -> str:
-    elem = int(getattr(card, "element", -1) or -1)
-    if elem in _ELEMENT_COLORS:
-        return _ELEMENT_COLORS[elem]
-    code = _card_type_code(card)
-    for idx, short in _ELEMENT_SHORT.items():
-        if short == code:
-            return _ELEMENT_COLORS[idx]
-    return "#38bdf8"
-
-
-def _card_rarity_label(card: Any) -> str:
-    rarity = getattr(card, "rarity", None)
-    if rarity == 5:
-        return "LR"
-    if rarity == 4:
-        return "UR"
-    if rarity == 3:
-        return "SSR"
-    return "UR"
-
-
-def _resolve_thumb_src(card_id: int) -> str:
-    if card_id <= 0:
-        return ""
-    thumb_id = str(card_id)[:-1] + "0"
-    local_path = os.path.join(AppPaths.get_thumbnails_cache_dir(), f"card_{thumb_id}_thumb.png")
-    if os.path.isfile(local_path):
-        try:
-            with open(local_path, "rb") as f:
-                encoded = base64.b64encode(f.read()).decode("ascii")
-        except OSError:
-            pass
-        else:
-            return f"data:image/png;base64,{encoded}"
-    return _SUPABASE_THUMB_TMPL.format(thumb_id=thumb_id)
-
-
-def _resolve_art_urls(card_id: int) -> tuple[str, str]:
-    """Returns official Dokkan character full-art and card background URLs."""
-    if card_id <= 0:
-        return ("", "")
-    art_id = str(card_id)[:-1] + "0"
-    base = f"https://dokkaninfo.com/assets/global/en/character/card/{art_id}/card_{art_id}"
-    return (f"{base}_character.png", f"{base}_bg.png")
-
-
-def _extract_kit_tags(card: Any) -> list[str]:
-    tags: list[str] = []
-    base_form = getattr(card, "base_form", None)
-    pt = getattr(base_form, "passive_tags", None) if base_form is not None else None
-    if pt is not None:
-        if getattr(pt, "has_guard", False):
-            tags.append("Guard")
-        if float(getattr(pt, "damage_reduction_pct", 0.0) or 0.0) > 0:
-            tags.append(f"{int(float(pt.damage_reduction_pct))}% DR")
-        if float(getattr(pt, "dodge_chance_pct", 0.0) or 0.0) > 0:
-            tags.append(f"{int(float(pt.dodge_chance_pct))}% Dodge")
-        if getattr(pt, "has_revive", False):
-            tags.append("Revive")
-        if getattr(pt, "has_domain", False):
-            tags.append("Domain")
-        if getattr(pt, "has_target_focus", False):
-            tags.append("Focus")
-        if getattr(pt, "changes_ki_spheres", False):
-            tags.append("Orb")
-        if getattr(pt, "support_atk_pct", 0) or getattr(pt, "support_def_pct", 0):
-            tags.append("Support")
-    if not tags:
-        if getattr(card, "is_seza", False):
-            tags.append("SEZA")
-        elif getattr(card, "is_eza", False) or getattr(card, "has_eza", False):
-            tags.append("EZA")
-    return tags[:3]
-
-
-def _extract_boss_threats(stage: Any) -> list[str]:
-    threats: list[str] = []
-    phases: list[Any] = list(getattr(stage, "phases", None) or [])
-    if any(getattr(p, "locks_slots", False) for p in phases):
-        threats.append("Lock")
-    if any(getattr(p, "has_aoe", False) for p in phases):
-        threats.append("AOE")
-    if any(getattr(p, "cancels_dodge", False) for p in phases):
-        threats.append("Cancel Dodge")
-    if any(getattr(p, "nullifies_stun_seal", False) for p in phases):
-        threats.append("No Stun/Seal")
-    if any(getattr(p, "sa_seals", False) for p in phases):
-        threats.append("SA Seal")
-    if any(getattr(p, "is_multi_enemy", False) for p in phases):
-        threats.append("Multi-Enemy")
-    return threats or ["Standard Boss"]
-
-
-def _check_threat_coverage(threats: list[str], cards: list[Any]) -> list[str]:
-    all_tags = {tag for c in cards for tag in _extract_kit_tags(c)}
-    has_guard_or_dr = any("Guard" in t or "DR" in t for t in all_tags)
-    has_dodge = any("Dodge" in t for t in all_tags)
-    return [
-        threat
-        for threat in threats
-        if (
-            threat in ("Lock", "AOE", "SA Seal", "Multi-Enemy", "Standard Boss") and has_guard_or_dr
-        )
-        or (threat == "Cancel Dodge" and has_guard_or_dr)
-        or (threat == "No Stun/Seal" and (has_guard_or_dr or has_dodge))
-    ]
 
 
 class DesktopScouterApi:
@@ -217,67 +78,23 @@ class DesktopScouterApi:
                     name = str(getattr(c, "name", f"Card {cid}") or f"Card {cid}").replace(
                         "\n", " "
                     )
-                    color = _card_type_color(c)
+                    color = card_type_color(c)
                     self._card_name_cache[cid] = (name, color)
                     self._card_meta_cache[cid] = (
                         name,
                         color,
-                        _card_type_code(c),
-                        _card_rarity_label(c),
+                        card_type_code(c),
+                        card_rarity_label(c),
                     )
         return self._catalog_cache
 
-    def _serialize_card(self, card: Any) -> dict[str, Any]:
-        cid = int(getattr(card, "card_id", getattr(card, "id", 0)) or 0)
-        name = str(getattr(card, "name", "Unknown") or "Unknown").replace("\n", " ").strip()
-        sub = str(getattr(card, "subname", "") or getattr(card, "title", "") or "").strip()
-        raw_links = cast("list[Any]", getattr(card, "links", None) or [])
-        links = [str(lnk) for lnk in raw_links]
-        leader_desc = str(
-            getattr(card, "leader_skill", "") or getattr(card, "leader_skill_desc", "") or "-"
-        ).strip()
-        passive_desc = str(
-            getattr(card, "passive_skill", "") or getattr(card, "passive_desc", "") or "-"
-        ).strip()
-        return {
-            "card_id": cid,
-            "name": name,
-            "subtitle": sub,
-            "card_type": _card_type_code(card),
-            "color": _card_type_color(card),
-            "rarity": _card_rarity_label(card),
-            "is_eza": bool(getattr(card, "is_eza", False) or getattr(card, "has_eza", False)),
-            "is_seza": bool(getattr(card, "is_seza", False)),
-            "leader_skill": leader_desc,
-            "passive_summary": passive_desc,
-            "links": links,
-            "kit_tags": _extract_kit_tags(card),
-            "slot1_def": "-",
-            "slot2_def": "-",
-            "thumb_url": _resolve_thumb_src(cid),
-            "art_url": _resolve_art_urls(cid)[0],
-            "bg_url": _resolve_art_urls(cid)[1],
-        }
-
     def _serialize_excluded(self) -> list[dict[str, Any]]:
         store = OwnershipStore()
-        out: list[dict[str, Any]] = []
-        for cid in sorted(store.excluded_ids):
-            meta = self._card_meta_cache.get(cid)
-            cached = self._card_name_cache.get(cid)
-            name = meta[0] if meta else (cached[0] if cached else f"Card #{cid}")
-            color = meta[1] if meta else (cached[1] if cached else "#94a3b8")
-            out.append(
-                {
-                    "card_id": cid,
-                    "name": name,
-                    "color": color,
-                    "card_type": meta[2] if meta else "",
-                    "rarity": meta[3] if meta else "",
-                    "thumb_url": _resolve_thumb_src(cid),
-                }
-            )
-        return out
+        return serialize_excluded(
+            store.excluded_ids,
+            self._card_meta_cache,
+            self._card_name_cache,
+        )
 
     def bootstrap(self) -> dict[str, Any]:
         """Returns initial events, ownership state, devices, and bot status."""
@@ -287,38 +104,7 @@ class DesktopScouterApi:
             if not events_raw:
                 events_raw = self._engine.dokkandb.get_challenge_events(active_only=False) or []
 
-        events: list[dict[str, Any]] = []
-        for ev in events_raw[:80]:
-            ev_id = int(ev.get("id") or 0)
-            name = str(ev.get("name") or f"Event {ev_id}").replace("\n", " ").strip()
-            short_name = name.split(": ")[-1] if ": " in name else name
-            if len(short_name) > 38:
-                short_name = short_name[:36] + "…"
-            raw_banner = str(
-                ev.get("listbutton_image_path")
-                or ev.get("banner_image_path")
-                or ev.get("event_image_path")
-                or ""
-            ).lstrip("/")
-            raw_hero = str(
-                ev.get("event_image_path")
-                or ev.get("banner_image_path")
-                or ev.get("listbutton_image_path")
-                or ""
-            ).lstrip("/")
-            banner_url = f"{_DOKKANDB_ASSET_BASE}{raw_banner}" if raw_banner else ""
-            hero_image_url = f"{_DOKKANDB_ASSET_BASE}{raw_hero}" if raw_hero else ""
-            events.append(
-                {
-                    "id": ev_id,
-                    "name": name,
-                    "short_name": short_name,
-                    "banner_url": banner_url,
-                    "hero_image_url": hero_image_url,
-                    "is_open": bool(ev.get("is_currently_open", False)),
-                    "is_portal": str(ev.get("active", "")).lower() == "portal",
-                }
-            )
+        events = serialize_events(events_raw)
 
         devices: list[dict[str, Any]] = []
         with contextlib.suppress(Exception):
@@ -354,50 +140,7 @@ class DesktopScouterApi:
             if isinstance(details, dict)
             else []
         )
-        stages: list[dict[str, Any]] = []
-        for idx, q in enumerate(quests, 1):
-            stage_num = q.get("stage_num") or idx
-            qname = (
-                str(q.get("quest_name") or q.get("stage_name") or f"Stage {stage_num}")
-                .replace("\n", " ")
-                .strip()
-            )
-            sname = qname if qname.lower().startswith("stage ") else f"Stage {stage_num}: {qname}"
-            diffs_raw: list[dict[str, Any]] = list(q.get("stages") or [])
-            diffs: list[dict[str, Any]] = []
-            for d in diffs_raw:
-                sid = int(d.get("stage_id") or 0)
-                diff_val = extract_stage_difficulty(d)
-                diff_lbl = str(
-                    d.get("difficulty_name") or _DIFF_LABELS.get(diff_val, f"Diff {diff_val}")
-                ).strip()
-                if sid > 0:
-                    diffs.append(
-                        {
-                            "stage_id": sid,
-                            "difficulty": diff_val,
-                            "label": diff_lbl,
-                            "act": int(d.get("act") or 0),
-                        }
-                    )
-            if not diffs and q.get("stage_id"):
-                diffs.append(
-                    {
-                        "stage_id": int(q["stage_id"]),
-                        "difficulty": 1,
-                        "label": "Standard",
-                    }
-                )
-            if diffs:
-                stages.append(
-                    {
-                        "stage_num": stage_num,
-                        "stage_name": sname,
-                        "difficulties": diffs,
-                    }
-                )
-        stages.reverse()
-        return {"event_id": int(event_id), "stages": stages}
+        return {"event_id": int(event_id), "stages": serialize_event_stages(quests)}
 
     def get_stage_missions(
         self, event_id: int, event_name: str = "", stage_num: int = 0
@@ -426,34 +169,11 @@ class DesktopScouterApi:
         self._mission_cache[(ev_id, s_num)] = applicable
 
         batches_raw = MissionBundler.bundle_missions(applicable, target_stage=s_num or None)
-        missions_out = [
-            {
-                "id": m.id,
-                "name": m.name,
-                "description": m.description,
-                "categories": [cat for _, cat in m.categories],
-                "rainbow": m.rainbow_types,
-                "all_super": m.requires_all_super,
-                "all_extreme": m.requires_all_extreme,
-                "no_items": m.no_items,
-                "max_turns": m.max_turns,
-            }
-            for m in applicable
-        ]
-        batches_out = [
-            {
-                "index": idx,
-                "summary": b.summary or f"Batch {idx}",
-                "mission_ids": [m.id for m in b.missions],
-                "mission_names": [m.name for m in b.missions],
-            }
-            for idx, b in enumerate(batches_raw, 1)
-        ]
         return {
             "event_id": ev_id,
             "stage_num": s_num,
-            "missions": missions_out,
-            "batches": batches_out,
+            "missions": serialize_missions(applicable),
+            "batches": serialize_mission_batches(batches_raw),
         }
 
     def _build_mission_batch(
@@ -508,7 +228,7 @@ class DesktopScouterApi:
             difficulty=int(difficulty),
             dokkandb=self._engine.dokkandb,
         )
-        threats = _extract_boss_threats(stage)
+        threats = extract_boss_threats(stage)
         stage_meta = build_stage_meta(stage)
         phases = build_phase_telemetry(stage)
         mission_batch = self._build_mission_batch(int(event_id), int(stage_num), mission_ids)
@@ -546,26 +266,18 @@ class DesktopScouterApi:
                     candidate_pool = full_pool
                 friend_pool = full_pool
         except Exception as exc:
-            return {
-                "ok": False,
-                "error": str(exc),
-                "threats": threats,
-                "covered_threats": [],
-                "stage_meta": stage_meta,
-                "phases": phases,
-                "excluded_cards": self._serialize_excluded(),
-            }
+            return build_solve_error_payload(
+                str(exc), threats, stage_meta, phases, self._serialize_excluded()
+            )
 
         if len(candidate_pool) < 6:
-            return {
-                "ok": False,
-                "error": "Fewer than 6 units available in the selected pool.",
-                "threats": threats,
-                "covered_threats": [],
-                "stage_meta": stage_meta,
-                "phases": phases,
-                "excluded_cards": self._serialize_excluded(),
-            }
+            return build_solve_error_payload(
+                "Fewer than 6 units available in the selected pool.",
+                threats,
+                stage_meta,
+                phases,
+                self._serialize_excluded(),
+            )
 
         forced_leader = self._resolve_forced_leader(forced_leader_id, friend_pool)
         try:
@@ -578,15 +290,9 @@ class DesktopScouterApi:
                 friend_pool=friend_pool,
             )
         except Exception as exc:
-            return {
-                "ok": False,
-                "error": str(exc),
-                "threats": threats,
-                "covered_threats": [],
-                "stage_meta": stage_meta,
-                "phases": phases,
-                "excluded_cards": self._serialize_excluded(),
-            }
+            return build_solve_error_payload(
+                str(exc), threats, stage_meta, phases, self._serialize_excluded()
+            )
 
         all_team_cards = [
             rec.rotation_a.slot1,
@@ -600,51 +306,28 @@ class DesktopScouterApi:
         if eff_friend is not None and eff_friend not in roster_7:
             roster_7.append(eff_friend)
 
-        def _pack_slot(card: Any, default_slot: str) -> dict[str, Any]:
-            data = self._serialize_card(card)
-            is_friend = bool(getattr(card, "is_friend_leader", False))
-            is_lead = (
-                not is_friend
-                and rec.leader is not None
-                and getattr(card, "id", None) == getattr(rec.leader, "id", None)
-                and card is rec.leader
+        def _pack(card: Any, default_slot: str) -> dict[str, Any]:
+            return pack_team_slot(
+                card, default_slot, rec, eff_friend, stage, all_team_cards, roster_7
             )
-            data["is_friend"] = is_friend
-            data["slot_badge"] = (
-                "Friend Lead" if is_friend else ("Leader" if is_lead else default_slot)
-            )
-            data["kit_tags"] = extract_rich_kit_tags(card, all_team_cards)
-            data.update(build_unit_eval(card, rec.leader, eff_friend, stage, roster_7))
-            return data
 
         rot1 = [
-            _pack_slot(rec.rotation_a.slot1, "Slot 1 • Main"),
-            _pack_slot(rec.rotation_a.slot2, "Slot 2 • Partner"),
+            _pack(rec.rotation_a.slot1, "Slot 1 • Main"),
+            _pack(rec.rotation_a.slot2, "Slot 2 • Partner"),
         ]
         rot2 = [
-            _pack_slot(rec.rotation_b.slot1, "Slot 1 • Tank"),
-            _pack_slot(rec.rotation_b.slot2, "Slot 2 • Partner"),
+            _pack(rec.rotation_b.slot1, "Slot 1 • Tank"),
+            _pack(rec.rotation_b.slot2, "Slot 2 • Partner"),
         ]
-        floaters = [_pack_slot(c, f"Floater {idx}") for idx, c in enumerate(rec.floaters, 1)]
+        floaters = [_pack(c, f"Floater {idx}") for idx, c in enumerate(rec.floaters, 1)]
 
         store = OwnershipStore()
-        unconfirmed: list[dict[str, Any]] = []
-        seen_unconf: set[int] = set()
-        for c in all_team_cards:
-            cid = int(getattr(c, "card_id", getattr(c, "id", 0)) or 0)
-            if cid > 0:
-                cname = str(getattr(c, "name", f"Card {cid}") or f"Card {cid}").replace("\n", " ")
-                self._card_name_cache[cid] = (cname, _card_type_color(c))
-                if (
-                    mode == "lazy"
-                    and not getattr(c, "is_friend_leader", False)
-                    and not store.is_owned(cid)
-                    and cid not in seen_unconf
-                ):
-                    seen_unconf.add(cid)
-                    unconfirmed.append(
-                        {"card_id": cid, "name": cname, "color": _card_type_color(c)}
-                    )
+        unconfirmed = collect_unconfirmed_cards(
+            all_team_cards,
+            mode=mode,
+            is_owned_fn=store.is_owned,
+            card_name_cache=self._card_name_cache,
+        )
 
         return {
             "ok": True,
@@ -654,7 +337,7 @@ class DesktopScouterApi:
             "stage_meta": stage_meta,
             "phases": phases,
             "threats": threats,
-            "covered_threats": _check_threat_coverage(threats, all_team_cards),
+            "covered_threats": check_threat_coverage(threats, all_team_cards),
             "rot1": rot1,
             "rot2": rot2,
             "floaters": floaters,
@@ -665,7 +348,7 @@ class DesktopScouterApi:
             "recommended_items": list(rec.recommended_items),
             "loadout": build_loadout(all_team_cards, stage),
             "tactical_notes": build_tactical_notes(rec, stage, all_team_cards, roster_7),
-            "bench": build_bench_shortlist(shortlist or [], self._serialize_card),
+            "bench": build_bench_shortlist(shortlist or [], serialize_card),
             "tactical_analysis": str(rec.tactical_analysis or ""),
             "unconfirmed_cards": unconfirmed,
             "owned_count": len(store.owned_ids),
@@ -684,7 +367,7 @@ class DesktopScouterApi:
             if q in str(getattr(c, "name", "") or "").lower()
             or q in str(getattr(c, "subtitle", "") or "").lower()
         ]
-        return [self._serialize_card(c) for c in matches[: int(limit)]]
+        return [serialize_card(c) for c in matches[: int(limit)]]
 
     def find_partners(self, card_id: int, limit: int = 7) -> dict[str, Any]:
         """Find best linking partners for a given card ID."""
@@ -704,11 +387,11 @@ class DesktopScouterApi:
         partners_raw = find_best_partners_for_card(target, pool[:300], top_k=int(limit))
         partners: list[dict[str, Any]] = []
         for p_card, score, shared in partners_raw:
-            item = self._serialize_card(p_card)
+            item = serialize_card(p_card)
             item["synergy_score"] = round(float(score), 1)
             item["shared_links"] = list(shared)
             partners.append(item)
-        return {"ok": True, "target": self._serialize_card(target), "partners": partners}
+        return {"ok": True, "target": serialize_card(target), "partners": partners}
 
     def confirm_owned(self, card_ids: list[int]) -> dict[str, Any]:
         """Mark confirmed Lazy Box units as owned in OwnershipStore."""
@@ -860,7 +543,7 @@ class DesktopScouterApi:
         cards_out: list[dict[str, Any]] = []
         if os.path.exists(AppPaths.get_user_box_path()):
             with contextlib.suppress(Exception):
-                cards_out = [self._serialize_card(c) for c in self._engine.load_user_box()]
+                cards_out = [serialize_card(c) for c in self._engine.load_user_box()]
         store = OwnershipStore()
         return {
             "user_box_count": len(cards_out),

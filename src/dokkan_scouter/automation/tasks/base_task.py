@@ -8,11 +8,11 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 
 from dokkan_scouter.automation.stamina_meat import (
-    AGED_MEAT_STA_VALUES,
     AgedMeatPlanner,
     inspect_restore_sta_screen,
     parse_confirm_sta_requirements,
 )
+from dokkan_scouter.automation.tasks import task_recovery
 from dokkan_scouter.automation.vision import VisionProtocol, screen_finders
 from dokkan_scouter.automation.vision.game_state import GameState, StateDetector
 
@@ -405,36 +405,15 @@ class BaseTask:
         post_results: bool = False,
     ) -> bool:
         """Dismisses post-stage Rank Up / Level Up / mission popups after Attempt Again."""
-        if "ok_button" in meta:
-            x, y = meta["ok_button"]
-            self.log(f"Detected confirmation/level-up popup: tapping OK at ({x}, {y})...")
-            self.adb.tap_burst(
-                [(int(screen_w * 0.50), int(screen_h * 0.50)), (x, y)], interval_ms=80
-            )
-            return True
-        if "close_button" in meta:
-            x, y = meta["close_button"]
-            self.log(f"Tapped Close at ({x}, {y})...")
-            self.adb.tap(x, y, delay_after=1.2)
-            return True
-        if "cancel_button" in meta:
-            self.adb.tap(*meta["cancel_button"], delay_after=1.2)
-            return True
-        should_tap = (post_results and unknown_counter >= 2) or (
-            not post_results and unknown_counter % 3 == 0
+        return task_recovery.advance_post_results_popup(
+            self.adb,
+            self.log,
+            screen_w,
+            screen_h,
+            meta,
+            unknown_counter,
+            post_results=post_results,
         )
-        if should_tap:
-            self.log(f"Advancing post-stage / rank-up screen (cycle {unknown_counter})...")
-            self.adb.tap_burst(
-                [
-                    (int(screen_w * 0.50), int(screen_h * 0.50)),
-                    (int(screen_w * 0.50), int(screen_h * 0.85)),
-                    (int(screen_w * 0.50), int(screen_h * 0.72)),
-                ],
-                interval_ms=110,
-            )
-            return True
-        return False
 
     def get_stamina_refill_mode(self) -> str:
         """Returns effective stamina refill mode ('meat' or 'none'), honoring the explicit meat flag."""
@@ -451,51 +430,18 @@ class BaseTask:
             if getattr(self, "runs_target", None)
             else None
         )
-        cur_sta = (
-            inspection.current_sta if inspection.current_sta is not None else self._last_sta_current
-        )
-        max_sta = inspection.max_sta if inspection.max_sta is not None else self._last_sta_max
-        needed_sta = inspection.needed_sta
-        if (
-            needed_sta is None
-            and self._last_sta_required is not None
-            and cur_sta is not None
-            and self._last_sta_required > cur_sta
-        ):
-            needed_sta = self._last_sta_required - cur_sta
-
-        plan = self.meat_planner.choose_refill_plan(
-            counts=inspection.counts,
-            needed_sta=needed_sta,
+        return task_recovery.consume_meat_from_inspection(
+            self.adb,
+            self.vision,
+            self.meat_planner,
+            self.log,
+            inspection,
+            cancel_pos,
             runs_remaining=runs_remaining,
-            available_sizes=list(inspection.items.keys()),
-            current_sta=cur_sta,
-            max_sta=max_sta,
+            last_sta_required=self._last_sta_required,
+            last_sta_current=self._last_sta_current,
+            last_sta_max=self._last_sta_max,
         )
-        if not plan:
-            self.log(
-                "Out of Aged Meat! Cancelled dialog to prevent Dragon Stone usage. Stopping bot."
-            )
-            self.adb.tap(*cancel_pos, delay_after=0.5)
-            return False
-
-        plan_desc = ", ".join(f"{sz}(+{AGED_MEAT_STA_VALUES[sz]})" for sz in plan)
-        self.log(
-            f"🥩 Homogeneous Aged Meat refill: {plan_desc} [Session used -> S:{self.meat_planner.session_used['S'] + plan.count('S')}, M:{self.meat_planner.session_used['M'] + plan.count('M')}, L:{self.meat_planner.session_used['L'] + plan.count('L')}]"
-        )
-        for sz in plan:
-            item = inspection.items[sz]
-            self.adb.tap(item.tap_coords[0], item.tap_coords[1], delay_after=0.35)
-
-        self.meat_planner.record_usage(plan)
-        conf_screen = self.adb.screencap()
-        ok_match = inspection.ok_button or screen_finders.find_ok_button(self.vision, conf_screen)
-        if ok_match:
-            self.adb.tap(ok_match[0], ok_match[1], delay_after=0.6)
-            return True
-
-        self.adb.tap(*cancel_pos, delay_after=0.5)
-        return False
 
     def handle_stamina_refill(self, screen_w: int, screen_h: int, meta: dict[str, Any]) -> bool:
         """
@@ -507,258 +453,30 @@ class BaseTask:
         4. 'list': legacy single-list Aged Meat modal.
         NEVER uses Dragon Stones.
         """
-        mode = self.get_stamina_refill_mode()
-        default_cancel = (int(screen_w * 0.30), int(screen_h * 0.60))
-        cancel_pos = meta.get("cancel_button") or default_cancel
-
-        if mode != "meat":
-            self.log("Stamina depleted! Refill mode is disabled. Stopping bot.")
-            self.adb.tap(*cancel_pos, delay_after=0.5)
-            return False
-
-        self.log("Stamina depleted: using Aged Meat...")
         runs_remaining = (
             max(1, self.runs_target - self.runs_completed)
             if getattr(self, "runs_target", None)
             else None
         )
-        checked_item_stocks = False
-        chosen_size: str | None = None
-        pending_usage: tuple[str, int, int] | None = None
-        confirmed_use = False
-        usage_recorded = False
-
-        def _commit_pending_usage() -> None:
-            nonlocal usage_recorded
-            if usage_recorded or pending_usage is None:
-                return
-            p_sz, p_qty, p_val = pending_usage
-            self.meat_planner.record_usage([p_sz] * p_qty)
-            self.log(
-                f"🥩 Homogeneous Aged Meat refill: {f'{p_qty}x {p_sz}(+{p_qty * p_val} STA)'} [Session used -> S:{self.meat_planner.session_used['S']}, M:{self.meat_planner.session_used['M']}, L:{self.meat_planner.session_used['L']}]"
-            )
-            usage_recorded = True
-
-        for _step in range(20):
-            screen = self.adb.screencap()
-            insp = inspect_restore_sta_screen(screen, self.vision)
-
-            if insp.cancel_button:
-                cancel_pos = insp.cancel_button
-
-            if insp.current_sta is not None:
-                self._last_sta_current = insp.current_sta
-            if insp.max_sta is not None:
-                self._last_sta_max = insp.max_sta
-
-            cur_sta = insp.current_sta if insp.current_sta is not None else self._last_sta_current
-            max_sta = insp.max_sta if insp.max_sta is not None else self._last_sta_max
-            needed_sta = insp.needed_sta
-            if (
-                needed_sta is None
-                and self._last_sta_required is not None
-                and cur_sta is not None
-                and self._last_sta_required > cur_sta
-            ):
-                needed_sta = self._last_sta_required - cur_sta
-
-            # Screen 5: "STA has been restored." final acknowledgment popup
-            if insp.modal_kind == "restored":
-                _commit_pending_usage()
-                if insp.ok_button:
-                    self.adb.tap(insp.ok_button[0], insp.ok_button[1], delay_after=0.8)
-                return True
-
-            # Screen 4: "Use item(s) to restore STA?" confirmation dialog after Confirm Item OK
-            if insp.modal_kind == "confirm_use":
-                if insp.after_sta is not None and max_sta is not None and insp.after_sta > max_sta:
-                    self.adb.tap(*cancel_pos, delay_after=0.5)
-                    pending_usage = None
-                    meta = {}
-                    continue
-                ok_btn = insp.ok_button or meta.get("ok_button")
-                if ok_btn:
-                    _commit_pending_usage()
-                    confirmed_use = True
-                    self.adb.tap(ok_btn[0], ok_btn[1], delay_after=0.9)
-                    meta = {}
-                    continue
-                self.adb.tap(*cancel_pos, delay_after=0.5)
-                return False
-
-            if confirmed_use and insp.modal_kind == "unknown":
-                return True
-
-            # Screen 1: "Restore STA" choice (Dragon Stone vs Item)
-            if insp.modal_kind == "choice" or (
-                insp.modal_kind == "unknown"
-                and (meta.get("meat_button") or insp.generic_meat_button)
-            ):
-                if (
-                    cur_sta is not None
-                    and max_sta is not None
-                    and (max_sta - cur_sta) < AGED_MEAT_STA_VALUES["S"]
-                ):
-                    self.log(
-                        "⚠️ Skipping Aged Meat refill: any item would exceed max STA (no extra allowed). Stopping bot."
-                    )
-                    self.adb.tap(*cancel_pos, delay_after=0.5)
-                    return False
-
-                meat_select = insp.generic_meat_button
-                if meat_select is None and meta.get("meat_button"):
-                    mb = meta["meat_button"]
-                    meat_select = (
-                        int(screen_w * 0.785),
-                        min(int(screen_h * 0.65), mb[1] + int(screen_h * 0.056)),
-                    )
-                if not meat_select:
-                    self.log(
-                        "Out of Aged Meat! Cancelled dialog to prevent Dragon Stone usage. Stopping bot."
-                    )
-                    self.adb.tap(*cancel_pos, delay_after=0.5)
-                    return False
-
-                self.adb.tap(meat_select[0], meat_select[1], delay_after=0.7)
-                meta = {}
-                continue
-
-            # Screen 3: "Select STA-Restoring Item" (S / M / L icons & ×counts)
-            if insp.modal_kind == "select_item":
-                chosen = self.meat_planner.choose_next_size(
-                    counts=insp.counts,
-                    needed_sta=needed_sta,
-                    runs_remaining=runs_remaining,
-                    available_sizes=list(insp.items.keys()),
-                    current_sta=cur_sta,
-                    max_sta=max_sta,
-                )
-                if not chosen or chosen not in insp.items:
-                    self.log(
-                        "Out of Aged Meat! Cancelled dialog to prevent Dragon Stone usage. Stopping bot."
-                    )
-                    exit_btn = insp.back_button or cancel_pos
-                    self.adb.tap(exit_btn[0], exit_btn[1], delay_after=0.5)
-                    return False
-
-                chosen_size = chosen
-                checked_item_stocks = True
-                tap_xy = insp.items[chosen].tap_coords
-                self.adb.tap(tap_xy[0], tap_xy[1], delay_after=0.45)
-
-                # In Dokkan, tapping an S/M/L icon moves the green checkmark onto it;
-                # tapping the modal's green back button ('<<<') confirms and returns to Screen 2.
-                chk_screen = self.adb.screencap()
-                if self.vision.find_template(chk_screen, "header_select_sta_item"):
-                    back_btn = insp.back_button or (int(screen_w * 0.142), int(screen_h * 0.705))
-                    self.adb.tap(back_btn[0], back_btn[1], delay_after=0.7)
-
-                meta = {}
-                continue
-
-            # Screen 2: "Restore STA" item confirmation (- / + / Change / STA After Restoration)
-            if insp.modal_kind == "confirm_item":
-                sel_sz = insp.selected_size or chosen_size
-                if not sel_sz:
-                    self.adb.tap(*cancel_pos, delay_after=0.5)
-                    return False
-
-                # First inspect all 3 S/M/L stocks via 'Change' so consumption is truly homogeneous
-                if not checked_item_stocks and insp.change_button:
-                    self.adb.tap(insp.change_button[0], insp.change_button[1], delay_after=0.7)
-                    meta = {}
-                    continue
-
-                item_val = AGED_MEAT_STA_VALUES[sel_sz]
-                if cur_sta is not None and max_sta is not None and (cur_sta + item_val) > max_sta:
-                    # Selected item exceeds max_sta even at qty=1 -> switch via Change or abort
-                    if insp.change_button:
-                        self.meat_planner.mark_exhausted(sel_sz)
-                        checked_item_stocks = True
-                        self.adb.tap(insp.change_button[0], insp.change_button[1], delay_after=0.7)
-                        meta = {}
-                        continue
-                    self.log(
-                        "⚠️ Skipping Aged Meat refill: any item would exceed max STA (no extra allowed). Stopping bot."
-                    )
-                    self.adb.tap(*cancel_pos, delay_after=0.5)
-                    return False
-
-                owned_cnt = insp.items[sel_sz].owned_count if sel_sz in insp.items else None
-                target_qty = self.meat_planner.compute_safe_quantity(
-                    sel_sz,
-                    current_sta=cur_sta,
-                    max_sta=max_sta,
-                    needed_sta=needed_sta,
-                    owned_count=owned_cnt,
-                )
-                if target_qty <= 0:
-                    self.log(
-                        "⚠️ Skipping Aged Meat refill: any item would exceed max STA (no extra allowed). Stopping bot."
-                    )
-                    self.adb.tap(*cancel_pos, delay_after=0.5)
-                    return False
-
-                cur_qty = insp.qty_to_use
-                if cur_qty is None and insp.after_sta is not None and cur_sta is not None:
-                    diff = insp.after_sta - cur_sta
-                    est = round(diff / item_val) if diff > 0 else 0
-                    if 1 <= est <= 99 and abs(diff - est * item_val) <= 2:
-                        cur_qty = est
-
-                if cur_qty is None:
-                    self.wait_check(0.35)
-                    meta = {}
-                    continue
-
-                # Adjust - / + buttons until current quantity strictly matches exact target_qty
-                if cur_qty != target_qty:
-                    btn = insp.minus_button if cur_qty > target_qty else insp.plus_button
-                    steps_needed = min(20, abs(cur_qty - target_qty))
-                    if btn:
-                        for _ in range(steps_needed):
-                            self.adb.tap(btn[0], btn[1], delay_after=0.08)
-                        self.wait_check(0.35)
-                        # Re-inspect after adjusting count before confirming OK
-                        meta = {}
-                        continue
-
-                # Strict final zero-overflow check on STA After Restoration before pressing OK
-                if insp.after_sta is not None and max_sta is not None and insp.after_sta > max_sta:
-                    if insp.minus_button and cur_qty > 1:
-                        self.adb.tap(insp.minus_button[0], insp.minus_button[1], delay_after=0.3)
-                        meta = {}
-                        continue
-                    self.log(
-                        "⚠️ Skipping Aged Meat refill: any item would exceed max STA (no extra allowed). Stopping bot."
-                    )
-                    self.adb.tap(*cancel_pos, delay_after=0.5)
-                    return False
-
-                ok_btn = insp.ok_button or meta.get("ok_button")
-                if ok_btn:
-                    pending_usage = (sel_sz, cur_qty, item_val)
-                    self.adb.tap(ok_btn[0], ok_btn[1], delay_after=0.8)
-                    meta = {}
-                    continue
-
-                self.adb.tap(*cancel_pos, delay_after=0.5)
-                return False
-
-            # Legacy single-list layout
-            if insp.modal_kind == "list" and insp.items:
-                return self._consume_meat_from_inspection(insp, cancel_pos)
-
-            # Unknown / no Aged Meat detected -> Cancel safely, NEVER touch Dragon Stones
-            self.log(
-                "Out of Aged Meat! Cancelled dialog to prevent Dragon Stone usage. Stopping bot."
-            )
-            self.adb.tap(*cancel_pos, delay_after=0.5)
-            return False
-
-        self.log("Out of Aged Meat! Cancelled dialog to prevent Dragon Stone usage. Stopping bot.")
-        self.adb.tap(*cancel_pos, delay_after=0.5)
-        return False
+        ok, sta_current, sta_max = task_recovery.run_stamina_refill_flow(
+            self.adb,
+            self.vision,
+            self.meat_planner,
+            self.log,
+            self.wait_check,
+            mode=self.get_stamina_refill_mode(),
+            screen_w=screen_w,
+            screen_h=screen_h,
+            meta=meta,
+            runs_remaining=runs_remaining,
+            last_sta_required=self._last_sta_required,
+            last_sta_current=self._last_sta_current,
+            last_sta_max=self._last_sta_max,
+            inspect_screen=inspect_restore_sta_screen,
+        )
+        self._last_sta_current = sta_current
+        self._last_sta_max = sta_max
+        return ok
 
     def ensure_stage_auto_controls(self, screen: np.ndarray) -> bool:
         """

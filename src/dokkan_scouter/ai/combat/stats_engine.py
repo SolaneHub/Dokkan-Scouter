@@ -3,13 +3,28 @@
 from __future__ import annotations
 
 import contextlib
-import re
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Protocol, cast
 from weakref import WeakKeyDictionary
 
-from dokkan_scouter.ai.models._coerce import safe_float, safe_int
+from dokkan_scouter.ai.combat.stats_formulas import (
+    INT_ELEMENTS,
+    PHASE_1_TIMINGS,
+    PHASE_2_TIMINGS,
+    DefenseAccum,
+    accumulate_passive_rows,
+    compute_base_def_55,
+    extract_active_passive_text,
+    extract_sa_def_raise_pct,
+    is_phase2_attack_eligible,
+    is_slot1_position_row,
+    is_slot23_position_row,
+    is_unconditional_or_entrance,
+    select_active_variant,
+    sum_link_def_and_survival,
+)
+from dokkan_scouter.ai.models._coerce import safe_int
 from dokkan_scouter.ai.parsers.card_mechanics_parser import (
     ParsedActiveSkill,
     ParsedDomain,
@@ -24,15 +39,25 @@ from dokkan_scouter.ai.parsers.card_mechanics_parser import (
 from dokkan_scouter.ai.parsers.passive_text_rules import BEFORE_RECEIVING_PATTERNS
 from dokkan_scouter.ai.parsers.skill_parser import parse_passive_snapshot
 
-PHASE_1_TIMINGS = frozenset({1, 15})
-PHASE_2_TIMINGS = frozenset({4, 5, 7})
-# Dokkan element IDs: 0/10/20=AGL, 1/11/21=TEQ, 2/12/22=INT, 3/13/23=STR, 4/14/24=PHY
-INT_ELEMENTS = frozenset({2, 12, 22})
-
-# Causality types that represent conditional triggers (HP, hits, attacks, Ki, etc.)
-# rather than unconditional or Entrance-turn (34) buffs.
-_CONDITIONAL_CAUSALITY_TYPES = frozenset({3, 5, 19, 24, 40, 41, 42, 43, 44, 51, 55})
-_PHASE_2_ATTACK_CAUSALITY_TYPES = frozenset({24, 41, 42, 43})
+__all__ = [
+    "INT_ELEMENTS",
+    "PHASE_1_TIMINGS",
+    "PHASE_2_TIMINGS",
+    "DokkanDBStatsProtocol",
+    "StructuredCardMechanics",
+    "StructuredDefenseProfile",
+    "clear_profile_mem_cache",
+    "compute_card_mechanics",
+    "compute_defense_profile",
+    "compute_multi_form_profiles",
+    "hydrate_defense_profiles",
+    "is_phase2_attack_eligible",
+    "is_slot1_position_row",
+    "is_slot23_position_row",
+    "is_unconditional_or_entrance",
+    "select_active_variant",
+    "sum_link_def_and_survival",
+]
 
 
 class DokkanDBStatsProtocol(Protocol):
@@ -111,232 +136,6 @@ class StructuredDefenseProfile:
     has_survive_ko: bool = False
 
 
-def is_unconditional_or_entrance(
-    row: dict[str, Any],
-    *,
-    entrance_active: bool = True,
-) -> bool:
-    """Return True if row is unconditional or an Entrance-turn (causality_type=34) buff."""
-    if not entrance_active and safe_int(row.get("is_once"), 0) == 1:
-        return False
-    causality_rows = cast("list[dict[str, Any]]", row.get("causality_rows") or [])
-    if not causality_rows:
-        return True
-    for c in causality_rows:
-        ctype = safe_int(c.get("causality_type"), -1)
-        if ctype in _CONDITIONAL_CAUSALITY_TYPES:
-            return False
-    return all(safe_int(c.get("causality_type"), -1) == 34 for c in causality_rows)
-
-
-def _has_phase2_attack_causality(row: dict[str, Any]) -> bool:
-    """Return True if a Phase 2 row's causality is unconditional, SA-triggered, or <=18 Ki."""
-    causality_rows = cast("list[dict[str, Any]]", row.get("causality_rows") or [])
-    if not causality_rows:
-        return True
-    timing = safe_int(row.get("exec_timing_type"), -1)
-    for c in causality_rows:
-        ctype = safe_int(c.get("causality_type"), -1)
-        if ctype in _PHASE_2_ATTACK_CAUSALITY_TYPES:
-            continue
-        # DokkanDB Ki-meter SA trigger (causality_type=3, <=18 Ki => cau_val1 in [0, 600])
-        if ctype == 3 and timing in (4, 7) and 0 <= safe_int(c.get("cau_val1"), 0) <= 600:
-            continue
-        return False
-    return True
-
-
-def is_phase2_attack_eligible(row: dict[str, Any]) -> bool:
-    """Return True if a Phase 2 row is unconditional, SA-triggered, or <=24 Ki on attack."""
-    if safe_int(row.get("probability"), 100) < 100:
-        return False
-    return _has_phase2_attack_causality(row)
-
-
-def _is_hp_conditional_row(row: dict[str, Any]) -> bool:
-    """Return True if row is gated by an HP threshold (causality_type=2, 50 <= cau_val1 <= 80)."""
-    if safe_int(row.get("probability"), 100) < 100:
-        return False
-    causality_rows = cast("list[dict[str, Any]]", row.get("causality_rows") or [])
-    if not causality_rows:
-        return False
-    has_hp_cond = False
-    timing = safe_int(row.get("exec_timing_type"), -1)
-    for c in causality_rows:
-        ctype = safe_int(c.get("causality_type"), -1)
-        if ctype == 2:
-            val = safe_int(c.get("cau_val1"), 0)
-            if 50 <= val <= 80:
-                has_hp_cond = True
-                continue
-            return False
-        if ctype == 34 or (
-            timing in PHASE_2_TIMINGS
-            and (
-                ctype in _PHASE_2_ATTACK_CAUSALITY_TYPES
-                or (ctype == 3 and timing in (4, 7) and 0 <= safe_int(c.get("cau_val1"), 0) <= 800)
-            )
-        ):
-            continue
-        return False
-    return has_hp_cond
-
-
-def _is_filtered_ally_support_row(row: dict[str, Any]) -> bool:
-    """Return True for category/ally-filtered support rows (`target_type=2` + `sub_target_type_set_id>0`).
-
-    DokkanDB's stats calculator does not unconditionally credit filtered ally support rows to self.
-    """
-    return (
-        safe_int(row.get("target_type"), 0) == 2
-        and safe_int(row.get("sub_target_type_set_id"), 0) > 0
-    )
-
-
-def is_slot23_position_row(row: dict[str, Any]) -> bool:
-    """Return True if a timing=11 row targets Slot 2 or Slot 3 (causality_type=19, cau_val1 in {1, 2})."""
-    if safe_int(row.get("probability"), 100) < 100:
-        return False
-    causality_rows = cast("list[dict[str, Any]]", row.get("causality_rows") or [])
-    if not causality_rows:
-        return False
-    if not all(safe_int(c.get("causality_type"), -1) == 19 for c in causality_rows):
-        return False
-    return any(safe_int(c.get("cau_val1"), -1) in (1, 2) for c in causality_rows)
-
-
-def is_slot1_position_row(row: dict[str, Any]) -> bool:
-    """Return True if a timing=11 row targets Slot 1 (causality_type=19, cau_val1=0)."""
-    if safe_int(row.get("probability"), 100) < 100:
-        return False
-    causality_rows = cast("list[dict[str, Any]]", row.get("causality_rows") or [])
-    if not causality_rows:
-        return False
-    if not all(safe_int(c.get("causality_type"), -1) == 19 for c in causality_rows):
-        return False
-    return any(safe_int(c.get("cau_val1"), -1) == 0 for c in causality_rows)
-
-
-_SA_DEF_EXPLICIT_RE = re.compile(
-    r"raises\s+(?:atk\s*&\s*)?def\s+by\s+(\d+)%",
-    re.IGNORECASE,
-)
-
-
-def _extract_sa_def_raise_pct(card: dict[str, Any]) -> float:
-    """Extracts the single-SA DEF raise percentage from guaranteed base SAs (EZA > Base)."""
-    has_eza_sa = bool(card.get("special_descriptions_eza"))
-    base_descs, _, _ = partition_super_attacks(card, card_is_eza=has_eza_sa)
-    descs: list[Any] = list(
-        base_descs or card.get("special_descriptions_eza") or card.get("special_descriptions") or []
-    )
-    best = 0.0
-    for raw in descs:
-        text = " ".join(str(raw or "").split()).lower()
-        if "def" not in text or "raises" not in text:
-            continue
-        # Ignore ally-only raises (e.g., "raises allies' ATK by 30%")
-        if "allies'" in text and "raises atk & def" not in text and "raises def" not in text:
-            continue
-        explicit = _SA_DEF_EXPLICIT_RE.search(text)
-        if explicit:
-            best = max(best, float(int(explicit.group(1))))
-            continue
-        if "massively raises" in text and (
-            "def" in text.split("causes")[0] or "raises def" in text or "atk & def" in text
-        ):
-            best = max(best, 100.0)
-        elif "greatly raises" in text and (
-            "def" in text.split("causes")[0] or "raises def" in text or "atk & def" in text
-        ):
-            best = max(best, 50.0)
-        elif "raises atk & def" in text or "raises def" in text:
-            best = max(best, 30.0)
-    return best
-
-
-def _extract_def_pct(row: dict[str, Any]) -> float:
-    eff = safe_int(row.get("efficacy_type"), -1)
-    calc = safe_int(row.get("calc_option"), -1)
-    if calc != 2:
-        return 0.0
-    if eff == 2:
-        return safe_float(row.get("eff_value1"))
-    if eff == 3:
-        return safe_float(row.get("eff_value2"))
-    return 0.0
-
-
-def _extract_dr_pct(row: dict[str, Any]) -> float:
-    eff = safe_int(row.get("efficacy_type"), -1)
-    calc = safe_int(row.get("calc_option"), -1)
-    prob = safe_int(row.get("probability"), 100)
-    if prob < 100:
-        return 0.0
-    if eff == 13 and calc in (0, 2):
-        # In DokkanDB, efficacy_type=13 stores residual damage taken % (e.g. 60 => 40% DR).
-        return max(0.0, 100.0 - safe_float(row.get("eff_value1")))
-    return 0.0
-
-
-def _extract_dodge_pct(row: dict[str, Any]) -> float:
-    eff = safe_int(row.get("efficacy_type"), -1)
-    calc = safe_int(row.get("calc_option"), -1)
-    if eff == 91 and (calc == 2 or (calc == 0 and safe_int(row.get("eff_value1")) == 100)):
-        return safe_float(row.get("eff_value1"))
-    return 0.0
-
-
-def _is_guard_row(row: dict[str, Any]) -> bool:
-    return (
-        safe_int(row.get("efficacy_type"), -1) == 78 and safe_int(row.get("calc_option"), -1) == 0
-    )
-
-
-def _compute_base_def_55(card: dict[str, Any], stats: dict[str, Any]) -> int:
-    if not stats:
-        return 0
-    for table_key in ("def_table_eza", "def_table_max"):
-        tbl = stats.get(table_key)
-        if isinstance(tbl, dict):
-            tbl_dict = cast("dict[Any, Any]", tbl)
-            val_55 = safe_int(tbl_dict.get("55") if "55" in tbl_dict else tbl_dict.get(55), 0)
-            if val_55 > 0:
-                return val_55
-    eza_def = safe_int(stats.get("def_max_eza"))
-    base_def = (
-        eza_def
-        if eza_def > 0
-        else (safe_int(stats.get("def_max")) or safe_int(card.get("def_max")))
-    )
-    if base_def <= 0:
-        return 0
-    rarity = safe_int(card.get("rarity"))
-    # Standard DFE/LR/summonable UR receive +2000 DEF at 55%; F2P/lower-rarity receive +1200.
-    hipo_bonus = 2000 if rarity >= 4 else 1200
-    return base_def + hipo_bonus
-
-
-def sum_link_def_and_survival(
-    link_map: dict[int, dict[str, Any]], shared_link_ids: list[int]
-) -> tuple[float, float, float]:
-    link_def_pct = 0.0
-    link_dr_pct = 0.0
-    link_dodge_pct = 0.0
-    for lid in shared_link_ids:
-        link_data = link_map.get(lid)
-        if not link_data:
-            continue
-        for raw_eff in cast("list[Any]", link_data.get("efficacies_10") or []):
-            if not isinstance(raw_eff, dict):
-                continue
-            eff = cast("dict[str, Any]", raw_eff)
-            link_def_pct += _extract_def_pct(eff)
-            link_dr_pct += _extract_dr_pct(eff)
-            link_dodge_pct += _extract_dodge_pct(eff)
-    return link_def_pct, link_dr_pct, link_dodge_pct
-
-
 _MAX_MEM_CACHE_ENTRIES = 2048
 type _ProfileCacheKey = tuple[int, float, tuple[int, ...], str, bool, float]
 type _MechanicsCacheKey = tuple[int, str]
@@ -405,238 +204,6 @@ def _empty_defense_profile() -> StructuredDefenseProfile:
         temp_dr_turns=0,
         sa_def_raise_pct=0.0,
     )
-
-
-def _extract_active_passive_text(card: dict[str, Any]) -> str:
-    """Extracts the most advanced passive skill text from a raw DokkanDB card payload."""
-    base_text = ""
-    reg_key = ""
-    for key, rk in (
-        ("eza_passive_skill_description", "eza_passive_skill_description_regular"),
-        ("passive_skill_description", "passive_skill_description_regular"),
-        ("passive_skill", ""),
-    ):
-        val = card.get(key)
-        if isinstance(val, str) and val.strip():
-            base_text = val
-            reg_key = rk
-            break
-    if reg_key:
-        reg_val = card.get(reg_key) or card.get("passive_skill_description_regular")
-        if isinstance(reg_val, str) and reg_val.strip() and reg_val.strip() not in base_text:
-            return f"{base_text}\n{reg_val}".strip() if base_text else reg_val.strip()
-    return base_text
-
-
-def select_active_variant(variants: list[dict[str, Any]]) -> dict[str, Any]:
-    """Selects the most advanced passive variant (SEZA > EZA > Base > Pre-EZA)."""
-    priority = {"seza": 3, "super-eza": 3, "eza": 2, "base": 1, "pre-eza": 0, "pre_eza": 0}
-    return max(
-        variants,
-        key=lambda v: (
-            priority.get(str(v.get("variant") or "").strip().lower(), 1),
-            len(v.get("rows") or []),
-        ),
-    )
-
-
-@dataclass(slots=True)
-class _DefenseAccum:
-    phase1_def_pct: float = 0.0
-    phase2_def_pct: float = 0.0
-    pre_hit_dr: float = 0.0
-    post_attack_dr_add: float = 0.0
-    pre_hit_guard: bool = False
-    post_attack_guard: bool = False
-    dodge_chance: float = 0.0
-    temp_guard_turns: int = 0
-    temp_dr_turns: int = 0
-    temp_pre_hit_dr: float = 0.0
-    temp_pre_hit_guard: bool = False
-    slot1_def_pct: float = 0.0
-    slot1_dr: float = 0.0
-    slot1_guard: bool = False
-    slot1_dodge: float = 0.0
-    per_attack_dr_step: float = 0.0
-    per_attack_dr_cap: float = 0.0
-    temp_dodge_turns: int = 0
-    temp_dodge_chance: float = 0.0
-    orb_def_per_sphere: float = 0.0
-    orb_dr_per_sphere: float = 0.0
-    orb_dodge_per_sphere: float = 0.0
-    hp_cond_def_pct: float = 0.0
-    hp_cond_dr: float = 0.0
-    hp_cond_guard: bool = False
-    prob_dodge_chance: float = 0.0
-    prob_dr: float = 0.0
-    prob_dr_chance: float = 0.0
-    has_survive_ko: bool = False
-
-
-def _accumulate_passive_rows(
-    rows: list[dict[str, Any]],
-    acc: _DefenseAccum,
-    *,
-    entrance_active: bool,
-) -> None:
-    """Accumulates structured defensive & survival metrics across passive rows."""
-    for row in rows:
-        if _is_filtered_ally_support_row(row):
-            continue
-        timing = safe_int(row.get("exec_timing_type"), -1)
-        turn = safe_int(row.get("turn"), 1)
-        is_once = safe_int(row.get("is_once"), 0)
-
-        if timing in PHASE_1_TIMINGS and is_unconditional_or_entrance(
-            row, entrance_active=entrance_active
-        ):
-            raw_turn = row.get("turn")
-            is_t1_only = is_once == 1 and raw_turn is not None and safe_int(raw_turn, 0) <= 1
-            acc.phase1_def_pct += _extract_def_pct(row)
-            dr = _extract_dr_pct(row)
-            if dr > 0:
-                if is_t1_only:
-                    acc.temp_pre_hit_dr = max(acc.temp_pre_hit_dr, dr)
-                    acc.temp_dr_turns = max(acc.temp_dr_turns, 1)
-                elif is_once == 1 and 1 <= turn < 99:
-                    acc.temp_pre_hit_dr = max(acc.temp_pre_hit_dr, dr)
-                    acc.temp_dr_turns = max(acc.temp_dr_turns, turn)
-                elif is_once == 1 and turn >= 99:
-                    acc.pre_hit_dr = max(acc.pre_hit_dr, dr)
-                else:
-                    acc.pre_hit_dr += dr
-            if _is_guard_row(row):
-                if is_t1_only:
-                    acc.temp_pre_hit_guard = True
-                    acc.temp_guard_turns = max(acc.temp_guard_turns, 1)
-                elif is_once == 1 and 1 <= turn < 99:
-                    acc.temp_pre_hit_guard = True
-                    acc.temp_guard_turns = max(acc.temp_guard_turns, turn)
-                else:
-                    acc.pre_hit_guard = True
-            dodge_val = _extract_dodge_pct(row)
-            if dodge_val > 0:
-                prob = safe_int(row.get("probability"), 100)
-                if 50 <= prob < 100:
-                    acc.prob_dodge_chance += min(float(prob), dodge_val)
-                elif prob >= 100:
-                    if is_t1_only or (is_once == 1 and 1 <= turn < 99):
-                        acc.temp_dodge_chance = max(acc.temp_dodge_chance, dodge_val)
-                        acc.temp_dodge_turns = max(acc.temp_dodge_turns, 1 if is_t1_only else turn)
-                    else:
-                        acc.dodge_chance += dodge_val
-            eff = safe_int(row.get("efficacy_type"), -1)
-            v3 = safe_int(row.get("eff_value3"), -1)
-            if eff == 98 and v3 in (2, 3):
-                acc.per_attack_dr_step = max(
-                    acc.per_attack_dr_step, safe_float(row.get("eff_value1"))
-                )
-                acc.per_attack_dr_cap = max(
-                    acc.per_attack_dr_cap, safe_float(row.get("eff_value2"))
-                )
-        elif timing in PHASE_2_TIMINGS and is_phase2_attack_eligible(row):
-            acc.phase2_def_pct += _extract_def_pct(row)
-            acc.post_attack_dr_add += _extract_dr_pct(row)
-            acc.dodge_chance += _extract_dodge_pct(row)
-            eff = safe_int(row.get("efficacy_type"), -1)
-            v3 = safe_int(row.get("eff_value3"), -1)
-            if eff == 98 and v3 == 1 and safe_int(row.get("calc_option"), -1) == 2:
-                step = safe_float(row.get("eff_value1"))
-                cap = safe_float(row.get("eff_value2"))
-                acc.phase2_def_pct += min(cap, step) if cap > 0 else step
-            elif eff == 98 and v3 in (2, 3):
-                acc.per_attack_dr_step = max(
-                    acc.per_attack_dr_step, safe_float(row.get("eff_value1"))
-                )
-                acc.per_attack_dr_cap = max(
-                    acc.per_attack_dr_cap, safe_float(row.get("eff_value2"))
-                )
-            elif timing == 4 and eff == 98 and v3 == 4 and turn == 1:
-                step = safe_float(row.get("eff_value1"))
-                cap = safe_float(row.get("eff_value2"))
-                acc.post_attack_dr_add += min(cap, step * 3.0) if cap > 0 else step * 3.0
-            if _is_guard_row(row):
-                acc.post_attack_guard = True
-        elif (
-            timing == 6
-            and safe_int(row.get("probability"), 100) >= 100
-            and (
-                not (row.get("causality_rows") or [])
-                or all(
-                    safe_int(c.get("causality_type"), -1) == 3
-                    and 0 <= safe_int(c.get("cau_val1"), 0) <= 600
-                    for c in cast("list[dict[str, Any]]", row.get("causality_rows") or [])
-                )
-            )
-        ):
-            acc.phase2_def_pct += _extract_def_pct(row)
-            acc.pre_hit_dr += _extract_dr_pct(row)
-            acc.dodge_chance += _extract_dodge_pct(row)
-            if _is_guard_row(row):
-                acc.pre_hit_guard = True
-            if safe_int(row.get("efficacy_type"), -1) == 52:
-                acc.has_survive_ko = True
-        elif (
-            timing == 11
-            and not (row.get("causality_rows") or [])
-            and safe_int(row.get("probability"), 100) >= 100
-        ):
-            acc.phase1_def_pct += _extract_def_pct(row)
-            acc.pre_hit_dr += _extract_dr_pct(row)
-            acc.dodge_chance += _extract_dodge_pct(row)
-            if _is_guard_row(row):
-                acc.pre_hit_guard = True
-        elif timing == 11 and is_slot1_position_row(row):
-            acc.slot1_def_pct += _extract_def_pct(row)
-            acc.slot1_dr += _extract_dr_pct(row)
-            acc.slot1_dodge += _extract_dodge_pct(row)
-            if _is_guard_row(row):
-                acc.slot1_guard = True
-        elif timing == 11 and is_slot23_position_row(row):
-            acc.phase2_def_pct += _extract_def_pct(row)
-            acc.post_attack_dr_add += _extract_dr_pct(row)
-            acc.dodge_chance += _extract_dodge_pct(row)
-            if _is_guard_row(row):
-                acc.post_attack_guard = True
-        elif (
-            timing == 2
-            and is_unconditional_or_entrance(row, entrance_active=entrance_active)
-            and safe_int(row.get("probability"), 100) >= 100
-            and safe_int(row.get("target_type"), 1) not in (3, 4)
-        ):
-            acc.orb_def_per_sphere += _extract_def_pct(row)
-            acc.orb_dr_per_sphere += _extract_dr_pct(row)
-            acc.orb_dodge_per_sphere += _extract_dodge_pct(row)
-        elif timing in (
-            PHASE_1_TIMINGS | PHASE_2_TIMINGS | frozenset({6})
-        ) and _is_hp_conditional_row(row):
-            acc.hp_cond_def_pct += _extract_def_pct(row)
-            acc.hp_cond_dr += _extract_dr_pct(row)
-            if _is_guard_row(row):
-                acc.hp_cond_guard = True
-        elif 50 <= safe_int(row.get("probability"), 100) < 100:
-            prob = safe_int(row.get("probability"), 100)
-            dodge_val = _extract_dodge_pct(row)
-            if dodge_val > 0 and (
-                (timing in PHASE_2_TIMINGS and _has_phase2_attack_causality(row))
-                or (timing == 6 and not (row.get("causality_rows") or []))
-            ):
-                acc.prob_dodge_chance += min(float(prob), dodge_val)
-            dr_val = _extract_dr_pct(row)
-            if dr_val > 0 and not (row.get("causality_rows") or []):
-                acc.prob_dr = max(acc.prob_dr, dr_val)
-                acc.prob_dr_chance = max(acc.prob_dr_chance, float(prob))
-        elif (
-            safe_int(row.get("efficacy_type"), -1) == 98
-            and safe_int(row.get("eff_value3"), -1) in (2, 3)
-            and safe_int(row.get("probability"), 100) >= 100
-            and all(
-                safe_int(c.get("causality_type"), -1) == 40
-                for c in cast("list[dict[str, Any]]", row.get("causality_rows") or [])
-            )
-        ):
-            acc.per_attack_dr_step = max(acc.per_attack_dr_step, safe_float(row.get("eff_value1")))
-            acc.per_attack_dr_cap = max(acc.per_attack_dr_cap, safe_float(row.get("eff_value2")))
 
 
 def compute_defense_profile(
@@ -714,7 +281,7 @@ def compute_defense_profile(
         stats = client.get_card_stats_with_hp(card_id, region=region) or {}
         passive_data = client.get_card_calculator_passive(card_id, region=region) or {}
 
-    base_def_55 = _compute_base_def_55(card, stats) or int(fallback_base_def_55)
+    base_def_55 = compute_base_def_55(card, stats) or int(fallback_base_def_55)
     if base_def_55 <= 0:
         return StructuredDefenseProfile(
             base_def_55=0,
@@ -768,14 +335,14 @@ def compute_defense_profile(
             _lru_set(profile_cache, cache_key, empty_prof)
         return empty_prof
 
-    acc = _DefenseAccum(
+    acc = DefenseAccum(
         phase1_def_pct=float(ally_support_def_pct),
         pre_hit_dr=link_dr_pct,
         dodge_chance=int_free_dodge + link_dodge_pct,
     )
-    _accumulate_passive_rows(rows, acc, entrance_active=entrance_active)
+    accumulate_passive_rows(rows, acc, entrance_active=entrance_active)
 
-    sa_def_raise_pct = _extract_sa_def_raise_pct(card)
+    sa_def_raise_pct = extract_sa_def_raise_pct(card)
     lead_mult = 1.0 + (2.0 * lead_pct / 100.0)
     pre_attack_def = (
         base_def_55 * lead_mult * (1.0 + acc.phase1_def_pct / 100.0) * (1.0 + link_def_pct / 100.0)
@@ -785,7 +352,7 @@ def compute_defense_profile(
     )
 
     post_attack_dr_base = acc.pre_hit_dr
-    passive_text = _extract_active_passive_text(card)
+    passive_text = extract_active_passive_text(card)
     if passive_text and acc.pre_hit_dr > link_dr_pct:
         passive_low = passive_text.lower()
         has_before_recv = any(p in passive_low for p in BEFORE_RECEIVING_PATTERNS)

@@ -29,7 +29,6 @@ def copy_docs(root_dir: str, target_dir: str) -> None:
     """Copies documentation to the target distribution folder."""
     for doc_file in [
         "COMMANDS.md",
-        "COMMANDS.it.md",
         "README.md",
     ]:
         candidates = [
@@ -68,22 +67,9 @@ def build(onefile: bool = False) -> None:
     root_dir = os.path.abspath(os.path.dirname(__file__))
     main_py = os.path.join(root_dir, "src", "dokkan_scouter", "__main__.py")
     pkg_assets_dir = os.path.join(root_dir, "src", "dokkan_scouter", "assets")
-
-    templates_dir = (
-        os.path.join(pkg_assets_dir, "templates")
-        if os.path.isdir(os.path.join(pkg_assets_dir, "templates"))
-        else os.path.join(root_dir, "templates")
-    )
-    config_dir = (
-        os.path.join(pkg_assets_dir, "config")
-        if os.path.isdir(os.path.join(pkg_assets_dir, "config"))
-        else os.path.join(root_dir, "config")
-    )
     dist_dir = os.path.join(root_dir, "dist")
 
     sep = ";" if sys.platform == "win32" else ":"
-    add_templates = f"{templates_dir}{sep}templates"
-    add_config = f"{config_dir}{sep}config"
     add_pkg_assets = f"{pkg_assets_dir}{sep}dokkan_scouter/assets"
 
     cmd = [
@@ -95,10 +81,6 @@ def build(onefile: bool = False) -> None:
         "--console",
         "--clean",
         "--noconfirm",
-        "--add-data",
-        add_templates,
-        "--add-data",
-        add_config,
         "--add-data",
         add_pkg_assets,
         "--paths",
@@ -182,10 +164,8 @@ def build(onefile: bool = False) -> None:
     print("\nYou can test it now from your terminal:")
     if sys.platform == "win32":
         print(f"  .\\dist\\Dokkan-Scouter\\{bin_name} --doctor")
-        print(f"  .\\dist\\Dokkan-Scouter\\{bin_name} --lang it --doctor")
     else:
         print(f"  ./dist/Dokkan-Scouter/{bin_name} --doctor")
-        print(f"  ./dist/Dokkan-Scouter/{bin_name} --lang it --doctor")
     print("=" * 60)
 
 

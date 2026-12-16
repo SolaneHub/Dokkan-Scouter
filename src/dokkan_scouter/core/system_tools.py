@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import contextlib
 import glob
 import json
@@ -639,3 +640,15 @@ def atomic_write_yaml(path: str | os.PathLike[str], payload: Any) -> None:
         path,
         lambda f: yaml.safe_dump(payload, f, allow_unicode=True),
     )
+
+
+def read_cached_thumbnail_base64(thumb_id: str) -> str | None:
+    """Reads a cached card thumbnail PNG and returns its ASCII base64 payload, if present."""
+    local_path = os.path.join(AppPaths.get_thumbnails_cache_dir(), f"card_{thumb_id}_thumb.png")
+    if not os.path.isfile(local_path):
+        return None
+    try:
+        with open(local_path, "rb") as f:
+            return base64.b64encode(f.read()).decode("ascii")
+    except OSError:
+        return None
