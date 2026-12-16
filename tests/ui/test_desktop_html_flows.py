@@ -2,225 +2,28 @@ from __future__ import annotations
 
 import base64
 import re
-from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any
 
-from dokkan_scouter.ai.models.card_models import DokkanCard
-from dokkan_scouter.ai.models.team_models import RotationPair, TeamRecommendation
+from tests.harness.fake_desktop_engine import FakeDesktopEngine
+
 from dokkan_scouter.ui.desktop_api import DesktopScouterApi
 from dokkan_scouter.ui.desktop_app import load_scouter_html
 
+if TYPE_CHECKING:
+    from pathlib import Path
 
-def _make_card(cid: int, name: str, elem: int = 3) -> DokkanCard:
-    return DokkanCard(
-        id=cid,
-        name=name,
-        element=elem,
-        rarity=5,
-        links=["Prepared for Battle", "Fierce Battle"],
-    )
+    import pytest
 
 
-class _FakeADB:
-    def build_wireless_qr_payload(self) -> tuple[str, str, str]:
-        return ("adb-qr-svc", "123456", "WIFI:T:ADB;S:adb-qr-svc;P:123456;;")
-
-    def render_qr_terminal(self, payload: str) -> str:
-        return f"[QR:{payload}]"
-
-    def pair_wireless_qr(self, service_name: str, password: str) -> str:
-        return f"QR-paired {service_name}:{password}"
-
-    def enable_wifi_from_usb(self) -> str:
-        return "192.168.1.50:5555"
-
-
-class _FakeTeamBuilder:
-    def select_best_team_for_boss(
-        self,
-        candidate_pool: list[Any],
-        boss_stage: Any,
-        **_kwargs: Any,
-    ) -> tuple[TeamRecommendation, None]:
-        cards = candidate_pool[:6]
-        rec = TeamRecommendation(
-            leader=cards[0],
-            friend_leader=cards[0],
-            rotation_a=RotationPair(
-                slot1=cards[0],
-                slot2=cards[1],
-                shared_links=["Prepared for Battle", "Fierce Battle"],
-                shared_ki_links=["Prepared for Battle"],
-                synergy_score=92.0,
-            ),
-            rotation_b=RotationPair(
-                slot1=cards[2],
-                slot2=cards[3],
-                shared_links=["Fierce Battle"],
-                shared_ki_links=[],
-                synergy_score=84.0,
-            ),
-            floaters=[cards[4], cards[5]],
-            all_cards=cards,
-            tactical_analysis="Solid coverage",
-            boss_stage=boss_stage,
-        )
-        return rec, None
-
-
-class _FakeDokkanDB:
-    def get_challenge_events(self, *, active_only: bool = True) -> list[dict[str, Any]]:
-        _ = active_only
-        return [
-            {
-                "id": 7001,
-                "name": "Supreme Magnificent Battle: Beast",
-                "listbutton_image_path": "event/7001_banner.png",
-                "is_currently_open": True,
-            }
-        ]
-
-    def get_event_details(self, event_id: int) -> dict[str, Any]:
-        return {
-            "id": event_id,
-            "quests": [
-                {
-                    "quest_id": 1,
-                    "stage_num": 1,
-                    "stage_name": "Stage 1",
-                    "stages": [{"stage_id": 700101, "difficulty": 3, "difficulty_name": "Super3"}],
-                },
-                {
-                    "quest_id": 2,
-                    "stage_num": 2,
-                    "stage_name": "Stage 2",
-                    "stages": [{"stage_id": 700102, "difficulty": 3, "difficulty_name": "Super3"}],
-                },
-            ],
-        }
-
-    def get_stage_boss_info(self, _event_id: int, _stage_id: int) -> dict[str, Any]:
-        return {"phases": []}
-
-    def get_zbattles(self, *, active_only: bool = False) -> list[dict[str, Any]]:
-        _ = active_only
-        return [{"id": 9001, "name": "EZA Super Saiyan Goku", "is_currently_open": True}]
-
-
-class _FakeEngine:
-    def __init__(self) -> None:
-        self.config: Any = None
-        self.dokkandb = _FakeDokkanDB()
-        self.team_builder = _FakeTeamBuilder()
-        self.adb = _FakeADB()
-        self.pool = [
-            _make_card(100, "Super Saiyan Goku"),
-            _make_card(101, "Super Saiyan Vegeta"),
-            _make_card(102, "Ultimate Gohan"),
-            _make_card(103, "Orange Piccolo"),
-            _make_card(104, "Future Trunks"),
-            _make_card(105, "Super Gogeta"),
-            _make_card(106, "Super Vegito"),
-        ]
-        self._running = False
-        self._paused = False
-        self._state = "Idle"
-        self._log_cb: Any = None
-
-    def save_config(self) -> None:
-        return None
-
-    def register_log_callback(self, cb: Any) -> None:
-        self._log_cb = cb
-
-    def register_run_callback(self, cb: Any) -> None:
-        _ = cb
-
-    def load_catalog_pool(self, *_args: Any, **_kwargs: Any) -> list[Any]:
-        return list(self.pool)
-
-    def load_user_box(self, *_args: Any, **_kwargs: Any) -> list[Any]:
-        return list(self.pool)
-
-    def list_devices(self) -> list[dict[str, str]]:
-        return [{"serial": "emulator-5554", "status": "device", "model": "Pixel"}]
-
-    def get_status_summary(self) -> dict[str, Any]:
-        return {
-            "state": self._state,
-            "current_state": self._state,
-            "task_type": "eza" if self._running else "None",
-            "runs_completed": 1 if self._running else 0,
-        }
-
-    def is_task_running(self) -> bool:
-        return self._running
-
-    def connect(self, serial: str | None = None) -> str:
-        return serial or "emulator-5554"
-
-    def start_eza_farm(self, **_kwargs: Any) -> bool:
-        self._running = True
-        self._state = "RUNNING"
-        return True
-
-    def start_stage_farm(self, **_kwargs: Any) -> bool:
-        self._running = True
-        self._state = "RUNNING"
-        return True
-
-    def start_box_scanner(self, **_kwargs: Any) -> bool:
-        self._running = True
-        self._state = "RUNNING"
-        return True
-
-    def pause_task(self) -> None:
-        self._paused = True
-        self._state = "PAUSED"
-
-    def resume_task(self) -> None:
-        self._paused = False
-        self._state = "RUNNING"
-
-    def stop_task(self) -> None:
-        self._running = False
-        self._paused = False
-        self._state = "IDLE"
-
-    def start_scrcpy(self) -> bool:
-        return True
-
-    def stop_scrcpy(self) -> None:
-        return None
-
-    def diagnose_environment(self) -> dict[str, Any]:
-        return {
-            "python_version": "3.12.15",
-            "adb_ok": True,
-            "adb_version": "35.0.0",
-            "scrcpy_ok": True,
-            "scrcpy_version": "2.4",
-            "devices": self.list_devices(),
-        }
-
-    def inspect_current_state(self) -> str:
-        return "HOME_SCREEN"
-
-    def get_screenshot(self) -> Any:
-        return None
-
-    def save_screenshot_to_file(self, output_path: str) -> str:
-        Path(output_path).write_bytes(b"\x89PNG\r\n\x1a\nfake")
-        return output_path
-
-
-def _setup_api(monkeypatch: Any, tmp_path: Path) -> tuple[DesktopScouterApi, _FakeEngine]:
+def _setup_api(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> tuple[DesktopScouterApi, FakeDesktopEngine]:
     monkeypatch.setattr(
         "dokkan_scouter.core.system_tools.AppPaths.get_base_dir",
         lambda: str(tmp_path),
     )
-    fake = _FakeEngine()
-    return DesktopScouterApi(cast("Any", fake)), fake
+    fake = FakeDesktopEngine()
+    return DesktopScouterApi(fake), fake
 
 
 def test_load_scouter_html_assembles_all_includes_and_views() -> None:

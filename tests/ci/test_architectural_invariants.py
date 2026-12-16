@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import ast
+import re
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -632,3 +635,80 @@ def test_src_modules_import_future_annotations() -> None:
         "All src/dokkan_scouter modules (excluding __init__.py <= 10 LOC) must include "
         "`from __future__ import annotations`:\n" + "\n".join(violations)
     )
+
+
+def test_desktop_ui_includes_resolve_cleanly() -> None:
+    """Verify all <!-- @include ... --> targets exist and load_scouter_html() leaves no markers."""
+    from dokkan_scouter.ui.desktop_app import load_scouter_html
+
+    ui_dir = SRC_DIR / "assets" / "ui"
+    scouter_html = ui_dir / "scouter.html"
+    assert scouter_html.is_file(), f"Missing {scouter_html}"
+
+    for line_no, line in enumerate(scouter_html.read_text(encoding="utf-8").splitlines(), start=1):
+        stripped = line.strip()
+        if stripped.startswith("<!-- @include ") and stripped.endswith("-->"):
+            rel_path = stripped[len("<!-- @include ") : -3].strip()
+            target = (ui_dir / rel_path).resolve()
+            assert target.is_relative_to(ui_dir.resolve()), (
+                f"scouter.html:{line_no}: include escapes ui_dir: {rel_path}"
+            )
+            assert target.is_file(), f"scouter.html:{line_no}: missing include target {rel_path}"
+
+    rendered = load_scouter_html()
+    assert "<!-- @include" not in rendered, "Residual <!-- @include marker found in rendered HTML"
+
+
+def test_desktop_js_bridge_methods_match_api() -> None:
+    """Verify every pywebview.api.<method> call in JS exists as a public method on DesktopScouterApi."""
+    api_file = SRC_DIR / "ui" / "desktop_api.py"
+    tree = ast.parse(api_file.read_text(encoding="utf-8"), filename=str(api_file))
+
+    api_methods: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == "DesktopScouterApi":
+            for item in node.body:
+                if isinstance(
+                    item, ast.FunctionDef | ast.AsyncFunctionDef
+                ) and not item.name.startswith("_"):
+                    api_methods.add(item.name)
+            break
+
+    assert api_methods, "DesktopScouterApi class or its public methods not found in desktop_api.py"
+
+    js_dir = SRC_DIR / "assets" / "ui" / "js"
+    js_files = sorted(js_dir.glob("*.js"))
+    assert js_files, f"No JS files found in {js_dir}"
+
+    pattern = re.compile(r"pywebview\.api\.([a-zA-Z_][a-zA-Z0-9_]*)")
+    missing: list[str] = []
+    for js_file in js_files:
+        content = js_file.read_text(encoding="utf-8")
+        missing.extend(
+            f"{js_file.name}: pywebview.api.{method_name}"
+            for method_name in sorted(set(pattern.findall(content)))
+            if method_name not in api_methods
+        )
+
+    assert not missing, "JS bridge calls missing from DesktopScouterApi:\n" + "\n".join(missing)
+
+
+def test_desktop_js_syntax_if_node_available() -> None:
+    """Run `node --check` on desktop UI JS files when node is available."""
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        pytest.skip("node not available")
+
+    js_files = sorted((SRC_DIR / "assets" / "ui" / "js").glob("*.js"))
+    assert js_files, "No desktop UI JS files found"
+
+    for js_file in js_files:
+        proc = subprocess.run(
+            [node_bin, "--check", str(js_file)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, (
+            f"JS syntax error in {js_file.name}:\n{proc.stderr or proc.stdout}"
+        )

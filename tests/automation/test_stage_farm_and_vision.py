@@ -255,8 +255,8 @@ class TestFarmingBoostAndFriendReset:
         assert fake_adb.tap_history[0]["y"] == int(2400 * 0.32)
 
 
-class TestLinkLevelFarmingRevamp:
-    """Verifies team preservation, slot_y ratio fix, and animation skipping in link farm."""
+class TestStageFarmBehavior:
+    """Verifies team preservation, slot_y ratio fix, and animation skipping in StageFarmTask."""
 
     def test_link_farm_preserves_deck_default(self, shared_vision: Vision) -> None:
         fake_adb = FakeADBClient()
@@ -456,25 +456,6 @@ class TestAutoControlHardening:
         assert fake_adb.tap_history[0]["y"] == 2050
 
 
-def _stub_adb_subprocess(
-    monkeypatch: pytest.MonkeyPatch,
-    handler: Callable[[list[str], str | None], str],
-) -> None:
-    """Stubs subprocess.run at the ADB OS boundary, passing (adb_args, serial) to handler."""
-
-    def fake_subprocess_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-        if len(cmd) >= 3 and cmd[1] == "-s":
-            serial: str | None = cmd[2]
-            args = cmd[3:]
-        else:
-            serial = None
-            args = cmd[1:]
-        stdout = handler(args, serial)
-        return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
-
-    monkeypatch.setattr(subprocess, "run", fake_subprocess_run)
-
-
 class TestADBWirelessDiscovery:
     """Verifies automatic Wi-Fi Wireless Debugging discovery without USB."""
 
@@ -482,6 +463,29 @@ class TestADBWirelessDiscovery:
     def isolated_app_dir(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         monkeypatch.setattr(AppPaths, "get_base_dir", lambda: str(tmp_path))
         return tmp_path
+
+    @pytest.fixture
+    def adb_subprocess(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> Callable[[Callable[[list[str], str | None], str]], None]:
+        """Stubs subprocess.run at the ADB OS boundary, passing (adb_args, serial) to handler."""
+
+        def _register(handler: Callable[[list[str], str | None], str]) -> None:
+            def fake_subprocess_run(
+                cmd: list[str], **_kwargs: object
+            ) -> subprocess.CompletedProcess[str]:
+                if len(cmd) >= 3 and cmd[1] == "-s":
+                    serial: str | None = cmd[2]
+                    args = cmd[3:]
+                else:
+                    serial = None
+                    args = cmd[1:]
+                stdout = handler(args, serial)
+                return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+
+            monkeypatch.setattr(subprocess, "run", fake_subprocess_run)
+
+        return _register
 
     def test_build_cmd_skips_serial_for_global_commands(self) -> None:
         client = ADBClient(serial="192.168.1.169:5555", adb_path="adb")
@@ -511,7 +515,9 @@ class TestADBWirelessDiscovery:
         assert ADBClient.parse_mdns_services_output(raw) == ["192.168.1.169:46879"]
 
     def test_auto_connect_discovers_wifi_phone_and_prefers_over_emulator(
-        self, isolated_app_dir: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        isolated_app_dir: Path,
+        adb_subprocess: Callable[[Callable[[list[str], str | None], str]], None],
     ) -> None:
         _ = isolated_app_dir
         client = ADBClient(adb_path="adb")
@@ -540,13 +546,15 @@ class TestADBWirelessDiscovery:
                 return "Physical size: 1080x2400"
             return ""
 
-        _stub_adb_subprocess(monkeypatch, handle)
+        adb_subprocess(handle)
         serial = client.auto_connect()
         assert serial == "192.168.1.169:46879"
         assert client.get_screen_size() == (1080, 2400)
 
     def test_pair_wireless_pairs_and_connects(
-        self, isolated_app_dir: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        isolated_app_dir: Path,
+        adb_subprocess: Callable[[Callable[[list[str], str | None], str]], None],
     ) -> None:
         _ = isolated_app_dir
         client = ADBClient(adb_path="adb")
@@ -562,14 +570,16 @@ class TestADBWirelessDiscovery:
                 return "connected to 192.168.1.169:46879"
             return ""
 
-        _stub_adb_subprocess(monkeypatch, handle)
+        adb_subprocess(handle)
         out = client.pair_wireless("192.168.1.169:33055", "599596")
         assert "Successfully paired" in out
         assert ["pair", "192.168.1.169:33055", "599596"] in seen_cmds
         assert ["connect", "192.168.1.169:46879"] in seen_cmds
 
     def test_auto_connect_matches_rebooted_phone_by_device_id_when_ip_port_changes(
-        self, isolated_app_dir: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        isolated_app_dir: Path,
+        adb_subprocess: Callable[[Callable[[list[str], str | None], str]], None],
     ) -> None:
         cache_path = isolated_app_dir / "wireless_devices.json"
         cache_path.write_text(
@@ -602,7 +612,7 @@ class TestADBWirelessDiscovery:
                 return "Physical size: 1080x2400"
             return ""
 
-        _stub_adb_subprocess(monkeypatch, handle)
+        adb_subprocess(handle)
         chosen = client.auto_connect()
         assert chosen == "192.168.1.205:41234"
         assert client.device_id == "RZCTB0ETG9L"
@@ -613,7 +623,9 @@ class TestADBWirelessDiscovery:
         assert cache[0]["device_id"] == "RZCTB0ETG9L"
 
     def test_list_devices_disconnects_stale_offline_wireless(
-        self, isolated_app_dir: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        isolated_app_dir: Path,
+        adb_subprocess: Callable[[Callable[[list[str], str | None], str]], None],
     ) -> None:
         _ = isolated_app_dir
         client = ADBClient(adb_path="adb")
@@ -639,13 +651,15 @@ class TestADBWirelessDiscovery:
                 return "connected to 192.168.1.169:49999"
             return ""
 
-        _stub_adb_subprocess(monkeypatch, handle)
+        adb_subprocess(handle)
         devices = client.list_devices(discover_wireless=True)
         assert disconnected == ["192.168.1.169:46879"]
         assert [d["serial"] for d in devices] == ["192.168.1.169:49999"]
 
     def test_run_cmd_hot_reconnects_when_wireless_device_reboots(
-        self, isolated_app_dir: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        isolated_app_dir: Path,
+        adb_subprocess: Callable[[Callable[[list[str], str | None], str]], None],
     ) -> None:
         _ = isolated_app_dir
         client = ADBClient(serial="192.168.1.169:46879", adb_path="adb")
@@ -679,13 +693,15 @@ class TestADBWirelessDiscovery:
                     return "Physical size: 1080x2400\n"
             return ""
 
-        _stub_adb_subprocess(monkeypatch, handle)
+        adb_subprocess(handle)
         out = client.run_cmd(["shell", "wm", "size"])
         assert out == "Physical size: 1080x2400"
         assert client.serial == "192.168.1.169:49999"
 
     def test_pair_wireless_qr_discovery(
-        self, isolated_app_dir: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        isolated_app_dir: Path,
+        adb_subprocess: Callable[[Callable[[list[str], str | None], str]], None],
     ) -> None:
         _ = isolated_app_dir
         svc, pwd, payload = ADBClient.build_wireless_qr_payload("ADB_WIFI_test123", "secretpw")
@@ -706,13 +722,15 @@ class TestADBWirelessDiscovery:
                 return f"Successfully paired to {args[1]}"
             return ""
 
-        _stub_adb_subprocess(monkeypatch, handle)
+        adb_subprocess(handle)
         out_qr = client.pair_wireless_qr(svc, pwd, timeout_s=2.0, poll_interval_s=0.05)
         assert "Successfully paired" in out_qr
         assert seen_pairs == [("192.168.1.169:37777", "secretpw")]
 
     def test_enable_wifi_from_usb(
-        self, isolated_app_dir: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        isolated_app_dir: Path,
+        adb_subprocess: Callable[[Callable[[list[str], str | None], str]], None],
     ) -> None:
         _ = isolated_app_dir
         client = ADBClient(adb_path="adb")
@@ -738,7 +756,7 @@ class TestADBWirelessDiscovery:
                 return "Physical size: 1080x2400"
             return ""
 
-        _stub_adb_subprocess(monkeypatch, handle)
+        adb_subprocess(handle)
         with VirtualClock():
             serial = client.enable_wifi_from_usb()
         assert serial == "192.168.1.169:5555"
@@ -799,7 +817,6 @@ class TestVisionAndCacheFastPaths:
 
     def test_shared_ocr_single_instance_and_dokkandb_cache_fallback(
         self,
-        monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
         mock_dokkandb_requests: None,
     ) -> None:
@@ -811,8 +828,15 @@ class TestVisionAndCacheFastPaths:
 
         assert box_scanner.get_shared_ocr is vision_mod.get_shared_ocr
         assert box_scanner.SHARED_OCR_CACHE is vision_mod.SHARED_OCR_CACHE
-        monkeypatch.setitem(SHARED_OCR_CACHE, "instance", "sentinel_ocr")
-        assert stamina_meat.get_ocr_engine() == "sentinel_ocr"
+        prev_ocr = SHARED_OCR_CACHE.get("instance")
+        SHARED_OCR_CACHE["instance"] = "sentinel_ocr"
+        try:
+            assert stamina_meat.get_ocr_engine() == "sentinel_ocr"
+        finally:
+            if prev_ocr is None:
+                SHARED_OCR_CACHE.pop("instance", None)
+            else:
+                SHARED_OCR_CACHE["instance"] = prev_ocr
 
         client = DokkanDBClient(cache_dir=str(tmp_path))
         events = client.get_link_level_events(region="glb")
