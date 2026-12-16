@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v4.7.1] - 2026-12-16
+
+### Refactoring & Build
+- **Module Extractions & `build_exe.py` Cleanup (`ai.combat.stats_formulas`, `automation.tasks.task_recovery`, `ui.desktop_serializers`, `core.system_tools`, `build_exe.py`)**: extracted `stats_formulas` from `stats_engine.py`, `task_recovery` from `base_task.py`, and `desktop_serializers` from `desktop_api.py`, added `read_cached_thumbnail_base64` to `core.system_tools`, and cleaned up `build_exe.py`.
+
+### Testing & CI
+- **Desktop UI, Harness & Architectural Invariants (`tests/harness/fake_desktop_engine.py`, `tests/ci/test_architectural_invariants.py`, `tests/ui/*`, `tests/automation/*`, `tests/ai/parsers/*`)**: added `fake_desktop_engine`, aligned unit, automation, UI, and desktop HTML flow tests, and updated architectural invariant gates.
+
+### Documentation
+- **Docs & Pipeline Diagram Alignment (`AGENTS.md`, `ARCHITECTURE.md`, `docs/COMMANDS.md`, `tools/generate_diagrams.py`, `docs/architecture_pipeline.svg`)**: updated documentation and regenerated `docs/architecture_pipeline.svg` to reflect the desktop UI and module split.
+
 ## [v4.7.0] - 2026-12-15
 
 ### Desktop GUI
