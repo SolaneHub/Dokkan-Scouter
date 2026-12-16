@@ -126,42 +126,21 @@ Running the executable without extra arguments enters the interactive Rich termi
 
 ---
 
-## 🧠 4. AI Autonomous Endgame Runner & Box Scanner (Red Zone / Blue Zone)
+## 🖥️ 4. Desktop GUI (`--gui`) & CLI Subcommands
 
-Dokkan-Scouter pairs mathematical constraint solving (`DokkanConstraintSolver`) with episodic memory to autonomously conquer Dokkan Battle's hardest endgame stages:
-
-### 1. Character Box Scan (`scan-box`):
-Performs on-device RapidOCR scans of your character box, queries DokkanDB to enrich passives, leader skills, and link skills, and saves the inventory to `~/.dokkan-scouter/user_box.json` while continuously capturing debug logs in `~/.dokkan-scouter/box_scan.log`.
+Launch the native PyWebView Desktop GUI (primary interactive interface for Team Builder, Mission Optimizer, Box Inventory, and Farming):
 ```bash
-dokkan-scouter scan-box
+dokkan-scouter --gui
 ```
 
-### 2. Endgame Boss Catalog (`boss_stages.json`):
-Contains iconic challenge stages with full sequential phases, elements, and real gimmicks:
-* **Red Zone: Movie Edition - Broly (`17370143`):** 4 phases (AGL -> TEQ -> STR AoE -> AGL Cancels Dodge).
-* **Red Zone: Red Ribbon Army - Cell Max (`10102` / `rz_cell_max`):** 3 phases (PHY -> INT -> TEQ AoE + Cancels Dodge + Locks Slots).
-* **Red Zone: Dismal Future - Fusion Zamasu (`10103` / `rz_zamasu`):** 2 phases (INT AoE -> PHY Locks Slots).
-* **Red Zone: Majin Buu Saga - Kid Buu (`10104` / `rz_kid_buu`):** 2 phases (TEQ -> PHY Cancels Dodge).
-* **Red Zone: GT Edition - Omega Shenron (`10105` / `rz_omega`):** 3 phases (AGL -> STR AoE -> INT Locks Slots + Cancels Dodge).
-* **Supreme Magnificent Battle (Blue Zone): Beast Gohan (`20101` / `smb_beast_gohan`):** 3 phases (TEQ -> PHY Locks Slots -> STR Cancels Dodge + Locks Slots).
-* **Supreme Magnificent Battle (Blue Zone): Super Gogeta (`20102` / `smb_gogeta`):** 3 phases (AGL -> STR AoE -> PHY Cancels Dodge).
-* **Supreme Magnificent Battle (Blue Zone): Evo Blue Vegeta & UI Goku (`20103` / `smb_evo_ui`):** 3 phases (INT -> AGL -> TEQ Cancels Dodge + Locks Slots).
-
-### 3. 4-Step Gameplay Loop State Machine (`ai-run`):
-* **Step A (Initialization):** Loads `user_box.json` and `ai_memory.json`, then synthesizes the best initial team via `TeamBuilder` and constraint solver.
-* **Step B (Formation):** If recommended team differs from equipped team, automatically applies team formation in-game via ADB.
-* **Step C (Launch & Telemetry):** Selects Friend Leader (refreshing if needed), clicks start, verifies Auto-Battle is ON (`btn_auto_battle_on.png`), and starts telemetry loop (4-frame pre-KO rolling FIFO buffer).
-* **Step D (Outcome):**
-  * **Victory (`button_ok.png`):** Registers team as *Winning Team* in `ai_memory.json` and exits with success.
-  * **Defeat (`button_attempt_again.png`):** Generates `FailureReport` and executes adaptive decision tree:
-    1. `InstantRetry`: Boss HP < 20% in final phase or Friend Leader defeat (Slot 7).
-    2. `SurgicalSwap` (`SurgicalReplace`): Surgical single-card replacement with orphan link check (< 3 links) or Pair Swap.
-    3. `LeaderSwitch` (`DemoteLeader`): Demotes leader to 2nd best leader after 3 consecutive Turn 1-2 defeats.
-
-```bash
-# Example invocation:
-dokkan-scouter ai-run --stage 17370143
-```
+### Real CLI Subcommands (`dokkan-scouter <subcommand>`)
+* `scan-box` (`--scan-box`, `--fresh`): Performs on-device RapidOCR scans of your character box, enriches via DokkanDB, and saves to `~/.dokkan-scouter/user_box.json` (logs in `~/.dokkan-scouter/box_scan.log`).
+* `enrich-box`: Re-enriches existing `user_box.json` entries against DokkanDB metadata.
+* `challenge` (`--challenge [STAGE]`): Opens Challenge Event Team Builder & Mission Optimizer (Red Zone, Supreme Magnificent Battle).
+* `ai` (`--ai [STAGE]`): Opens AI Team Builder & Tactical Advisor.
+* `team` (`--team [STAGE]`): Runs deterministic Team Builder for a DokkanDB stage URL, event/stage, alias, or interactive selector.
+* `eza` / `link` / `stage`: Starts EZA climbing, Link Level farming, or generic stage farming.
+* `doctor` / `devices`: Runs environment diagnostics (`scrcpy`, `adb`, OS) or lists connected Android devices.
 
 ---
 

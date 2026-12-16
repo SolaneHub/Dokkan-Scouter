@@ -55,7 +55,7 @@ PIPELINE_SVG_CONTENT = r"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
   <!-- Row 1: UI -> Core -> Automation -> Vision -> ADB -->
   <rect class="node" x="28" y="88" width="136" height="58" rx="11" stroke="#38bdf8"/>
   <text class="main" x="96" y="112">ui/</text>
-  <text class="sub" x="96" y="130">CLI &#183; wizards &#183; Panels</text>
+  <text class="sub" x="96" y="130">CLI &#183; Desktop GUI (--gui)</text>
 
   <rect class="node" x="196" y="88" width="144" height="58" rx="11" stroke="#38bdf8"/>
   <text class="main" x="268" y="112">core/</text>
@@ -63,7 +63,7 @@ PIPELINE_SVG_CONTENT = r"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
 
   <rect class="node" x="372" y="88" width="164" height="58" rx="11" stroke="#34d399"/>
   <text class="main" x="454" y="112">automation/tasks/</text>
-  <text class="sub" x="454" y="130">EZA &#183; Link &#183; Stage &#183; Box</text>
+  <text class="sub" x="454" y="130">EZA &#183; Stage &#183; Box</text>
 
   <rect class="node" x="568" y="88" width="148" height="58" rx="11" stroke="#34d399"/>
   <text class="main" x="642" y="112">automation/vision/</text>
