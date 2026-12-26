@@ -63,6 +63,11 @@ def is_wireless_serial(serial: str) -> bool:
     return "_adb-tls-connect._tcp" in serial or bool(re.match(r"^\d+\.\d+\.\d+\.\d+:\d+$", serial))
 
 
+def is_usb_serial(serial: str) -> bool:
+    """Returns True if serial belongs to a USB-attached Android device."""
+    return bool(serial) and not is_emulator_serial(serial) and not is_wireless_serial(serial)
+
+
 def get_wireless_cache_path() -> str:
     """Returns the path to the persisted wireless devices JSON cache."""
     return os.path.join(AppPaths.get_base_dir(), "wireless_devices.json")
@@ -374,6 +379,11 @@ def render_qr_terminal(payload: str) -> str:
     return buf.getvalue()
 
 
+def render_qr_svg_data_uri(payload: str) -> str:
+    """Renders a crisp vector SVG QR code as a data URI for desktop UI pairing."""
+    return str(segno.make(payload).svg_data_uri(scale=5, border=2, dark="#06090f", light="#ffffff"))
+
+
 def pair_wireless_qr(
     discover_fn: Callable[[], list[tuple[str, str]]],
     pair_fn: Callable[[str, str], str],
@@ -414,17 +424,28 @@ def query_usb_wifi_ip(run_cmd: Callable[..., str]) -> str | None:
     return None
 
 
+def connect_usb(client: _DiscoveryClient) -> str:
+    """Finds and connects directly to an authorized USB-attached Android device."""
+    devices = client.list_devices(discover_wireless=False)
+    usb_devices = [d for d in devices if is_usb_serial(str(d.get("serial", "")))]
+    usb_dev = next((d for d in usb_devices if d.get("status") == "device"), None)
+    if usb_dev is None:
+        if any(d.get("status") == "unauthorized" for d in usb_devices):
+            raise RuntimeError(
+                "USB device found but unauthorized. Check your phone display and allow USB debugging."
+            )
+        raise RuntimeError(
+            "No USB Android device detected. Plug in your phone via USB cable and enable USB debugging."
+        )
+    usb_serial = str(usb_dev["serial"])
+    return client.connect_device(usb_serial)
+
+
 def enable_wifi_from_usb(client: _DiscoveryClient, port: int = 5555) -> str:
     """Switches a USB-connected phone to ADB over TCP/IP and connects wirelessly."""
     devices = client.list_devices(discover_wireless=False)
     usb_dev = next(
-        (
-            d
-            for d in devices
-            if d["status"] == "device"
-            and not is_emulator_serial(str(d["serial"]))
-            and not is_wireless_serial(str(d["serial"]))
-        ),
+        (d for d in devices if d["status"] == "device" and is_usb_serial(str(d["serial"]))),
         None,
     )
     if usb_dev is None:

@@ -321,7 +321,10 @@ class TerminalCLI:
     def _dispatch_connect(self, cmd_args: list[str]) -> None:
         sub = cmd_args[0].lower() if cmd_args else ""
         try:
-            if sub == "qr":
+            if sub == "usb":
+                serial = self.engine.adb.connect_usb()
+                self.console.print(f"[green]Connected via USB: {serial}[/green]")
+            elif sub == "qr":
                 svc, pwd, payload = self.engine.adb.build_wireless_qr_payload()
                 qr_art = self.engine.adb.render_qr_terminal(payload)
                 self.console.print(
@@ -363,7 +366,7 @@ class TerminalCLI:
         except Exception as e:
             self.console.print(f"[yellow]{f'No Android device connected at startup ({e!s}).'}[/]")
             self.console.print(
-                f"[dim]{"Enable Wireless Debugging on the same Wi-Fi (or connect USB) and type 'connect', 'connect qr', or 'connect wifi'."}[/dim]\n"
+                f"[dim]{"Enable Wireless Debugging on the same Wi-Fi (or connect USB) and type 'connect usb', 'connect', 'connect qr', or 'connect wifi'."}[/dim]\n"
             )
 
         while True:

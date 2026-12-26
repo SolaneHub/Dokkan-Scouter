@@ -254,6 +254,10 @@ class ADBClient:
     def render_qr_terminal(payload: str) -> str:
         return adb_discovery.render_qr_terminal(payload)
 
+    @staticmethod
+    def render_qr_svg_data_uri(payload: str) -> str:
+        return adb_discovery.render_qr_svg_data_uri(payload)
+
     def list_devices(self, discover_wireless: bool = False) -> list[dict[str, Any]]:
         """Lists connected devices with their serial, model, and status."""
         devices = self._parse_devices_output(self.run_cmd(["devices", "-l"]))
@@ -305,6 +309,10 @@ class ADBClient:
             poll_interval_s=poll_interval_s,
         )
 
+    def connect_usb(self) -> str:
+        """Connects directly to an authorized USB-attached Android device via cable."""
+        return adb_discovery.connect_usb(self)
+
     def enable_wifi_from_usb(self, port: int = 5555) -> str:
         """Switches a USB-connected phone to ADB over TCP/IP and connects wirelessly."""
         return adb_discovery.enable_wifi_from_usb(self, port=port)
@@ -352,9 +360,20 @@ class ADBClient:
         if chosen is None and preferred_device_id:
             chosen = self._match_device_by_id(authorized, preferred_device_id)
         if chosen is None:
-            chosen = next(
-                (d for d in authorized if not adb_discovery.is_emulator_serial(str(d["serial"]))),
-                authorized[0],
+            chosen = (
+                next(
+                    (d for d in authorized if adb_discovery.is_usb_serial(str(d["serial"]))),
+                    None,
+                )
+                or next(
+                    (
+                        d
+                        for d in authorized
+                        if not adb_discovery.is_emulator_serial(str(d["serial"]))
+                    ),
+                    None,
+                )
+                or authorized[0]
             )
 
         self.serial = str(chosen["serial"])
@@ -643,6 +662,71 @@ class ADBClient:
         self.run_cmd(
             ["shell", "monkey", "-p", package_name, "-c", "android.intent.category.LAUNCHER", "1"]
         )
+
+    def measure_shell_latency_ms(self) -> int | None:
+        """Measures a lightweight ADB shell round-trip latency in milliseconds."""
+        if not self.serial:
+            return None
+        t0 = time.perf_counter()
+        try:
+            self.run_cmd(["shell", "echo", "ok"], timeout=4)
+        except _ADB_CMD_ERRORS:
+            return None
+        return max(1, round((time.perf_counter() - t0) * 1000.0))
+
+    def get_device_telemetry(self) -> dict[str, Any]:
+        """Queries live resolution, Android OS version, latency, and connection mode."""
+        serial = self.serial or ""
+        conn_type = (
+            "Emulator"
+            if adb_discovery.is_emulator_serial(serial)
+            else "Wi-Fi"
+            if adb_discovery.is_wireless_serial(serial)
+            else "USB"
+            if serial
+            else "None"
+        )
+        res_str = ""
+        android_os = ""
+        latency_ms: int | None = None
+        if serial:
+            with contextlib.suppress(*_ADB_CMD_ERRORS):
+                w, h = self.get_screen_size()
+                if w > 0 and h > 0:
+                    res_str = f"{w} × {h}"
+            with contextlib.suppress(*_ADB_CMD_ERRORS):
+                os_ver = self.run_cmd(["shell", "getprop", "ro.build.version.release"], timeout=4)
+                if os_ver:
+                    android_os = f"Android {os_ver.strip()}"
+            latency_ms = self.measure_shell_latency_ms()
+        return {
+            "serial": serial,
+            "connection_type": conn_type,
+            "resolution": res_str or "—",
+            "android_os": android_os or "—",
+            "latency_ms": latency_ms,
+            "shell_alive": latency_ms is not None,
+        }
+
+    def restart_server(self) -> str:
+        """Restarts the local ADB daemon cleanly."""
+        self._close_shell()
+        with contextlib.suppress(*_ADB_CMD_ERRORS):
+            self.run_cmd(["kill-server"], timeout=8)
+        self.run_cmd(["start-server"], timeout=10)
+        return "ADB server restarted."
+
+    def wake_screen(self) -> str:
+        """Sends KEYCODE_WAKEUP (224) to wake the connected Android device display."""
+        self.run_cmd(["shell", "input", "keyevent", "224"], timeout=5)
+        return "Wake signal sent."
+
+    def tap_center(self) -> str:
+        """Taps the center of the connected device screen."""
+        w, h = self.get_screen_size()
+        cx, cy = w // 2, h // 2
+        self.tap(cx, cy, delay_after=0.05)
+        return f"Tapped center ({cx}, {cy})."
 
     def start_scrcpy(
         self, scrcpy_path: str = "scrcpy", extra_args: list[str] | None = None
