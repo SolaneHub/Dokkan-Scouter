@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING, Any
 
 from dokkan_scouter.automation.tasks import link_level_deck as _deck
@@ -13,6 +14,9 @@ if TYPE_CHECKING:
 
     from dokkan_scouter.automation.vision import VisionProtocol
     from dokkan_scouter.integrations.adb_client import ADBProtocol
+
+_DIFFICULTY_HIERARCHY: tuple[str, ...] = ("super2", "super", "z_hard")
+_DIFFICULTY_RANK: dict[str, int] = {"super2": 3, "super": 2, "z_hard": 1}
 
 
 class StageFarmTask(BaseTask):
@@ -64,6 +68,8 @@ class StageFarmTask(BaseTask):
         self.pending_slot_replacement: int | None = None
         self.swapped_count = 0
         self.stamina_depleted = False
+        self._last_selected_difficulty: str | None = None
+        self._last_stage_tap_ts: float = 0.0
 
     def open_box_filter(
         self, screen_w: int, screen_h: int, meta: dict[str, Any] | None = None
@@ -122,38 +128,69 @@ class StageFarmTask(BaseTask):
         """Controls the Boost feature according to self.use_boost flag and handles 0/3 depletion."""
         super().handle_boost_toggle(screen, w, h, meta)
 
+    _DIFFICULTY_RETRY_COOLDOWN_S: float = 1.5
+    _DIFFICULTY_DOWNGRADE_GUARD_S: float = 6.0
+
+    def _tap_difficulty(
+        self,
+        diff: str,
+        screen: np.ndarray,
+        w: int,
+        h: int,
+        coord: tuple[int, int],
+    ) -> None:
+        """Records STA cost, taps a difficulty banner, and arms transition guards."""
+        self._record_stage_sta_from_row(screen, coord[1], w, h)
+        self.log(f"Selecting {diff.upper().replace('_', '-')} difficulty...")
+        self.adb.tap(*coord, delay_after=0.6)
+        self._last_selected_difficulty = diff
+        self._last_stage_tap_ts = time.monotonic()
+
     def handle_stage_selection(
         self, screen: np.ndarray, w: int, h: int, meta: dict[str, Any]
     ) -> None:
         """Selects difficulty or stage card on the Stage Select screen."""
         self.handle_boost_toggle(screen, w, h, meta)
+        now = time.monotonic()
+        elapsed = now - self._last_stage_tap_ts
 
         # 1. Preferred difficulty if explicitly requested
         if self.preferred_difficulty:
             pref_key = f"diff_{self.preferred_difficulty}"
             if pref_key in meta:
-                self._record_stage_sta_from_row(screen, meta[pref_key][1], w, h)
-                self.log(f"Selecting {self.preferred_difficulty.upper()} difficulty...")
-                self.adb.tap(*meta[pref_key], delay_after=0.6)
+                if (
+                    self._last_selected_difficulty == self.preferred_difficulty
+                    and elapsed < self._DIFFICULTY_RETRY_COOLDOWN_S
+                ):
+                    return
+                self._tap_difficulty(self.preferred_difficulty, screen, w, h, meta[pref_key])
                 return
 
         # 2. Check available difficulty templates in hierarchy
-        if "diff_super2" in meta:
-            self._record_stage_sta_from_row(screen, meta["diff_super2"][1], w, h)
-            self.log(f"Selecting {'SUPER2'} difficulty...")
-            self.adb.tap(*meta["diff_super2"], delay_after=0.6)
+        for diff in _DIFFICULTY_HIERARCHY:
+            diff_key = f"diff_{diff}"
+            if diff_key not in meta:
+                continue
+            if (
+                self._last_selected_difficulty is not None
+                and elapsed < self._DIFFICULTY_DOWNGRADE_GUARD_S
+                and _DIFFICULTY_RANK.get(diff, 0)
+                < _DIFFICULTY_RANK.get(self._last_selected_difficulty, 0)
+            ):
+                # Higher difficulty banner often flashes/fades right after tap; wait for transition.
+                return
+            if (
+                self._last_selected_difficulty == diff
+                and elapsed < self._DIFFICULTY_RETRY_COOLDOWN_S
+            ):
+                return
+            self._tap_difficulty(diff, screen, w, h, meta[diff_key])
             return
 
-        if "diff_super" in meta:
-            self._record_stage_sta_from_row(screen, meta["diff_super"][1], w, h)
-            self.log(f"Selecting {'SUPER'} difficulty...")
-            self.adb.tap(*meta["diff_super"], delay_after=0.6)
-            return
-
-        if "diff_z_hard" in meta:
-            self._record_stage_sta_from_row(screen, meta["diff_z_hard"][1], w, h)
-            self.log(f"Selecting {'Z-HARD'} difficulty...")
-            self.adb.tap(*meta["diff_z_hard"], delay_after=0.6)
+        if (
+            self._last_selected_difficulty is not None
+            and elapsed < self._DIFFICULTY_DOWNGRADE_GUARD_S
+        ):
             return
 
         if "stage_saiyan_training" in meta:
@@ -239,6 +276,8 @@ class StageFarmTask(BaseTask):
                 if self._stop_event.is_set():
                     break
                 self.current_state = state
+                if state not in (GameState.STAGE_SELECT, GameState.UNKNOWN):
+                    self._last_selected_difficulty = None
                 if state not in (
                     GameState.UNKNOWN,
                     GameState.RESULTS_SCREEN,

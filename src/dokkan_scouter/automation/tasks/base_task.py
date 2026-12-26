@@ -53,12 +53,18 @@ class BaseTask:
             set_interrupt(self._stop_event)
 
         self.runs_completed = 0
+        self.runs_failed = 0
         self.runs_target = 0
+        self.started_at: float | None = None
+        self.auto_recover = True
+        self.friend_fallback = False
         self.current_state = GameState.UNKNOWN
         self.is_running = False
         self._last_auto_map_tap_ts = 0.0
         self._last_auto_battle_tap_ts = 0.0
         self._auto_toggle_cooldown_s = 3.0
+        self._attempt_again_tapped_ts = 0.0
+        self._attempt_again_confirmed_ts = 0.0
         self._last_sta_required: int | None = None
         self._last_sta_current: int | None = None
         self._last_sta_max: int | None = None
@@ -290,6 +296,8 @@ class BaseTask:
         """Taps the START button on the team preview screen."""
         self._last_auto_map_tap_ts = 0.0
         self._last_auto_battle_tap_ts = 0.0
+        self._attempt_again_tapped_ts = 0.0
+        self._attempt_again_confirmed_ts = 0.0
         if "start_button" in meta:
             x, y = meta["start_button"]
         else:
@@ -358,10 +366,17 @@ class BaseTask:
             x, y = meta["ok_button"]
             self.log(f"Tapped OK at ({x}, {y})...")
             self.adb.tap(x, y, delay_after=1.2)
+            if self._attempt_again_tapped_ts > 0.0:
+                self._attempt_again_confirmed_ts = time.monotonic()
             return
 
         # Check for 'Attempt Again' on results screen if requested
         if prefer_again:
+            now = time.monotonic()
+            if (now - self._attempt_again_confirmed_ts) < 4.0 or (
+                now - self._attempt_again_tapped_ts
+            ) < 1.0:
+                return
             again_pos = meta.get(
                 "attempt_again_button"
             ) or screen_finders.find_attempt_again_button(self.vision, screen)
@@ -369,6 +384,7 @@ class BaseTask:
                 self.log(
                     f"🔄 'Attempt Again' detected at ({again_pos[0]}, {again_pos[1]}): restarting stage directly via team management..."
                 )
+                self._attempt_again_tapped_ts = time.monotonic()
                 self.adb.tap(again_pos[0], again_pos[1], delay_after=0.5)
                 return
             # Guard: if bottom OK is right-shifted (side-by-side with Attempt Again), never tap OK
@@ -379,6 +395,7 @@ class BaseTask:
                     self.log(
                         f"🔄 'Attempt Again' detected at ({fallback_again[0]}, {fallback_again[1]}): restarting stage directly via team management..."
                     )
+                    self._attempt_again_tapped_ts = time.monotonic()
                     self.adb.tap(fallback_again[0], fallback_again[1], delay_after=0.5)
                     return
 

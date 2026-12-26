@@ -84,7 +84,13 @@ class BotEngineProtocol(Protocol):
 
     def get_status_summary(self) -> dict[str, Any]: ...
 
-    def start_eza_farm(self, target_level: int | None = None) -> bool: ...
+    def start_eza_farm(
+        self,
+        target_level: int | None = None,
+        *,
+        auto_recover: bool = True,
+        friend_fallback: bool = False,
+    ) -> bool: ...
 
     def start_stage_farm(
         self,
@@ -278,13 +284,19 @@ class BotEngine:
         state, _ = self.detector.detect(screen)
         return state
 
-    def start_eza_farm(self, target_level: int | None = None) -> bool:
+    def start_eza_farm(
+        self,
+        target_level: int | None = None,
+        *,
+        auto_recover: bool = True,
+        friend_fallback: bool = False,
+    ) -> bool:
         """Starts EZA repeated clearing task on the currently open EZA."""
         if self.is_task_running():
             self.emit_log("A task is already running! Stop the current task first.")
             return False
 
-        self.current_task = EZAFarmTask(
+        task = EZAFarmTask(
             self.adb,
             self.vision,
             self.config,
@@ -292,6 +304,9 @@ class BotEngine:
             on_status=self.emit_log,
             on_run_complete=self.emit_run,
         )
+        task.auto_recover = bool(auto_recover)
+        task.friend_fallback = bool(friend_fallback)
+        self.current_task = task
         self._start_task_thread()
         return True
 
@@ -431,21 +446,42 @@ class BotEngine:
 
     def get_status_summary(self) -> dict[str, Any]:
         """Provides status dictionary for UI and Discord reporting."""
+        import time
+
         running = self.is_task_running()
+        task = self.current_task
+        runs = int(task.runs_completed) if task else 0
+        failed = int(getattr(task, "runs_failed", 0) or 0) if task else 0
+        started = getattr(task, "started_at", None) if task else None
+        elapsed = max(0.0, time.monotonic() - started) if isinstance(started, (int, float)) else 0.0
+        statues = int(getattr(task, "platinum_statues_earned", 0) or 0) if task else 0
+        total_attempts = runs + failed
         return {
             "device_serial": self.adb.serial,
             "task_running": running,
-            "task_type": type(self.current_task).__name__ if running else "None",
-            "runs_completed": self.current_task.runs_completed if self.current_task else 0,
-            "runs_target": getattr(self.current_task, "runs_target", None)
-            if self.current_task
-            else 0,
-            "current_state": self.current_task.current_state.value if self.current_task else "IDLE",
+            "task_type": type(task).__name__ if running and task else "None",
+            "runs_completed": runs,
+            "runs_failed": failed,
+            "runs_target": getattr(task, "runs_target", None) if task else 0,
+            "target_level": getattr(task, "target_level", None) if task else None,
+            "current_state": task.current_state.value if task else "IDLE",
+            "elapsed_seconds": round(elapsed, 1),
+            "avg_run_seconds": round(elapsed / runs, 1) if runs > 0 and elapsed > 0 else None,
+            "platinum_statues": statues,
+            "zeni_per_hour_m": round((statues * 1.5) / (elapsed / 3600.0), 1)
+            if statues > 0 and elapsed >= 1.0
+            else 0.0,
+            "win_rate_pct": round(100.0 * runs / total_attempts, 1) if total_attempts > 0 else None,
+            "auto_recover": bool(getattr(task, "auto_recover", True)) if task else True,
+            "friend_fallback": bool(getattr(task, "friend_fallback", False)) if task else False,
         }
 
     def _start_task_thread(self) -> None:
         """Spawns daemon thread for running task loop."""
+        import time
+
         if self.current_task is not None:
+            self.current_task.started_at = time.monotonic()
             self.current_task.is_running = True
             self._task_thread = threading.Thread(target=self.current_task.run, daemon=True)
             self._task_thread.start()
