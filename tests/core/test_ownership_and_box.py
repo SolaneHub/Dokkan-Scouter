@@ -64,6 +64,75 @@ def test_ownership_store_atomic_persistence_and_mutual_exclusion(tmp_path: Path)
     assert reloaded2.excluded_ids == set()
 
 
+def test_ownership_potential_overrides_and_box_update(tmp_path: Path) -> None:
+    from dokkan_scouter.core.storage.box_store import (
+        load_user_box_data,
+        save_box,
+        update_card_potential,
+    )
+
+    ownership_path = tmp_path / "ownership.json"
+    store = OwnershipStore(path=ownership_path)
+    store.mark_owned([1001])
+    assert store.set_potential(1001, 80) == 79  # Snaps to canonical milestone
+    assert store.set_potential(1002, 100) == 100
+    store.save()
+
+    reloaded = OwnershipStore(path=ownership_path)
+    assert reloaded.get_potential(1001) == 79
+    assert reloaded.get_potential(1002) == 100
+    assert reloaded.potential_map == {1001: 79, 1002: 100}
+
+    reloaded.clear_potential(1002)
+    assert reloaded.get_potential(1002) is None
+    reloaded.reset_all()
+    assert reloaded.potential_map == {}
+
+    box_path = tmp_path / "user_box.json"
+    save_box(
+        str(box_path),
+        {1001: {"id": 1001, "name": "Goku", "potential_percent": 55, "is_rainbow": False}},
+        enrich=False,
+    )
+    updated = update_card_potential(1001, 100, path=str(box_path))
+    assert updated["potential_percent"] == 100
+    assert updated["is_rainbow"] is True
+    assert load_user_box_data(str(box_path))["cards"][0]["is_rainbow"] is True
+
+    import pytest
+
+    with pytest.raises(KeyError, match="9999"):
+        update_card_potential(9999, 79, path=str(box_path))
+
+    # load_existing_box merges sibling ownership.json owned cards into box scanner state
+    from dokkan_scouter.core.storage.box_store import (
+        load_existing_box,
+        sync_owned_cards_into_box,
+    )
+
+    own_store = OwnershipStore(path=ownership_path)
+    own_store.mark_owned([2002])
+    assert own_store.set_potential(2002, 0) == 55  # 0% removed -> floor 55%
+    own_store.save()
+
+    merged_for_scanner = load_existing_box(str(box_path))
+    assert 1001 in merged_for_scanner
+    assert 2002 in merged_for_scanner
+    assert merged_for_scanner[2002]["potential_percent"] == 55
+
+    # sync_owned_cards_into_box preserves existing scan metadata and updates potential
+    total = sync_owned_cards_into_box(
+        [{"id": 1001, "potential_percent": 90}, {"id": 2002, "name": "Vegeta"}],
+        path=str(box_path),
+    )
+    assert total == 2
+    after_sync = load_user_box_data(str(box_path))
+    by_id = {c["id"]: c for c in after_sync["cards"]}
+    assert by_id[1001]["potential_percent"] == 90
+    assert by_id[1001]["is_rainbow"] is False
+    assert by_id[2002]["potential_percent"] == 55
+
+
 def test_lazy_box_iterative_exclusion_without_user_box(tmp_path: Path) -> None:
     cards = [_make_card(1000 + i, f"Unit {i}") for i in range(8)]
     card_by_id = {c.card_id: c for c in cards}

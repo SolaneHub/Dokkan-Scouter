@@ -235,8 +235,14 @@ class FakeDesktopEngine:
     def connect(self, serial: str | None = None) -> str:
         return serial or "emulator-5554"
 
-    def start_eza_farm(self, target_level: int | None = None) -> bool:
-        _ = target_level
+    def start_eza_farm(
+        self,
+        target_level: int | None = None,
+        *,
+        auto_recover: bool = True,
+        friend_fallback: bool = False,
+    ) -> bool:
+        _ = (target_level, auto_recover, friend_fallback)
         self._running = True
         self._paused = False
         self._state = "RUNNING"

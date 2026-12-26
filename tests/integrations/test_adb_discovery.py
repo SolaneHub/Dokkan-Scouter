@@ -118,6 +118,60 @@ class TestADBDevicesParsing:
         assert client.list_devices() == []
         assert client.list_devices() == []
 
+    def test_is_usb_serial_and_connect_usb_flows(self, adb_runner: _FakeADBRunner) -> None:
+        assert adb_discovery.is_usb_serial("R5CT123456A") is True
+        assert adb_discovery.is_usb_serial("emulator-5554") is False
+        assert adb_discovery.is_usb_serial("127.0.0.1:5555") is False
+        assert adb_discovery.is_usb_serial("192.168.1.44:37891") is False
+        assert adb_discovery.is_usb_serial("adb-RZCT._adb-tls-connect._tcp") is False
+        assert adb_discovery.is_usb_serial("") is False
+
+        # Authorized USB device connects directly (ignoring wireless/emulator entries)
+        adb_runner.set_run_outputs(
+            "List of devices attached\n"
+            "192.168.1.44:37891 device model:SM_A536B\n"
+            "R5CT123456A device usb:1-1 model:Pixel_8_Pro\n",
+            "Physical size: 1080x2400\n",
+        )
+        client = adb_runner.make_client()
+        assert client.connect_usb() == "R5CT123456A"
+        assert client.serial == "R5CT123456A"
+        assert client.get_screen_size() == (1080, 2400)
+        assert adb_runner.run_cmds == [
+            ["adb", "devices", "-l"],
+            ["adb", "-s", "R5CT123456A", "shell", "wm", "size"],
+        ]
+
+        # Unauthorized USB device reports actionable error
+        unauth_runner = _FakeADBRunner()
+        unauth_runner.set_run_outputs(
+            "List of devices attached\nR5CT123456A unauthorized usb:1-1\n"
+        )
+        with pytest.raises(RuntimeError, match="unauthorized"):
+            unauth_runner.make_client().connect_usb()
+
+        # No USB device (only wireless) reports clear error
+        no_usb_runner = _FakeADBRunner()
+        no_usb_runner.set_run_outputs(
+            "List of devices attached\n192.168.1.44:37891 device model:SM_A536B\n"
+        )
+        with pytest.raises(RuntimeError, match="No USB Android device"):
+            no_usb_runner.make_client().connect_usb()
+
+    def test_auto_connect_prefers_usb_over_wireless_and_emulator(
+        self, adb_runner: _FakeADBRunner
+    ) -> None:
+        adb_runner.set_run_outputs(
+            "List of devices attached\n"
+            "emulator-5554 device model:Emulator\n"
+            "192.168.1.44:37891 device model:SM_A536B\n"
+            "R5CT123456A device usb:1-1 model:Pixel_8_Pro\n",
+            "Physical size: 1080x2400\n",
+        )
+        client = adb_runner.make_client()
+        assert client.auto_connect() == "R5CT123456A"
+        assert client.serial == "R5CT123456A"
+
     def test_serial_classification_helpers(self) -> None:
         assert adb_discovery.is_emulator_serial("emulator-5554") is True
         assert adb_discovery.is_emulator_serial("127.0.0.1:5555") is True

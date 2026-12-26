@@ -351,6 +351,59 @@ class TestStageFarmBehavior:
         assert st_stage == GameState.STAGE_SELECT
         assert "diff_super" in meta_stage
 
+    def test_stage_selection_does_not_downgrade_or_double_tap_during_transition(
+        self, shared_vision: Vision
+    ) -> None:
+        from tests.harness.fake_adb import FakeADBClient
+        from tests.harness.fake_clock import VirtualClock
+
+        fake_adb = FakeADBClient()
+        config = {"vision": {"confidence_threshold": 0.78}, "bot": {"loop_delay": 0.1}}
+        task = StageFarmTask(adb=fake_adb, vision=shared_vision, config=config)
+        screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
+
+        with VirtualClock():
+            # 1. First tick sees both SUPER and Z-HARD -> taps SUPER
+            task.handle_stage_selection(
+                screen,
+                1080,
+                2400,
+                {"diff_super": (194, 1389), "diff_z_hard": (209, 1043)},
+            )
+            assert len(fake_adb.tap_history) == 1
+            assert (fake_adb.tap_history[0]["x"], fake_adb.tap_history[0]["y"]) == (194, 1389)
+
+            # 2. Next tick within 1.2s still seeing diff_super -> must NOT double-tap
+            task.handle_stage_selection(
+                screen,
+                1080,
+                2400,
+                {"diff_super": (194, 1389), "diff_z_hard": (209, 1043)},
+            )
+            assert len(fake_adb.tap_history) == 1
+
+            # 3. Mid-transition frame within 2.5s where SUPER flashed/faded and only Z-HARD is visible
+            task.handle_stage_selection(
+                screen,
+                1080,
+                2400,
+                {"diff_z_hard": (209, 1043)},
+            )
+            assert len(fake_adb.tap_history) == 1
+
+            # 4. After > 6.0s without leaving STAGE_SELECT, retry is allowed
+            import time
+
+            time.sleep(6.1)
+            task.handle_stage_selection(
+                screen,
+                1080,
+                2400,
+                {"diff_super": (194, 1389), "diff_z_hard": (209, 1043)},
+            )
+            assert len(fake_adb.tap_history) == 2
+            assert (fake_adb.tap_history[1]["x"], fake_adb.tap_history[1]["y"]) == (194, 1389)
+
 
 class TestAutoControlHardening:
     """Regression tests for Auto Map / Auto Battle detection, cooldowns, and filter speed."""
@@ -454,6 +507,49 @@ class TestAutoControlHardening:
         # Must tap Attempt Again on the left (~302, 2050), NOT OK at (780, 2050)
         assert fake_adb.tap_history[0]["x"] < 400
         assert fake_adb.tap_history[0]["y"] == 2050
+
+    def test_dismiss_results_does_not_re_tap_attempt_again_after_modal_confirm(
+        self, shared_vision: Vision
+    ) -> None:
+        from tests.harness.fake_clock import VirtualClock
+
+        fake_adb = FakeADBClient()
+        vision = FakeVision(fallback=shared_vision)
+        task = BaseTask(adb=fake_adb, vision=vision, config={})
+        screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
+
+        with VirtualClock():
+            # 1. Tap Attempt Again
+            task.dismiss_results_and_popups(
+                1080,
+                2400,
+                {"attempt_again_button": (304, 2045), "ok_button": (776, 2045)},
+                prefer_again=True,
+                screen=screen,
+            )
+            assert len(fake_adb.tap_history) == 1
+            assert (fake_adb.tap_history[0]["x"], fake_adb.tap_history[0]["y"]) == (304, 2045)
+
+            # 2. Confirm Please Confirm modal
+            task.dismiss_results_and_popups(
+                1080,
+                2400,
+                {"ok_button": (776, 1671), "cancel_button": (304, 1671)},
+                prefer_again=True,
+                screen=screen,
+            )
+            assert len(fake_adb.tap_history) == 2
+            assert (fake_adb.tap_history[1]["x"], fake_adb.tap_history[1]["y"]) == (776, 1671)
+
+            # 3. Lingering RESULTS_SCREEN frame during transition (< 4s) must NOT re-tap Attempt Again or OK
+            task.dismiss_results_and_popups(
+                1080,
+                2400,
+                {"attempt_again_button": (304, 2045), "ok_button": (776, 2045)},
+                prefer_again=True,
+                screen=screen,
+            )
+            assert len(fake_adb.tap_history) == 2
 
 
 class TestADBWirelessDiscovery:

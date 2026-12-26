@@ -531,3 +531,93 @@ def test_phase2_ki_threshold_inclusion_and_high_ki_exclusion() -> None:
     assert prof.pre_attack_def == 180000.0
     # Post-attack includes +100% (18 Ki, cau_val1=600) -> 360000, excludes +500% (24 Ki, cau_val1=800)
     assert prof.post_attack_def == 360000.0
+
+
+def test_compute_defense_profile_scales_by_hidden_potential_table_and_cache() -> None:
+    """HiPo tiers (55..100%) read distinct def_table_max entries and never collide in LRU cache."""
+    client = _FakeStatsClient(
+        cards={
+            1034341: {
+                "id": 1034341,
+                "name": "Gohan (Beast)",
+                "rarity": 5,
+                "element": 11,
+                "def_max": 9869,
+            },
+            1034342: {
+                "id": 1034342,
+                "name": "Fallback LR",
+                "rarity": 5,
+                "element": 11,
+                "def_max": 10000,
+            },
+        },
+        stats={
+            1034341: {
+                "def_max": 9869,
+                "def_table_max": {
+                    "55": 11869,
+                    "69": 13569,
+                    "79": 13869,
+                    "90": 14179,
+                    "100": 14869,
+                },
+            },
+            1034342: {"def_max": 10000},
+        },
+        passives={
+            1034341: {
+                "variants": [
+                    {
+                        "rows": [
+                            {
+                                "exec_timing_type": 1,
+                                "calc_option": 2,
+                                "efficacy_type": 3,
+                                "eff_value2": 350,
+                                "probability": 100,
+                                "causality_rows": [],
+                            }
+                        ]
+                    }
+                ]
+            },
+            1034342: {
+                "variants": [
+                    {
+                        "rows": [
+                            {
+                                "exec_timing_type": 1,
+                                "calc_option": 2,
+                                "efficacy_type": 3,
+                                "eff_value2": 200,
+                                "probability": 100,
+                                "causality_rows": [],
+                            }
+                        ]
+                    }
+                ]
+            },
+        },
+        links={},
+    )
+    p55 = compute_defense_profile(
+        1034341, lead_pct=220.0, client=client, cache_only=True, potential_percent=55
+    )
+    p79 = compute_defense_profile(
+        1034341, lead_pct=220.0, client=client, cache_only=True, potential_percent=79
+    )
+    p100 = compute_defense_profile(
+        1034341, lead_pct=220.0, client=client, cache_only=True, potential_percent=100
+    )
+    assert p55.base_def_55 == 11869
+    assert p79.base_def_55 == 13869
+    assert p100.base_def_55 == 14869
+    assert p55.pre_attack_def < p79.pre_attack_def < p100.pre_attack_def
+
+    # Fallback without def_table_max scales LR bonus from +2000 (55%) to +5000 (100%).
+    fb55 = compute_defense_profile(1034342, lead_pct=200.0, client=client, potential_percent=55)
+    fb100 = compute_defense_profile(1034342, lead_pct=200.0, client=client, potential_percent=100)
+    assert fb55.base_def_55 == 12000
+    assert fb100.base_def_55 == 15000
+    assert fb100.pre_attack_def > fb55.pre_attack_def
