@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v4.8.0] - 2026-12-26
+
+### AI Combat, Solver & Storage
+- **HiPo-Aware Defense Scaling & Ownership Potential Overrides (`ai.combat.stats_formulas`, `ai.combat.stats_engine`, `ai.combat.card_heuristics`, `ai.solver.scoring_profiles`, `core.storage.ownership_store`, `core.storage.box_store`)**: added `compute_base_def_for_potential` and `potential_percent` support across defense profiles (included in LRU cache keys), added `set_potential` / `get_potential` / `clear_potential` / `potential_map` to `OwnershipStore`, added `update_card_potential` and `sync_owned_cards_into_box` to `box_store`, and merged sibling `ownership.json` entries in `load_existing_box`.
+
+### Integrations & CLI
+- **USB Direct Connect, QR SVG & ADB Telemetry (`integrations.adb_discovery`, `integrations.adb_client`, `ui.cli`, `ui.panels`)**: added `is_usb_serial`, `connect_usb`, and `render_qr_svg_data_uri`, prioritized USB in `auto_connect`, added `measure_shell_latency_ms`, `get_device_telemetry`, `restart_server`, `wake_screen`, and `tap_center`, and exposed `connect usb` in CLI and help panel.
+
+### Automation & Core
+- **Transition Guards & EZA Status Telemetry (`automation.tasks.base_task`, `automation.tasks.stage_farm`, `core.bot_engine`)**: added cooldown/confirmation guards for `Attempt Again` and fading stage difficulty transitions, added `auto_recover` and `friend_fallback` options to `start_eza_farm`, and enriched `get_status_summary` with run/failure counts, elapsed/average duration, platinum statues, zeni/hour, and win rate.
+
+### Testing
+- **Coverage & Harness Updates (`tests/ai/combat/test_stats_engine.py`, `tests/automation/test_stage_farm_and_vision.py`, `tests/core/test_ownership_and_box.py`, `tests/harness/fake_desktop_engine.py`, `tests/integrations/test_adb_discovery.py`)**: added tests for HiPo scaling and cache isolation, transition/modal cooldown guards, ownership potential overrides and box sync, and USB discovery/auto-connect priority.
+
 ## [v4.7.1] - 2026-12-16
 
 ### Refactoring & Build
