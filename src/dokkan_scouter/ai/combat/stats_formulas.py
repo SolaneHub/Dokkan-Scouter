@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from dokkan_scouter.ai.models._coerce import safe_float, safe_int
+from dokkan_scouter.ai.models.card_models import snap_potential_percentage
 from dokkan_scouter.ai.parsers.card_mechanics_parser import partition_super_attacks
 
 PHASE_1_TIMINGS = frozenset({1, 15})
@@ -240,15 +241,31 @@ def is_guard_row(row: dict[str, Any]) -> bool:
     )
 
 
-def compute_base_def_55(card: dict[str, Any], stats: dict[str, Any]) -> int:
-    """Computes 55% Hidden Potential base DEF from DokkanDB stats payload."""
+def compute_base_def_for_potential(
+    card: dict[str, Any],
+    stats: dict[str, Any],
+    *,
+    potential_percent: int = 55,
+) -> int:
+    """Computes Hidden Potential base DEF from DokkanDB stats payload for a snapped HiPo %."""
     if not stats:
         return 0
+    snapped = snap_potential_percentage(potential_percent)
+    eff_pot = 100 if snapped >= 100 else max(55, snapped)
+    key_str = str(eff_pot)
     for table_key in ("def_table_eza", "def_table_max"):
         tbl = stats.get(table_key)
         if isinstance(tbl, dict):
             tbl_dict = cast("dict[Any, Any]", tbl)
+            val = safe_int(
+                tbl_dict.get(key_str) if key_str in tbl_dict else tbl_dict.get(eff_pot), 0
+            )
+            if val > 0:
+                return val
             val_55 = safe_int(tbl_dict.get("55") if "55" in tbl_dict else tbl_dict.get(55), 0)
+            val_100 = safe_int(tbl_dict.get("100") if "100" in tbl_dict else tbl_dict.get(100), 0)
+            if val_55 > 0 and val_100 >= val_55 and eff_pot > 55:
+                return round(val_55 + (val_100 - val_55) * ((eff_pot - 55) / 45.0))
             if val_55 > 0:
                 return val_55
     eza_def = safe_int(stats.get("def_max_eza"))
@@ -260,9 +277,17 @@ def compute_base_def_55(card: dict[str, Any], stats: dict[str, Any]) -> int:
     if base_def <= 0:
         return 0
     rarity = safe_int(card.get("rarity"))
-    # Standard DFE/LR/summonable UR receive +2000 DEF at 55%; F2P/lower-rarity receive +1200.
-    hipo_bonus = 2000 if rarity >= 4 else 1200
+    if rarity < 4:
+        return base_def + 1200
+    # DokkanDB standard HiPo DEF bonus: +2000 at 55%, scaling to +5000 (LR) / +4600 (UR) at 100%.
+    bonus_100 = 5000 if rarity >= 5 else 4600
+    hipo_bonus = round(2000 + (bonus_100 - 2000) * ((eff_pot - 55) / 45.0))
     return base_def + hipo_bonus
+
+
+def compute_base_def_55(card: dict[str, Any], stats: dict[str, Any]) -> int:
+    """Computes 55% Hidden Potential base DEF from DokkanDB stats payload."""
+    return compute_base_def_for_potential(card, stats, potential_percent=55)
 
 
 def sum_link_def_and_survival(

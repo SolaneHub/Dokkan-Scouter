@@ -14,7 +14,7 @@ from dokkan_scouter.ai.combat.stats_formulas import (
     PHASE_2_TIMINGS,
     DefenseAccum,
     accumulate_passive_rows,
-    compute_base_def_55,
+    compute_base_def_for_potential,
     extract_active_passive_text,
     extract_sa_def_raise_pct,
     is_phase2_attack_eligible,
@@ -25,6 +25,7 @@ from dokkan_scouter.ai.combat.stats_formulas import (
     sum_link_def_and_survival,
 )
 from dokkan_scouter.ai.models._coerce import safe_int
+from dokkan_scouter.ai.models.card_models import snap_potential_percentage
 from dokkan_scouter.ai.parsers.card_mechanics_parser import (
     ParsedActiveSkill,
     ParsedDomain,
@@ -137,7 +138,7 @@ class StructuredDefenseProfile:
 
 
 _MAX_MEM_CACHE_ENTRIES = 2048
-type _ProfileCacheKey = tuple[int, float, tuple[int, ...], str, bool, float]
+type _ProfileCacheKey = tuple[int, float, tuple[int, ...], str, bool, float, int]
 type _MechanicsCacheKey = tuple[int, str]
 _PROFILE_MEM_CACHES: WeakKeyDictionary[
     object, OrderedDict[_ProfileCacheKey, StructuredDefenseProfile]
@@ -217,11 +218,14 @@ def compute_defense_profile(
     *,
     entrance_active: bool = True,
     ally_support_def_pct: float = 0.0,
+    potential_percent: int = 55,
 ) -> StructuredDefenseProfile:
-    """Compute 55% HiPo / Link Lv.10 / 0 Skill Orb defense & survival profile for a card."""
+    """Compute HiPo-aware / Link Lv.10 / 0 Skill Orb defense & survival profile for a card."""
     if client is None:
         return _empty_defense_profile()
 
+    snapped_pot = snap_potential_percentage(potential_percent)
+    eff_pot = 100 if snapped_pot >= 100 else max(55, snapped_pot)
     link_ids = [int(x) for x in (shared_link_ids or []) if int(x) > 0]
     cache_key: _ProfileCacheKey = (
         int(card_id),
@@ -230,6 +234,7 @@ def compute_defense_profile(
         region.lower(),
         bool(entrance_active),
         float(ally_support_def_pct),
+        eff_pot,
     )
     profile_cache = (
         _get_client_cache(_PROFILE_MEM_CACHES, client)
@@ -281,7 +286,9 @@ def compute_defense_profile(
         stats = client.get_card_stats_with_hp(card_id, region=region) or {}
         passive_data = client.get_card_calculator_passive(card_id, region=region) or {}
 
-    base_def_55 = compute_base_def_55(card, stats) or int(fallback_base_def_55)
+    base_def_55 = compute_base_def_for_potential(card, stats, potential_percent=eff_pot) or int(
+        fallback_base_def_55
+    )
     if base_def_55 <= 0:
         return StructuredDefenseProfile(
             base_def_55=0,
@@ -474,8 +481,9 @@ def compute_multi_form_profiles(
     client: DokkanDBStatsProtocol | None = None,
     region: str = "glb",
     cache_only: bool = True,
+    potential_percent: int = 55,
 ) -> dict[int, StructuredDefenseProfile]:
-    """Computes 55% HiPo profiles for base `card_id` and all its transformed/standby/exchange forms."""
+    """Computes HiPo-aware profiles for base `card_id` and all its transformed/standby/exchange forms."""
     profiles: dict[int, StructuredDefenseProfile] = {}
     base_prof = compute_defense_profile(
         card_id,
@@ -484,6 +492,7 @@ def compute_multi_form_profiles(
         client=client,
         region=region,
         cache_only=cache_only,
+        potential_percent=potential_percent,
     )
     if base_prof.base_def_55 > 0:
         profiles[int(card_id)] = base_prof
@@ -503,6 +512,7 @@ def compute_multi_form_profiles(
             region=region,
             cache_only=cache_only,
             fallback_base_def_55=base_prof.base_def_55,
+            potential_percent=potential_percent,
         )
         if f_prof.base_def_55 > 0:
             profiles[tid] = f_prof

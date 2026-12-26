@@ -653,7 +653,11 @@ def estimate_sot_defense(
         if cid > 0:
             try:
                 struct_prof = compute_defense_profile(
-                    cid, lead_pct=lead_pct, client=stats_client, cache_only=True
+                    cid,
+                    lead_pct=lead_pct,
+                    client=stats_client,
+                    cache_only=True,
+                    potential_percent=get_effective_potential_percent(card),
                 )
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 struct_prof = None
