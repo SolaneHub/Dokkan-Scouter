@@ -3,7 +3,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 import time
+from collections import OrderedDict
 from typing import Any, cast
 
 import requests
@@ -11,6 +13,9 @@ import requests
 from dokkan_scouter.core.system_tools import AppPaths, atomic_write_bytes, atomic_write_json
 
 logger = logging.getLogger(__name__)
+
+
+_MEM_CACHE_MAX_ENTRIES = 1024
 
 
 class DokkanDBCache:
@@ -23,6 +28,8 @@ class DokkanDBCache:
         self.banners_dir = os.path.join(self.cache_dir, "banners")
         self.cards_dir = os.path.join(self.cache_dir, "cards")
         self.cache_ttl_seconds = cache_ttl_seconds
+        self._mem_lock = threading.Lock()
+        self._mem_cache: OrderedDict[str, tuple[int, int, Any]] = OrderedDict()
 
     def ensure_dirs(self) -> None:
         """Creates cache directories lazily when actually writing files."""
@@ -46,19 +53,33 @@ class DokkanDBCache:
         label: str = "DokkanDB cache",
     ) -> Any | None:
         """Reads a JSON cache file if present and within TTL (unless ``ignore_ttl`` is True)."""
-        if not os.path.exists(cache_path):
+        try:
+            st = os.stat(cache_path)
+        except OSError:
+            with self._mem_lock:
+                self._mem_cache.pop(cache_path, None)
             return None
         try:
             if not ignore_ttl:
                 ttl = self.cache_ttl_seconds if max_age_seconds is None else max_age_seconds
-                mtime = os.path.getmtime(cache_path)
-                if (time.time() - mtime) >= ttl:
+                if (time.time() - st.st_mtime) >= ttl:
                     return None
+            with self._mem_lock:
+                cached = self._mem_cache.get(cache_path)
+                if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+                    self._mem_cache.move_to_end(cache_path)
+                    return cached[2]
             with open(cache_path, encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
         except (OSError, json.JSONDecodeError, ValueError) as e:
             logger.warning(f"Failed reading {label} {cache_path}: {e}")
             return None
+        with self._mem_lock:
+            self._mem_cache[cache_path] = (st.st_mtime_ns, st.st_size, data)
+            self._mem_cache.move_to_end(cache_path)
+            while len(self._mem_cache) > _MEM_CACHE_MAX_ENTRIES:
+                self._mem_cache.popitem(last=False)
+        return data
 
     def write_json(self, cache_path: str, data: Any) -> None:
         """Atomically writes a JSON payload to ``cache_path``."""
@@ -67,6 +88,8 @@ class DokkanDBCache:
         if parent:
             os.makedirs(parent, exist_ok=True)
         atomic_write_json(cache_path, data)
+        with self._mem_lock:
+            self._mem_cache.pop(cache_path, None)
 
     def read_catalog_cache(
         self, region: str, *, min_entries: int = 800
@@ -85,7 +108,7 @@ class DokkanDBCache:
         raw = self.read_json(
             self.path_for(f"link_skills_lv10_{region.lower()}.json"), ignore_ttl=True
         )
-        return cast("dict[str, dict[str, Any]]", raw) if isinstance(raw, dict) else {}
+        return dict(cast("dict[str, dict[str, Any]]", raw)) if isinstance(raw, dict) else {}
 
     def write_link_skills(self, region: str, data: dict[str, dict[str, Any]]) -> None:
         """Atomically persists the regional link skills Lv.10 cache dictionary."""

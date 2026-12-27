@@ -227,3 +227,35 @@ class TestDokkanDBCacheAndFallback:
 
         assert card_3003 is None
         assert not (tmp_path / "cards" / "card_3003_glb.json").exists()
+
+    def test_in_memory_json_cache_invalidates_on_write_and_copies_links(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import json as json_mod
+
+        client = DokkanDBClient(cache_dir=str(tmp_path), cache_ttl_seconds=60)
+        target = client.cache.path_for("sample.json")
+        client.cache.write_json(target, {"v": 1})
+
+        load_calls = 0
+        orig_load = json_mod.load
+
+        def _counting_load(*args: Any, **kwargs: Any) -> Any:
+            nonlocal load_calls
+            load_calls += 1
+            return orig_load(*args, **kwargs)
+
+        monkeypatch.setattr(json_mod, "load", _counting_load)
+
+        assert client.cache.read_json(target, ignore_ttl=True) == {"v": 1}
+        assert client.cache.read_json(target, ignore_ttl=True) == {"v": 1}
+        assert load_calls == 1
+
+        client.cache.write_json(target, {"v": 2})
+        assert client.cache.read_json(target, ignore_ttl=True) == {"v": 2}
+        assert load_calls == 2
+
+        client.cache.write_link_skills("glb", {"1": {"id": 1, "name": "Test"}})
+        links = client.cache.read_link_skills("glb")
+        links["2"] = {"id": 2, "name": "Mutated"}
+        assert "2" not in client.cache.read_link_skills("glb")
