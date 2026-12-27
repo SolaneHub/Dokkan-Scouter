@@ -161,7 +161,8 @@ def test_resolve_tool_command_venv_and_fallbacks(
     empty_path.mkdir()
 
     monkeypatch.setattr("tools.run_matrix.sys.executable", str(fake_python))
-    monkeypatch.setattr("tools.run_matrix.sys.platform", "darwin")
+    # Restore real host platform so shutil.which() honors PATHEXT for pyright.exe on Windows.
+    monkeypatch.setattr("tools.run_matrix.sys.platform", "win32" if os.name == "nt" else "darwin")
     monkeypatch.setenv("PATH", str(path_bin))
     assert resolve_tool_command("pyright") == [str(fake_pyright)]
 
