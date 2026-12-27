@@ -91,7 +91,7 @@ def launch_desktop_app(engine: BotEngineProtocol) -> None:
         width=1440,
         height=900,
         min_size=(1024, 680),
-        frameless=True,
+        frameless=(sys.platform != "darwin"),
         easy_drag=False,
         background_color="#08090a",
     )

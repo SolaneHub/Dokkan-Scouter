@@ -143,6 +143,8 @@ img { display: block; max-inline-size: 100%; }
 .win-btn.win-close:hover { background: rgba(248, 113, 113, 0.22); color: var(--status-error); }
 
 html[data-os="win32"] .traffic-lights { display: none; }
+html[data-os="darwin"] .titlebar { display: none; }
+html[data-os="darwin"] .traffic-lights { display: none; }
 html[data-os="win32"] .win-controls { display: flex; }
 
 /* WINDOW BODY & 224PX SIDEBAR */

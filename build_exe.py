@@ -43,14 +43,15 @@ def copy_docs(root_dir: str, target_dir: str) -> None:
                 break
 
 
-def build(onefile: bool = False) -> None:
+def build(onefile: bool = False, console: bool = False) -> None:
     print("=" * 60)
-    print("🔨 DOKKAN BATTLE BOT - STANDALONE TERMINAL BUILDER")
+    print("🔨 DOKKAN BATTLE BOT - STANDALONE BUILDER")
     print("=" * 60)
     os_label = "Windows" if sys.platform == "win32" else "macOS"
     mode_label = "Single File (--onefile)" if onefile else "Distribution Folder (--onedir)"
+    window_mode = "--windowed" if (sys.platform == "darwin" and not console) else "--console"
     print(f"Target platform: {sys.platform} ({os_label})")
-    print(f"Build mode:      {mode_label}")
+    print(f"Build mode:      {mode_label} ({window_mode})")
 
     # 1. Verify PyInstaller installation
     try:
@@ -78,7 +79,7 @@ def build(onefile: bool = False) -> None:
         "PyInstaller",
         "--name",
         "Dokkan-Scouter",
-        "--console",
+        window_mode,
         "--clean",
         "--noconfirm",
         "--add-data",
@@ -134,6 +135,10 @@ def build(onefile: bool = False) -> None:
         with open(launcher_bat, "w", encoding="utf-8") as f:
             f.write('@echo off\r\ncd /d "%~dp0"\r\nDokkan-Scouter.exe %*\r\npause\r\n')
         print("✓ Created 1-click launcher: Dokkan-Scouter.bat (Windows)")
+    elif sys.platform == "darwin" and window_mode == "--windowed":
+        app_path = os.path.join(dist_dir, "Dokkan-Scouter.app")
+        if os.path.isdir(app_path):
+            print(f"✓ Built native macOS app bundle: {app_path}")
     elif sys.platform == "darwin":
         launcher_mac = os.path.join(target_output_dir, "Dokkan-Scouter.command")
         with open(launcher_mac, "w", encoding="utf-8", newline="\n") as f:
@@ -175,5 +180,10 @@ if __name__ == "__main__":
         action="store_true",
         help="Compile into a single executable file instead of a directory",
     )
+    parser.add_argument(
+        "--console",
+        action="store_true",
+        help="Build with a console/terminal window on macOS instead of a .app bundle",
+    )
     args = parser.parse_args()
-    build(onefile=args.onefile)
+    build(onefile=args.onefile, console=args.console)
