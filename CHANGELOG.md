@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.0.4] - 2026-12-27
+
+### Performance & Data Sync
+- **In-Memory DokkanDB JSON Cache (`integrations.dokkandb.cache`, `tests/integrations/test_dokkandb_cache_and_fallback.py`)**: added a thread-safe bounded LRU in-memory JSON cache (1,024 entries) keyed by `(st_mtime_ns, st_size)` with write/`OSError` invalidation and defensive copying in `read_link_skills()`.
+- **Web Data Export & Scheduled Sync (`tools/export_web_data.py`, `.github/workflows/sync-web-data.yml`, `tests/tools/test_export_web_data.py`)**: added `--check-updates` live detection, safe `merge_events_preserving_existing()` merging, `cards.json` shrink protection, higher live fetch caps (80 events / 60 stages), and scheduled DokkanDB sync automation (paired with `web-v1.1.3`).
+
 ## [v5.0.3] - 2026-12-27
 
 ### Web Server & Companion Sync

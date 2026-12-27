@@ -5,6 +5,12 @@ All notable changes to **Dokkan-Scouter Web (Event Clearing)** will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the web app follows independent Semantic Versioning (`web-vX.Y.Z`, tracked in `src/dokkan_scouter/_version.py` as `__web_version__`).
 
+## [web-v1.1.3] - 2026-12-27
+
+### Web App & UI
+- **Precision Glass Solver Loader & Error Recovery (`web/js/solver.js`, `web/js/solver_engine.js`, `web/js/solver_render.js`, `web/styles/solver.css`, `web/assets/loader/`)**: added the animated Precision Glass v6 solver loader card, increased `SOLVE_TIMEOUT_MS` from `15s` to `30s`, kept the subheader visible during solver errors, and cleared stale errors on event/stage/difficulty/pool changes.
+- **Enriched Event Data (`web/data/events.json`)**: refreshed 50 challenge events with expanded stages, missions, bundles, phases, and gimmick metadata.
+
 ## [web-v1.1.2] - 2026-12-27
 
 ### Web App & UI
