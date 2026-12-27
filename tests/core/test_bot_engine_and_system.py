@@ -381,30 +381,31 @@ class TestAppPaths:
         loaded = engine.config
 
         assert "bot" in loaded
-        assert "bot" in loaded
         assert any(rec.levelname == "WARNING" for rec in caplog.records)
 
     def test_tool_locator_find_adb_logs_debug_on_glob_oserror(
-        self, monkeypatch: pytest.MonkeyPatch, caplog: Any
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: Any
     ) -> None:
         import glob
-        import shutil
 
-        def _no_which(_name: str) -> str | None:
-            return None
+        downloads = tmp_path / "Downloads"
+        downloads.mkdir()
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
+        monkeypatch.setenv("PATH", str(tmp_path))
+        for env_var in ("ADB_PATH", "ANDROID_HOME", "ANDROID_SDK_ROOT"):
+            monkeypatch.delenv(env_var, raising=False)
+        monkeypatch.setattr(ToolLocator, "_cached_adb", None)
+        monkeypatch.setattr(ToolLocator, "_cached_scrcpy", None)
 
-        def _not_file(_path: str) -> bool:
+        def _no_file(_path: Any) -> bool:
             return False
 
-        def _is_dir(_path: str) -> bool:
-            return True
+        monkeypatch.setattr(os.path, "isfile", _no_file)
 
         def _raise_glob_error(*_args: Any, **_kwargs: Any) -> list[str]:
             raise OSError("inaccessible")
 
-        monkeypatch.setattr(shutil, "which", _no_which)
-        monkeypatch.setattr(os.path, "isfile", _not_file)
-        monkeypatch.setattr(os.path, "isdir", _is_dir)
         monkeypatch.setattr(glob, "glob", _raise_glob_error)
         with caplog.at_level("DEBUG"):
             res = ToolLocator.find_adb()

@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
+from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
 from dokkan_scouter.ai.combat.damage_engine import (
     calculate_damage_range,
@@ -20,62 +19,6 @@ from dokkan_scouter.ai.models.card_models import DokkanCard
 from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec
 from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
 from dokkan_scouter.integrations.dokkandb.stage_parser import assemble_stage_boss_summary
-
-
-class _StubStatsClient:
-    """Offline stub implementing DokkanDBStatsProtocol."""
-
-    def __init__(
-        self,
-        cards: dict[int, dict[str, Any]],
-        stats: dict[int, dict[str, Any]],
-        passives: dict[int, dict[str, Any]],
-        links: dict[int, dict[str, Any]] | None = None,
-    ) -> None:
-        self._cards = cards
-        self._stats = stats
-        self._passives = passives
-        self._links = links or {}
-
-    def get_card(
-        self,
-        card_id: int,
-        region: str = "glb",
-        force_refresh: bool = False,
-        cache_only: bool = False,
-    ) -> dict[str, Any] | None:
-        _ = (region, force_refresh, cache_only)
-        return self._cards.get(card_id)
-
-    def get_card_stats_with_hp(
-        self,
-        card_id: int,
-        region: str = "glb",
-        force_refresh: bool = False,
-        cache_only: bool = False,
-    ) -> dict[str, Any] | None:
-        _ = (region, force_refresh, cache_only)
-        return self._stats.get(card_id)
-
-    def get_card_calculator_passive(
-        self,
-        card_id: int,
-        region: str = "glb",
-        force_refresh: bool = False,
-        cache_only: bool = False,
-    ) -> dict[str, Any] | None:
-        _ = (region, force_refresh, cache_only)
-        return self._passives.get(card_id)
-
-    def get_link_skills_lv10(
-        self,
-        link_ids: list[int],
-        region: str = "glb",
-        force_refresh: bool = False,
-        cache_only: bool = False,
-    ) -> dict[int, dict[str, Any]]:
-        _ = (region, force_refresh, cache_only)
-        return {lid: self._links[lid] for lid in link_ids if lid in self._links}
 
 
 def test_assemble_stage_boss_summary_exact_sa_ai_actions_and_skills() -> None:
@@ -211,107 +154,103 @@ def test_assemble_stage_boss_summary_exact_sa_ai_actions_and_skills() -> None:
 
 def test_gamma_2_55_pct_stats_and_dokkandb_damage_range() -> None:
     """Matches DokkanDB's live Stats Calculator for Gamma 2 (1025531) at 55% HiPo."""
-    client = _StubStatsClient(
-        cards={
-            1025531: {
-                "id": 1025531,
-                "rarity": 4,
-                "element": 10,
-                "special_descriptions_eza": [
-                    "Greatly raises ATK & DEF for 1 turn, causes immense damage to enemy"
-                ],
-            }
+    client = FakeDokkanDBClient()
+    client.register_card_bundle(
+        1025531,
+        card={
+            "id": 1025531,
+            "rarity": 4,
+            "element": 10,
+            "special_descriptions_eza": [
+                "Greatly raises ATK & DEF for 1 turn, causes immense damage to enemy"
+            ],
         },
         stats={
-            1025531: {
-                "card_id": 1025531,
-                "def_max": 7875,
-                "def_max_eza": 10531,
-                "def_table_eza": {"55": 12531, "100": 15931},
-            }
+            "card_id": 1025531,
+            "def_max": 7875,
+            "def_max_eza": 10531,
+            "def_table_eza": {"55": 12531, "100": 15931},
         },
-        passives={
-            1025531: {
-                "variants": [
-                    {
-                        "variant": "eza",
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "efficacy_type": 2,
-                                "calc_option": 2,
-                                "eff_value1": 150,
-                                "turn": 6,
-                                "is_once": 1,
-                                "target_type": 1,
-                                "sub_target_type_set_id": 0,
-                                "causality_rows": [],
-                            },
-                            {
-                                "exec_timing_type": 1,
-                                "efficacy_type": 3,
-                                "calc_option": 2,
-                                "eff_value1": 250,
-                                "eff_value2": 250,
-                                "turn": 1,
-                                "is_once": 0,
-                                "target_type": 1,
-                                "sub_target_type_set_id": 0,
-                                "causality_rows": [],
-                            },
-                            {
-                                "exec_timing_type": 1,
-                                "efficacy_type": 13,
-                                "calc_option": 2,
-                                "eff_value1": 60,
-                                "turn": 1,
-                                "is_once": 0,
-                                "target_type": 1,
-                                "sub_target_type_set_id": 0,
-                                "causality_rows": [],
-                            },
-                            # Filtered ally support rows (must NOT inflate self DR/DEF)
-                            {
-                                "exec_timing_type": 1,
-                                "efficacy_type": 3,
-                                "calc_option": 2,
-                                "eff_value1": 30,
-                                "eff_value2": 30,
-                                "turn": 1,
-                                "is_once": 0,
-                                "target_type": 2,
-                                "sub_target_type_set_id": 895,
-                                "causality_rows": [],
-                            },
-                            {
-                                "exec_timing_type": 1,
-                                "efficacy_type": 13,
-                                "calc_option": 2,
-                                "eff_value1": 90,
-                                "turn": 1,
-                                "is_once": 0,
-                                "target_type": 2,
-                                "sub_target_type_set_id": 895,
-                                "causality_rows": [],
-                            },
-                            # +50% DEF per attack performed (up to +200%)
-                            {
-                                "exec_timing_type": 5,
-                                "efficacy_type": 98,
-                                "calc_option": 2,
-                                "eff_value1": 50,
-                                "eff_value2": 200,
-                                "eff_value3": 1,
-                                "turn": 999,
-                                "is_once": 0,
-                                "target_type": 1,
-                                "sub_target_type_set_id": 0,
-                                "causality_rows": [],
-                            },
-                        ],
-                    }
-                ]
-            }
+        passive={
+            "variants": [
+                {
+                    "variant": "eza",
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 2,
+                            "calc_option": 2,
+                            "eff_value1": 150,
+                            "turn": 6,
+                            "is_once": 1,
+                            "target_type": 1,
+                            "sub_target_type_set_id": 0,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 3,
+                            "calc_option": 2,
+                            "eff_value1": 250,
+                            "eff_value2": 250,
+                            "turn": 1,
+                            "is_once": 0,
+                            "target_type": 1,
+                            "sub_target_type_set_id": 0,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 13,
+                            "calc_option": 2,
+                            "eff_value1": 60,
+                            "turn": 1,
+                            "is_once": 0,
+                            "target_type": 1,
+                            "sub_target_type_set_id": 0,
+                            "causality_rows": [],
+                        },
+                        # Filtered ally support rows (must NOT inflate self DR/DEF)
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 3,
+                            "calc_option": 2,
+                            "eff_value1": 30,
+                            "eff_value2": 30,
+                            "turn": 1,
+                            "is_once": 0,
+                            "target_type": 2,
+                            "sub_target_type_set_id": 895,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 13,
+                            "calc_option": 2,
+                            "eff_value1": 90,
+                            "turn": 1,
+                            "is_once": 0,
+                            "target_type": 2,
+                            "sub_target_type_set_id": 895,
+                            "causality_rows": [],
+                        },
+                        # +50% DEF per attack performed (up to +200%)
+                        {
+                            "exec_timing_type": 5,
+                            "efficacy_type": 98,
+                            "calc_option": 2,
+                            "eff_value1": 50,
+                            "eff_value2": 200,
+                            "eff_value3": 1,
+                            "turn": 999,
+                            "is_once": 0,
+                            "target_type": 1,
+                            "sub_target_type_set_id": 0,
+                            "causality_rows": [],
+                        },
+                    ],
+                }
+            ]
         },
         links={
             1: {
@@ -370,11 +309,8 @@ def test_gamma_2_55_pct_stats_and_dokkandb_damage_range() -> None:
 
 def test_missing_stats_cache_returns_zero_profile_instead_of_bogus_hipo() -> None:
     """When card_stats is missing, base_def_55 must be 0 rather than 2000 (10,800 DEF bug)."""
-    client = _StubStatsClient(
-        cards={1016031: {"id": 1016031, "rarity": 4, "element": 11}},
-        stats={},
-        passives={},
-    )
+    client = FakeDokkanDBClient()
+    client.seed_card(1016031, {"id": 1016031, "rarity": 4, "element": 11})
     prof = compute_defense_profile(1016031, lead_pct=220.0, client=client, cache_only=True)
     assert prof.base_def_55 == 0
     assert prof.pre_attack_def == 0.0

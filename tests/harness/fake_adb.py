@@ -1,13 +1,96 @@
 from __future__ import annotations
 
+import subprocess
 from collections import deque
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from dokkan_scouter.integrations.adb_client import ADBClient
+
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+
+class FakeScrcpyProc:
+    """Minimal Popen double for scrcpy lifecycle tests."""
+
+    def __init__(self, cmd: list[str], *, returncode: int | None = None) -> None:
+        self.cmd = cmd
+        self.returncode = returncode
+        self.terminated = False
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def terminate(self) -> None:
+        self.terminated = True
+        if self.returncode is None:
+            self.returncode = 0
+
+
+class FakeADBRunner:
+    """Behavioral subprocess runner double for ADBClient discovery/wireless tests."""
+
+    def __init__(self) -> None:
+        self.run_cmds: list[list[str]] = []
+        self.popen_procs: list[FakeScrcpyProc] = []
+        self._run_handler: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None
+        self._popen_handler: Callable[[list[str]], FakeScrcpyProc] | None = None
+
+    def set_run_outputs(self, *outputs: str) -> None:
+        """Queues sequential stdout strings returned by subprocess calls."""
+        it = iter(outputs)
+        self._run_handler = lambda cmd: subprocess.CompletedProcess(
+            cmd, 0, stdout=next(it), stderr=""
+        )
+
+    def set_run_handler(self, handler: Callable[[list[str], str | None], str]) -> None:
+        """Installs a handler receiving `(adb_args, serial)` and returning stdout."""
+
+        def _dispatch(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if len(cmd) >= 3 and cmd[1] == "-s":
+                serial: str | None = cmd[2]
+                args = cmd[3:]
+            else:
+                serial = None
+                args = cmd[1:]
+            return subprocess.CompletedProcess(cmd, 0, stdout=handler(args, serial), stderr="")
+
+        self._run_handler = _dispatch
+
+    def set_popen_error(self, exc: Exception) -> None:
+        """Causes the next popen call to raise `exc`."""
+
+        def _raise(cmd: list[str]) -> FakeScrcpyProc:
+            _ = cmd
+            raise exc
+
+        self._popen_handler = _raise
+
+    def run(self, cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        self.run_cmds.append(cmd)
+        if self._run_handler is not None:
+            return self._run_handler(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    def popen(self, cmd: list[str], **_kwargs: Any) -> FakeScrcpyProc:
+        if self._popen_handler is not None:
+            return self._popen_handler(cmd)
+        proc = FakeScrcpyProc(cmd)
+        self.popen_procs.append(proc)
+        return proc
+
+    def make_client(self, serial: str | None = None, adb_path: str = "adb") -> ADBClient:
+        """Constructs an ADBClient wired to this in-memory runner."""
+        return ADBClient(
+            serial=serial,
+            adb_path=adb_path,
+            run_fn=self.run,
+            popen_fn=self.popen,
+            resolve_executable_fn=lambda p: p,
+        )
 
 
 @dataclass

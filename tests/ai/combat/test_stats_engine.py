@@ -2,99 +2,42 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
+from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
 from dokkan_scouter.ai.combat.stats_engine import compute_defense_profile
 
 
-class _FakeStatsClient:
-    """In-memory stub implementing DokkanDBStatsProtocol."""
-
-    def __init__(
-        self,
-        cards: dict[int, dict[str, Any]],
-        stats: dict[int, dict[str, Any]],
-        passives: dict[int, dict[str, Any]],
-        links: dict[int, dict[str, Any]] | None = None,
-    ) -> None:
-        self._cards = cards
-        self._stats = stats
-        self._passives = passives
-        self._links = links or {}
-
-    def get_card(
-        self,
-        card_id: int,
-        region: str = "glb",
-        force_refresh: bool = False,
-        cache_only: bool = False,
-    ) -> dict[str, Any] | None:
-        _ = (region, force_refresh, cache_only)
-        return self._cards.get(card_id)
-
-    def get_card_stats_with_hp(
-        self,
-        card_id: int,
-        region: str = "glb",
-        force_refresh: bool = False,
-        cache_only: bool = False,
-    ) -> dict[str, Any] | None:
-        _ = (region, force_refresh, cache_only)
-        return self._stats.get(card_id)
-
-    def get_card_calculator_passive(
-        self,
-        card_id: int,
-        region: str = "glb",
-        force_refresh: bool = False,
-        cache_only: bool = False,
-    ) -> dict[str, Any] | None:
-        _ = (region, force_refresh, cache_only)
-        return self._passives.get(card_id)
-
-    def get_link_skills_lv10(
-        self,
-        link_ids: list[int],
-        region: str = "glb",
-        force_refresh: bool = False,
-        cache_only: bool = False,
-    ) -> dict[int, dict[str, Any]]:
-        _ = (region, force_refresh, cache_only)
-        return {lid: self._links[lid] for lid in link_ids if lid in self._links}
-
-
 def test_pre_and_post_attack_def_with_and_without_links() -> None:
     """Verify 55% HiPo + double 220% lead + Phase 1/2 + Lv.10 link DEF%."""
-    client = _FakeStatsClient(
-        cards={1001: {"id": 1001, "rarity": 5, "element": 11}},  # TEQ (no INT dodge)
-        stats={1001: {"card_id": 1001, "def_max": 10000, "def_max_eza": None}},
-        passives={
-            1001: {
-                "variants": [
-                    {
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "calc_option": 2,
-                                "efficacy_type": 3,
-                                "eff_value1": 200,
-                                "eff_value2": 200,
-                                "causality_rows": [],
-                            },
-                            {
-                                "exec_timing_type": 4,
-                                "calc_option": 2,
-                                "efficacy_type": 2,
-                                "eff_value1": 50,
-                                "eff_value2": 0,
-                                "causality_rows": [],
-                            },
-                        ]
-                    }
-                ]
-            }
+    client = FakeDokkanDBClient()
+    client.register_card_bundle(
+        1001,
+        card={"id": 1001, "rarity": 5, "element": 11},  # TEQ (no INT dodge)
+        stats={"card_id": 1001, "def_max": 10000, "def_max_eza": None},
+        passive={
+            "variants": [
+                {
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 3,
+                            "eff_value1": 200,
+                            "eff_value2": 200,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 4,
+                            "calc_option": 2,
+                            "efficacy_type": 2,
+                            "eff_value1": 50,
+                            "eff_value2": 0,
+                            "causality_rows": [],
+                        },
+                    ]
+                }
+            ]
         },
         links={
             97: {
@@ -125,97 +68,96 @@ def test_pre_and_post_attack_def_with_and_without_links() -> None:
 
 def test_phase_separation_1030571_and_1032921() -> None:
     """Verify Phase 1 vs Phase 2 separation and conditional exclusion on 1030571 & 1032921."""
-    client = _FakeStatsClient(
-        cards={
-            1030571: {"id": 1030571, "rarity": 5, "element": 13},  # STR? No, 13 is INT in test
-            1032921: {"id": 1032921, "rarity": 5, "element": 14},
+    client = FakeDokkanDBClient()
+    client.register_card_bundle(
+        1030571,
+        card={"id": 1030571, "rarity": 5, "element": 13},  # STR? No, 13 is INT in test
+        stats={"card_id": 1030571, "def_max": 9000},
+        passive={
+            "variants": [
+                {
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 13,
+                            "eff_value1": 70,
+                            "turn": 6,
+                            "is_once": 1,
+                            "causality_rows": [{"causality_type": 34}],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 3,
+                            "eff_value1": 200,
+                            "eff_value2": 200,
+                            "turn": 1,
+                            "is_once": 0,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 5,
+                            "calc_option": 2,
+                            "efficacy_type": 13,
+                            "eff_value1": 70,
+                            "turn": 999,
+                            "is_once": 0,
+                            "causality_rows": [{"causality_type": 44}],
+                        },
+                    ]
+                }
+            ]
         },
-        stats={
-            1030571: {"card_id": 1030571, "def_max": 9000},
-            1032921: {"card_id": 1032921, "def_max": 10081},
-        },
-        passives={
-            1030571: {
-                "variants": [
-                    {
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "calc_option": 2,
-                                "efficacy_type": 13,
-                                "eff_value1": 70,
-                                "turn": 6,
-                                "is_once": 1,
-                                "causality_rows": [{"causality_type": 34}],
-                            },
-                            {
-                                "exec_timing_type": 1,
-                                "calc_option": 2,
-                                "efficacy_type": 3,
-                                "eff_value1": 200,
-                                "eff_value2": 200,
-                                "turn": 1,
-                                "is_once": 0,
-                                "causality_rows": [],
-                            },
-                            {
-                                "exec_timing_type": 5,
-                                "calc_option": 2,
-                                "efficacy_type": 13,
-                                "eff_value1": 70,
-                                "turn": 999,
-                                "is_once": 0,
-                                "causality_rows": [{"causality_type": 44}],
-                            },
-                        ]
-                    }
-                ]
-            },
-            1032921: {
-                "variants": [
-                    {
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "calc_option": 2,
-                                "efficacy_type": 3,
-                                "eff_value1": 300,
-                                "eff_value2": 300,
-                                "causality_rows": [],
-                            },
-                            {
-                                "exec_timing_type": 1,
-                                "calc_option": 2,
-                                "efficacy_type": 13,
-                                "eff_value1": 40,
-                                "causality_rows": [],
-                            },
-                            {
-                                "exec_timing_type": 1,
-                                "calc_option": 2,
-                                "efficacy_type": 91,
-                                "eff_value1": 70,
-                                "causality_rows": [],
-                            },
-                            {
-                                "exec_timing_type": 1,
-                                "calc_option": 2,
-                                "efficacy_type": 91,
-                                "eff_value1": 10,
-                                "causality_rows": [],
-                            },
-                            {
-                                "exec_timing_type": 4,
-                                "calc_option": 2,
-                                "efficacy_type": 3,
-                                "eff_value1": 177,
-                                "eff_value2": 177,
-                                "causality_rows": [{"causality_type": 3}],
-                            },
-                        ]
-                    }
-                ]
-            },
+    )
+    client.register_card_bundle(
+        1032921,
+        card={"id": 1032921, "rarity": 5, "element": 14},
+        stats={"card_id": 1032921, "def_max": 10081},
+        passive={
+            "variants": [
+                {
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 3,
+                            "eff_value1": 300,
+                            "eff_value2": 300,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 13,
+                            "eff_value1": 40,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 91,
+                            "eff_value1": 70,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 91,
+                            "eff_value1": 10,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 4,
+                            "calc_option": 2,
+                            "efficacy_type": 3,
+                            "eff_value1": 177,
+                            "eff_value2": 177,
+                            "causality_rows": [{"causality_type": 3}],
+                        },
+                    ]
+                }
+            ]
         },
     )
 
@@ -235,48 +177,46 @@ def test_phase_separation_1030571_and_1032921() -> None:
 
 def test_int_free_dodge_and_within_turn_dr() -> None:
     """Verify INT (+5% dodge) and Phase 2 within-the-turn DR stacking."""
-    client = _FakeStatsClient(
-        cards={
-            2001: {"id": 2001, "rarity": 5, "element": 12},  # Super INT
-        },
-        stats={2001: {"card_id": 2001, "def_max": 10000}},
-        passives={
-            2001: {
-                "variants": [
-                    {
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "calc_option": 2,
-                                "efficacy_type": 13,
-                                "eff_value1": 70,
-                                "turn": 6,
-                                "is_once": 1,
-                                "causality_rows": [{"causality_type": 34}],
-                            },
-                            {
-                                "exec_timing_type": 5,
-                                "calc_option": 2,
-                                "efficacy_type": 98,
-                                "eff_value1": 7,
-                                "eff_value2": 100,
-                                "eff_value3": 4,
-                                "turn": 1,
-                                "is_once": 0,
-                                "causality_rows": [],
-                            },
-                            {
-                                "exec_timing_type": 4,
-                                "calc_option": 2,
-                                "efficacy_type": 2,
-                                "eff_value1": 50,
-                                "eff_value2": 0,
-                                "causality_rows": [],
-                            },
-                        ]
-                    }
-                ]
-            }
+    client = FakeDokkanDBClient()
+    client.register_card_bundle(
+        2001,
+        card={"id": 2001, "rarity": 5, "element": 12},  # Super INT
+        stats={"card_id": 2001, "def_max": 10000},
+        passive={
+            "variants": [
+                {
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 13,
+                            "eff_value1": 70,
+                            "turn": 6,
+                            "is_once": 1,
+                            "causality_rows": [{"causality_type": 34}],
+                        },
+                        {
+                            "exec_timing_type": 5,
+                            "calc_option": 2,
+                            "efficacy_type": 98,
+                            "eff_value1": 7,
+                            "eff_value2": 100,
+                            "eff_value3": 4,
+                            "turn": 1,
+                            "is_once": 0,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 4,
+                            "calc_option": 2,
+                            "efficacy_type": 2,
+                            "eff_value1": 50,
+                            "eff_value2": 0,
+                            "causality_rows": [],
+                        },
+                    ]
+                }
+            ]
         },
     )
     prof = compute_defense_profile(2001, lead_pct=220.0, client=client)
@@ -325,58 +265,57 @@ def test_structured_profile_overrides_regex_false_positives(
 
 
 def test_selects_eza_or_seza_variant_over_base_or_pre_eza() -> None:
-    client = _FakeStatsClient(
-        cards={1020341: {"id": 1020341, "element": 12, "optimal_awakening_step": 7}},
-        stats={1020341: {"def_init": 6000, "def_max": 10000}},
-        passives={
-            1020341: {
-                "variants": [
-                    {
-                        "variant": "base",
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "calc_option": 2,
-                                "efficacy_type": 2,
-                                "eff_value1": 150,
-                                "turn": 1,
-                                "is_once": 0,
-                                "causality_rows": [],
-                            }
-                        ],
-                    },
-                    {
-                        "variant": "eza",
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "calc_option": 2,
-                                "efficacy_type": 2,
-                                "eff_value1": 200,
-                                "turn": 1,
-                                "is_once": 0,
-                                "causality_rows": [],
-                            }
-                        ],
-                    },
-                    {
-                        "variant": "pre-eza",
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "calc_option": 2,
-                                "efficacy_type": 2,
-                                "eff_value1": 150,
-                                "turn": 1,
-                                "is_once": 0,
-                                "causality_rows": [],
-                            }
-                        ],
-                    },
-                ]
-            }
+    client = FakeDokkanDBClient()
+    client.register_card_bundle(
+        1020341,
+        card={"id": 1020341, "element": 12, "optimal_awakening_step": 7},
+        stats={"def_init": 6000, "def_max": 10000},
+        passive={
+            "variants": [
+                {
+                    "variant": "base",
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 2,
+                            "eff_value1": 150,
+                            "turn": 1,
+                            "is_once": 0,
+                            "causality_rows": [],
+                        }
+                    ],
+                },
+                {
+                    "variant": "eza",
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 2,
+                            "eff_value1": 200,
+                            "turn": 1,
+                            "is_once": 0,
+                            "causality_rows": [],
+                        }
+                    ],
+                },
+                {
+                    "variant": "pre-eza",
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 2,
+                            "eff_value1": 150,
+                            "turn": 1,
+                            "is_once": 0,
+                            "causality_rows": [],
+                        }
+                    ],
+                },
+            ]
         },
-        links={},
     )
     prof = compute_defense_profile(1020341, lead_pct=200.0, client=client)
     # 11200 * (1 + 4.0) * (1 + 2.0) = 168000.0 (EZA 200% DEF, not Base 150% DEF = 140000.0)
@@ -384,102 +323,99 @@ def test_selects_eza_or_seza_variant_over_base_or_pre_eza() -> None:
 
 
 def test_phase1_turn1_only_dodge_is_not_treated_as_permanent() -> None:
-    client = _FakeStatsClient(
-        cards={1031221: {"id": 1031221, "element": 14}},
-        stats={1031221: {"def_init": 6000, "def_max": 10000}},
-        passives={
-            1031221: {
-                "variants": [
-                    {
-                        "variant": "base",
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "calc_option": 2,
-                                "efficacy_type": 91,
-                                "eff_value1": 100,
-                                "probability": 100,
-                                "turn": 1,
-                                "is_once": 1,
-                                "causality_rows": [],
-                            }
-                        ],
-                    }
-                ]
-            }
+    client = FakeDokkanDBClient()
+    client.register_card_bundle(
+        1031221,
+        card={"id": 1031221, "element": 14},
+        stats={"def_init": 6000, "def_max": 10000},
+        passive={
+            "variants": [
+                {
+                    "variant": "base",
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 91,
+                            "eff_value1": 100,
+                            "probability": 100,
+                            "turn": 1,
+                            "is_once": 1,
+                            "causality_rows": [],
+                        }
+                    ],
+                }
+            ]
         },
-        links={},
     )
     prof = compute_defense_profile(1031221, lead_pct=200.0, client=client)
     assert prof.dodge_chance == 0.0
 
     # Permanent dodge (is_once=0, turn=1) must be preserved
-    client2 = _FakeStatsClient(
-        cards={1032921: {"id": 1032921, "element": 14}},
-        stats={1032921: {"def_init": 6000, "def_max": 10000}},
-        passives={
-            1032921: {
-                "variants": [
-                    {
-                        "variant": "base",
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "calc_option": 2,
-                                "efficacy_type": 91,
-                                "eff_value1": 70,
-                                "probability": 100,
-                                "turn": 1,
-                                "is_once": 0,
-                                "causality_rows": [],
-                            }
-                        ],
-                    }
-                ]
-            }
+    client2 = FakeDokkanDBClient()
+    client2.register_card_bundle(
+        1032921,
+        card={"id": 1032921, "element": 14},
+        stats={"def_init": 6000, "def_max": 10000},
+        passive={
+            "variants": [
+                {
+                    "variant": "base",
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 91,
+                            "eff_value1": 70,
+                            "probability": 100,
+                            "turn": 1,
+                            "is_once": 0,
+                            "causality_rows": [],
+                        }
+                    ],
+                }
+            ]
         },
-        links={},
     )
     prof2 = compute_defense_profile(1032921, lead_pct=200.0, client=client2)
     assert prof2.dodge_chance == 70.0
 
 
 def test_probabilistic_dr_under_100_is_excluded_from_guaranteed_dr() -> None:
-    client = _FakeStatsClient(
-        cards={999731: {"id": 999731, "element": 14}},
-        stats={999731: {"def_init": 6000, "def_max": 10000}},
-        passives={
-            999731: {
-                "variants": [
-                    {
-                        "variant": "base",
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "calc_option": 2,
-                                "efficacy_type": 13,
-                                "eff_value1": 50,
-                                "probability": 50,
-                                "turn": 1,
-                                "is_once": 0,
-                                "causality_rows": [],
-                            },
-                            {
-                                "exec_timing_type": 1,
-                                "calc_option": 2,
-                                "efficacy_type": 13,
-                                "eff_value1": 10,
-                                "probability": 100,
-                                "turn": 1,
-                                "is_once": 0,
-                                "causality_rows": [],
-                            },
-                        ],
-                    }
-                ]
-            }
+    client = FakeDokkanDBClient()
+    client.register_card_bundle(
+        999731,
+        card={"id": 999731, "element": 14},
+        stats={"def_init": 6000, "def_max": 10000},
+        passive={
+            "variants": [
+                {
+                    "variant": "base",
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 13,
+                            "eff_value1": 50,
+                            "probability": 50,
+                            "turn": 1,
+                            "is_once": 0,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 13,
+                            "eff_value1": 10,
+                            "probability": 100,
+                            "turn": 1,
+                            "is_once": 0,
+                            "causality_rows": [],
+                        },
+                    ],
+                }
+            ]
         },
-        links={},
     )
     prof = compute_defense_profile(999731, lead_pct=200.0, client=client)
     assert prof.pre_hit_dr == 90.0
@@ -487,44 +423,43 @@ def test_probabilistic_dr_under_100_is_excluded_from_guaranteed_dr() -> None:
 
 def test_phase2_ki_threshold_inclusion_and_high_ki_exclusion() -> None:
     """Verify <=18 Ki (cau_val1<=600) Phase 2 attack rows boost post_attack_def, while >18 Ki is excluded."""
-    client = _FakeStatsClient(
-        cards={999732: {"id": 999732, "rarity": 5, "element": 14}},
-        stats={999732: {"card_id": 999732, "def_max": 10000}},
-        passives={
-            999732: {
-                "variants": [
-                    {
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "calc_option": 2,
-                                "efficacy_type": 3,
-                                "eff_value2": 200,
-                                "probability": 100,
-                                "causality_rows": [],
-                            },
-                            {
-                                "exec_timing_type": 4,
-                                "calc_option": 2,
-                                "efficacy_type": 3,
-                                "eff_value2": 100,
-                                "probability": 100,
-                                "causality_rows": [{"causality_type": 3, "cau_val1": 600}],
-                            },
-                            {
-                                "exec_timing_type": 4,
-                                "calc_option": 2,
-                                "efficacy_type": 3,
-                                "eff_value2": 500,
-                                "probability": 100,
-                                "causality_rows": [{"causality_type": 3, "cau_val1": 800}],
-                            },
-                        ]
-                    }
-                ]
-            }
+    client = FakeDokkanDBClient()
+    client.register_card_bundle(
+        999732,
+        card={"id": 999732, "rarity": 5, "element": 14},
+        stats={"card_id": 999732, "def_max": 10000},
+        passive={
+            "variants": [
+                {
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 3,
+                            "eff_value2": 200,
+                            "probability": 100,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 4,
+                            "calc_option": 2,
+                            "efficacy_type": 3,
+                            "eff_value2": 100,
+                            "probability": 100,
+                            "causality_rows": [{"causality_type": 3, "cau_val1": 600}],
+                        },
+                        {
+                            "exec_timing_type": 4,
+                            "calc_option": 2,
+                            "efficacy_type": 3,
+                            "eff_value2": 500,
+                            "probability": 100,
+                            "causality_rows": [{"causality_type": 3, "cau_val1": 800}],
+                        },
+                    ]
+                }
+            ]
         },
-        links={},
     )
     prof = compute_defense_profile(999732, lead_pct=200.0, client=client)
     # Base DEF (10000 + 2000 55% HiPo) * 5.0 (200% lead) * 3.0 (200% Phase 1) = 180000
@@ -535,71 +470,69 @@ def test_phase2_ki_threshold_inclusion_and_high_ki_exclusion() -> None:
 
 def test_compute_defense_profile_scales_by_hidden_potential_table_and_cache() -> None:
     """HiPo tiers (55..100%) read distinct def_table_max entries and never collide in LRU cache."""
-    client = _FakeStatsClient(
-        cards={
-            1034341: {
-                "id": 1034341,
-                "name": "Gohan (Beast)",
-                "rarity": 5,
-                "element": 11,
-                "def_max": 9869,
-            },
-            1034342: {
-                "id": 1034342,
-                "name": "Fallback LR",
-                "rarity": 5,
-                "element": 11,
-                "def_max": 10000,
-            },
+    client = FakeDokkanDBClient()
+    client.register_card_bundle(
+        1034341,
+        card={
+            "id": 1034341,
+            "name": "Gohan (Beast)",
+            "rarity": 5,
+            "element": 11,
+            "def_max": 9869,
         },
         stats={
-            1034341: {
-                "def_max": 9869,
-                "def_table_max": {
-                    "55": 11869,
-                    "69": 13569,
-                    "79": 13869,
-                    "90": 14179,
-                    "100": 14869,
-                },
-            },
-            1034342: {"def_max": 10000},
-        },
-        passives={
-            1034341: {
-                "variants": [
-                    {
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "calc_option": 2,
-                                "efficacy_type": 3,
-                                "eff_value2": 350,
-                                "probability": 100,
-                                "causality_rows": [],
-                            }
-                        ]
-                    }
-                ]
-            },
-            1034342: {
-                "variants": [
-                    {
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "calc_option": 2,
-                                "efficacy_type": 3,
-                                "eff_value2": 200,
-                                "probability": 100,
-                                "causality_rows": [],
-                            }
-                        ]
-                    }
-                ]
+            "def_max": 9869,
+            "def_table_max": {
+                "55": 11869,
+                "69": 13569,
+                "79": 13869,
+                "90": 14179,
+                "100": 14869,
             },
         },
-        links={},
+        passive={
+            "variants": [
+                {
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 3,
+                            "eff_value2": 350,
+                            "probability": 100,
+                            "causality_rows": [],
+                        }
+                    ]
+                }
+            ]
+        },
+    )
+    client.register_card_bundle(
+        1034342,
+        card={
+            "id": 1034342,
+            "name": "Fallback LR",
+            "rarity": 5,
+            "element": 11,
+            "def_max": 10000,
+        },
+        stats={"def_max": 10000},
+        passive={
+            "variants": [
+                {
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 3,
+                            "eff_value2": 200,
+                            "probability": 100,
+                            "causality_rows": [],
+                        }
+                    ]
+                }
+            ]
+        },
     )
     p55 = compute_defense_profile(
         1034341, lead_pct=220.0, client=client, cache_only=True, potential_percent=55

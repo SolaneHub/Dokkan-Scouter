@@ -10,11 +10,12 @@ Tests:
 from __future__ import annotations
 
 import time
-from unittest.mock import MagicMock
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
 from tests.harness.fake_adb import FakeADBClient
+from tests.harness.scenario_runner import AutomatedScenarioRunner, FakeVision
 
 from dokkan_scouter.ai.combat.rotations import select_best_friend_leader
 from dokkan_scouter.ai.models.card_models import DokkanCard
@@ -23,6 +24,9 @@ from dokkan_scouter.automation.vision import Vision
 from dokkan_scouter.automation.vision.game_state import GameState, StateDetector
 from dokkan_scouter.core.bot_engine import BotEngine
 from dokkan_scouter.integrations.adb_client import ADBClient
+
+if TYPE_CHECKING:
+    import pytest
 
 
 def _make_card(
@@ -181,11 +185,9 @@ class TestFriendLeaderFallback:
 class TestStageFarmLifecycle:
     """Tests BotEngine stage farm task lifecycle."""
 
-    def test_bot_engine_start_stage_farm_lifecycle(self) -> None:
+    def test_bot_engine_start_stage_farm_lifecycle(self, monkeypatch: pytest.MonkeyPatch) -> None:
         engine = BotEngine()
-        engine.adb = ADBClient()
-        engine.adb.is_connected = lambda: True
-        engine.adb.screencap = lambda: np.zeros((2400, 1080, 3), dtype=np.uint8)
+        monkeypatch.setattr(engine, "adb", FakeADBClient(screen_size=(1080, 2400)))
 
         assert not engine.is_task_running()
         ok = engine.start_stage_farm(runs=3, use_boost=False, preferred_difficulty="super")
@@ -202,7 +204,7 @@ class TestStageFarmLifecycle:
 
 
 class TestVisionROIBenchmark:
-    """Benchmark ROI template matching limited to 10 iterations to prevent latency regressions."""
+    """Functional ROI template matching check across 10 iterations (latency is gated by tools/bench_vision.py)."""
 
     def test_vision_roi_match_benchmark_10_iterations(self) -> None:
         screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
@@ -216,29 +218,13 @@ class TestVisionROIBenchmark:
         roi = screen[y1:y2, x1:x2]
         c_roi = np.ascontiguousarray(roi) if not roi.flags.c_contiguous else roi
 
-        # Warm-up
-        res = cv2.matchTemplate(c_roi, tmpl, cv2.TM_CCOEFF_NORMED)
-        _ = cv2.minMaxLoc(res)
-
-        import os
-        import statistics
-
-        samples_ms: list[float] = []
         max_val = 0.0
         max_loc = (0, 0)
         for _ in range(10):
-            t0 = time.perf_counter()
             res = cv2.matchTemplate(c_roi, tmpl, cv2.TM_CCOEFF_NORMED)
             _min_val, max_val, _min_loc, max_loc = cv2.minMaxLoc(res)
-            samples_ms.append((time.perf_counter() - t0) * 1000.0)
-
-        median_ms = statistics.median(samples_ms)
-        budget_ms = 35.0 if os.environ.get("CI") else 15.0
-        assert max_val >= 0.99
-        assert max_loc == (100, 50)
-        assert median_ms < budget_ms, (
-            f"Median ROI matching took too long: {median_ms:.2f}ms (budget {budget_ms:.1f}ms)"
-        )
+            assert max_val >= 0.99
+            assert max_loc == (100, 50)
 
 
 class TestPostStageRankUpRecovery:
@@ -248,7 +234,7 @@ class TestPostStageRankUpRecovery:
         from dokkan_scouter.automation.tasks.stage_farm import StageFarmTask
 
         adb = FakeADBClient()
-        vision = MagicMock()
+        vision = FakeVision()
         task = StageFarmTask(adb=adb, vision=vision, config={"bot": {"loop_delay": 0.0}})
 
         # Cycle 1 after Attempt Again: waits briefly before blind advance
@@ -266,7 +252,7 @@ class TestPostStageRankUpRecovery:
         from dokkan_scouter.automation.tasks.stage_farm import StageFarmTask
 
         adb = FakeADBClient()
-        vision = MagicMock()
+        vision = FakeVision()
         task = StageFarmTask(adb=adb, vision=vision, config={"bot": {"loop_delay": 0.0}})
 
         assert (
@@ -286,7 +272,7 @@ class TestPostStageRankUpRecovery:
         from dokkan_scouter.automation.tasks.stage_farm import StageFarmTask
 
         adb = FakeADBClient()
-        vision = MagicMock()
+        vision = FakeVision()
         task = StageFarmTask(adb=adb, vision=vision, config={"bot": {"loop_delay": 0.0}})
 
         for cycle in (1, 2, 3, 6, 9):
@@ -301,7 +287,7 @@ class TestPostStageRankUpRecovery:
         from dokkan_scouter.automation.tasks.stage_farm import StageFarmTask
 
         adb = ADBClient(serial="fake-serial")
-        vision = MagicMock()
+        vision = FakeVision()
         task = StageFarmTask(adb=adb, vision=vision, config={"bot": {"loop_delay": 0.0}})
 
         timer = threading.Timer(0.03, task.stop)
@@ -318,8 +304,6 @@ class TestPostStageRankUpRecovery:
         assert elapsed_adb < 0.25
 
     def test_detects_rank_up_banner_and_advances_stage_farm(self) -> None:
-        from contextlib import nullcontext
-
         from dokkan_scouter.automation.tasks.stage_farm import StageFarmTask
         from dokkan_scouter.automation.vision import screen_finders
 
@@ -340,9 +324,7 @@ class TestPostStageRankUpRecovery:
         loading_frame[int(2400 * 0.42) : int(2400 * 0.58), :] = (5, 5, 5)
         assert screen_finders.is_rank_up_screen(loading_frame) is False
 
-        vision = MagicMock()
-        vision.frame_context = MagicMock(return_value=nullcontext())
-        vision.find_template.return_value = None
+        vision = Vision(template_loader=lambda _name: None)
         detector = StateDetector(vision)
         state, _ = detector.detect(
             rank_up_frame,
@@ -351,79 +333,76 @@ class TestPostStageRankUpRecovery:
         assert state == GameState.RANK_UP
 
         # Verify StageFarmTask advances past RANK_UP and still counts the run on RESULTS_SCREEN
-        adb = FakeADBClient()
-        frames = [
-            np.zeros((2400, 1080, 3), dtype=np.uint8),
-            rank_up_frame,
-            np.zeros((2400, 1080, 3), dtype=np.uint8),
-        ]
-        adb.screencap = MagicMock(side_effect=frames)
-        task = StageFarmTask(
-            adb=adb, vision=vision, config={"bot": {"loop_delay": 0.0}}, runs=1, use_meat=False
+        runner = AutomatedScenarioRunner()
+        runner.set_initial_state(GameState.BATTLE_SCREEN)
+        runner.adb.queue_frames(
+            [
+                rank_up_frame,
+                runner.get_frame_for_state(GameState.RESULTS_SCREEN),
+            ]
         )
-        task.detector = MagicMock()
-        task.detector.detect.side_effect = [
-            (GameState.BATTLE_SCREEN, {"auto_button": (900, 1800)}),
-            (GameState.RANK_UP, {}),
-            (GameState.RESULTS_SCREEN, {"ok_button": (776, 2045)}),
-        ]
-        task.run()
+        task = StageFarmTask(
+            adb=runner.adb,
+            vision=runner.vision,
+            config={"bot": {"loop_delay": 0.0}},
+            runs=1,
+            use_meat=False,
+        )
+        runner.run_task_until_complete(task)
         assert task.runs_completed == 1
-        assert (540, 1200) in [(t["x"], t["y"]) for t in adb.tap_history]
+        assert (540, 1200) in [(t["x"], t["y"]) for t in runner.adb.tap_history]
 
     def test_eza_repeat_current_infinite_never_navigates_home(self) -> None:
         from dokkan_scouter.automation.tasks.eza_farm import EZAFarmTask
 
-        adb = FakeADBClient()
-        vision = MagicMock()
-        vision.find_template.return_value = None
-        frame = np.zeros((2400, 1080, 3), dtype=np.uint8)
-        adb.screencap = MagicMock(return_value=frame)
+        runner = AutomatedScenarioRunner()
+        results_with_ok = runner.create_frame(
+            GameState.RESULTS_SCREEN,
+            {
+                "header_clear": (540, 360, 1.0),
+                "button_ok": (540, 2045, 1.0),
+            },
+        )
+        runner.set_initial_state(GameState.EZA_SELECT)
+        runner.adb.queue_frames(
+            [
+                runner.get_frame_for_state(GameState.FRIEND_SELECT),
+                runner.get_frame_for_state(GameState.TEAM_CONFIRM),
+                runner.get_frame_for_state(GameState.BATTLE_SCREEN),
+                results_with_ok,
+                runner.create_frame(GameState.UNKNOWN),
+                runner.create_frame(GameState.UNKNOWN),
+                runner.get_frame_for_state(GameState.EZA_SELECT),
+            ]
+        )
 
         task = EZAFarmTask(
-            adb=adb,
-            vision=vision,
+            adb=runner.adb,
+            vision=runner.vision,
             config={"bot": {"loop_delay": 0.0}},
             target_level=None,
         )
-        detector_mock = MagicMock()
-        task.detector = detector_mock
-        seq: list[tuple[GameState, dict[str, object]]] = [
-            (GameState.EZA_SELECT, {"eza_button": (540, 1656)}),
-            (GameState.FRIEND_SELECT, {"friend_card": (540, 900)}),
-            (GameState.TEAM_CONFIRM, {"start_button": (540, 1900)}),
-            (GameState.BATTLE_SCREEN, {"auto_button": (900, 1800)}),
-            (GameState.RESULTS_SCREEN, {"ok_button": (540, 2045)}),
-            (GameState.UNKNOWN, {}),
-            (GameState.UNKNOWN, {}),
-            (GameState.EZA_SELECT, {"eza_button": (540, 1656)}),
-            (GameState.HOME_SCREEN, {}),
-        ]
-        call_idx = 0
-
-        def _detect_seq(*_args: object, **_kwargs: object) -> tuple[GameState, dict[str, object]]:
-            nonlocal call_idx
-            idx = call_idx
-            call_idx += 1
-            if idx >= len(seq) - 1:
+        runner.adb.add_transition(
+            x=540,
+            y=1800,
+            radius=200,
+            callback=lambda _x, _y: (
                 task.stop()
-                return seq[-1]
-            return seq[idx]
-
-        detector_mock.detect.side_effect = _detect_seq
-        task.run()
+                if task.runs_completed >= 1 and task.current_state == GameState.EZA_SELECT
+                else None
+            ),
+        )
+        runner.run_task_until_complete(task)
 
         assert task.runs_completed == 1
         assert task.target_level is None
-        coords = [(t["x"], t["y"]) for t in adb.tap_history]
+        coords = [(t["x"], t["y"]) for t in runner.adb.tap_history]
         # Never taps HOME (102, 2049) or bottom nav bar (540, 2040) on UNKNOWN post-results
         assert (int(1080 * 0.095), int(2400 * 0.854)) not in coords
         assert (540, 2040) not in coords
-        assert (540, 1656) in coords
+        assert (540, 1800) in coords
 
     def test_detects_eza_clear_bonus_banner_as_rank_up(self) -> None:
-        from contextlib import nullcontext
-
         from dokkan_scouter.automation.vision import screen_finders
 
         # Synthetic 1080x2400 EZA Clear Bonus screen (BGR): green RANK header, dark modal, yellow bottom border
@@ -438,9 +417,7 @@ class TestPostStageRankUpRecovery:
 
         assert screen_finders.is_rank_up_screen(bonus_frame) is True
 
-        vision = MagicMock()
-        vision.frame_context = MagicMock(return_value=nullcontext())
-        vision.find_template.return_value = None
+        vision = Vision(template_loader=lambda _name: None)
         detector = StateDetector(vision)
         state, _ = detector.detect(
             bonus_frame,

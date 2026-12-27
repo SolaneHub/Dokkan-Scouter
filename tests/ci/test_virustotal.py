@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import email.message
 import hashlib
-import io
 import json
 import sys
-import urllib.error
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING
 
 import pytest
+from tests.harness.fake_http import FakeHTTPResponse, FakeHTTPTransport
 from virustotal_scan import (
     RateLimiter,
     check_file_report,
@@ -23,49 +21,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 pytestmark = pytest.mark.ci
-
-
-class _FakeHTTPResponse:
-    """Minimal HTTP boundary returning real status codes, headers, and JSON bytes."""
-
-    def __init__(self, status: int, body: dict[str, Any]) -> None:
-        self.status = status
-        self.headers = {"Content-Type": "application/json"}
-        self._raw = json.dumps(body).encode("utf-8")
-
-    def read(self) -> bytes:
-        return self._raw
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, *_args: object) -> None:
-        return None
-
-
-def _http_error(code: int, body: dict[str, Any]) -> urllib.error.HTTPError:
-    return urllib.error.HTTPError(
-        url="https://www.virustotal.com",
-        code=code,
-        msg="Error",
-        hdrs=email.message.Message(),
-        fp=io.BytesIO(json.dumps(body).encode("utf-8")),
-    )
-
-
-def _install_vt_http(
-    monkeypatch: pytest.MonkeyPatch,
-    responses: list[_FakeHTTPResponse | Exception],
-) -> None:
-    queue = list(responses)
-
-    def _fake_urlopen(_req: object, **_kwargs: object) -> _FakeHTTPResponse:
-        item = queue.pop(0)
-        if isinstance(item, Exception):
-            raise item
-        return item
-
-    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
 
 
 @pytest.fixture
@@ -89,12 +44,12 @@ def test_check_file_report_hit_and_miss(
     _, expected_hash = test_artifact
     limiter = RateLimiter(requests_per_minute=0)
 
-    _install_vt_http(
-        monkeypatch,
+    transport = FakeHTTPTransport().add_sequence(
+        "virustotal.com/api/v3/files/",
         [
-            _FakeHTTPResponse(
+            FakeHTTPResponse(
                 200,
-                {
+                json_data={
                     "data": {
                         "attributes": {
                             "last_analysis_stats": {
@@ -108,16 +63,18 @@ def test_check_file_report_hit_and_miss(
                     }
                 },
             ),
-            _http_error(404, {"error": {"code": "NotFoundError"}}),
+            FakeHTTPResponse(404, json_data={"error": {"code": "NotFoundError"}}),
         ],
     )
 
-    found, stats, ratio = check_file_report(expected_hash, "fake_key", limiter)
+    with transport.patch_urlopen(monkeypatch):
+        found, stats, ratio = check_file_report(expected_hash, "fake_key", limiter)
+        found_miss, stats_miss, ratio_miss = check_file_report(expected_hash, "fake_key", limiter)
+
     assert found is True
     assert stats is not None
     assert ratio == "67/68 Clean"
 
-    found_miss, stats_miss, ratio_miss = check_file_report(expected_hash, "fake_key", limiter)
     assert found_miss is False
     assert stats_miss is None
     assert ratio_miss is None
@@ -141,14 +98,12 @@ def test_main_report_generation_cached(
     test_file, _ = test_artifact
     report_file = tmp_path / "report.json"
 
-    _install_vt_http(
-        monkeypatch,
-        [
-            _FakeHTTPResponse(
-                200,
-                {"data": {"attributes": {"last_analysis_stats": stats_body}}},
-            )
-        ],
+    transport = FakeHTTPTransport().add_route(
+        "virustotal.com/api/v3/files/",
+        FakeHTTPResponse(
+            200,
+            json_data={"data": {"attributes": {"last_analysis_stats": stats_body}}},
+        ),
     )
     monkeypatch.setattr(
         sys,
@@ -172,7 +127,9 @@ def test_main_report_generation_cached(
     monkeypatch.setattr("virustotal_scan.append_step_summary", _noop_summary)
     monkeypatch.setattr("virustotal_scan.set_github_output", _noop_output)
 
-    assert main() == 0
+    with transport.patch_urlopen(monkeypatch):
+        assert main() == 0
+
     data = json.loads(report_file.read_text(encoding="utf-8"))
     file_info = data["files"][test_file.name]
     assert file_info["positives"] == expected_positives
@@ -236,12 +193,12 @@ def test_poll_analysis_completed_and_queued_waits(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr("time.time", _fake_time)
     monkeypatch.setattr("time.sleep", _fake_sleep)
 
-    _install_vt_http(
-        monkeypatch,
+    transport = FakeHTTPTransport().add_sequence(
+        "virustotal.com/api/v3/analyses/",
         [
-            _FakeHTTPResponse(
+            FakeHTTPResponse(
                 200,
-                {
+                json_data={
                     "data": {
                         "attributes": {
                             "status": "completed",
@@ -255,10 +212,10 @@ def test_poll_analysis_completed_and_queued_waits(monkeypatch: pytest.MonkeyPatc
                     }
                 },
             ),
-            _FakeHTTPResponse(200, {"data": {"attributes": {"status": "queued"}}}),
-            _FakeHTTPResponse(
+            FakeHTTPResponse(200, json_data={"data": {"attributes": {"status": "queued"}}}),
+            FakeHTTPResponse(
                 200,
-                {
+                json_data={
                     "data": {
                         "attributes": {
                             "status": "completed",
@@ -272,10 +229,10 @@ def test_poll_analysis_completed_and_queued_waits(monkeypatch: pytest.MonkeyPatc
                     }
                 },
             ),
-            _FakeHTTPResponse(200, {"data": {"attributes": {"status": "in-progress"}}}),
-            _FakeHTTPResponse(
+            FakeHTTPResponse(200, json_data={"data": {"attributes": {"status": "in-progress"}}}),
+            FakeHTTPResponse(
                 200,
-                {
+                json_data={
                     "data": {
                         "attributes": {
                             "status": "completed",
@@ -292,30 +249,31 @@ def test_poll_analysis_completed_and_queued_waits(monkeypatch: pytest.MonkeyPatc
         ],
     )
 
-    found, stats, ratio = poll_analysis(
-        "id_123", "fake_key", timeout=30, rate_limiter=RateLimiter(requests_per_minute=4.0)
-    )
-    assert found is True
-    assert stats is not None
-    assert ratio == "70/70 Clean"
-    assert sleeps == []
+    with transport.patch_urlopen(monkeypatch):
+        found, stats, ratio = poll_analysis(
+            "id_123", "fake_key", timeout=30, rate_limiter=RateLimiter(requests_per_minute=4.0)
+        )
+        assert found is True
+        assert stats is not None
+        assert ratio == "70/70 Clean"
+        assert sleeps == []
 
-    # Disabled limiter enforces minimum 5.0s wait
-    found, stats, ratio = poll_analysis(
-        "id_123", "fake_key", timeout=30, rate_limiter=RateLimiter(requests_per_minute=0.0)
-    )
-    assert found is True
-    assert ratio == "50/50 Clean"
-    assert sleeps == [5.0]
+        # Disabled limiter enforces minimum 5.0s wait
+        found, stats, ratio = poll_analysis(
+            "id_123", "fake_key", timeout=30, rate_limiter=RateLimiter(requests_per_minute=0.0)
+        )
+        assert found is True
+        assert ratio == "50/50 Clean"
+        assert sleeps == [5.0]
 
-    # 2 req/min => min_interval 30.0s > 5.0s
-    sleeps.clear()
-    found, stats, ratio = poll_analysis(
-        "id_123", "fake_key", timeout=60, rate_limiter=RateLimiter(requests_per_minute=2.0)
-    )
-    assert found is True
-    assert ratio == "10/10 Clean"
-    assert sleeps == [30.0]
+        # 2 req/min => min_interval 30.0s > 5.0s
+        sleeps.clear()
+        found, stats, ratio = poll_analysis(
+            "id_123", "fake_key", timeout=60, rate_limiter=RateLimiter(requests_per_minute=2.0)
+        )
+        assert found is True
+        assert ratio == "10/10 Clean"
+        assert sleeps == [30.0]
 
 
 def test_poll_analysis_timeout_and_non_positive(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -332,27 +290,32 @@ def test_poll_analysis_timeout_and_non_positive(monkeypatch: pytest.MonkeyPatch)
 
     monkeypatch.setattr("time.time", _fake_time)
     monkeypatch.setattr("time.sleep", _fake_sleep)
-    _install_vt_http(
-        monkeypatch,
-        [_FakeHTTPResponse(200, {"data": {"attributes": {"status": "queued"}}}) for _ in range(5)],
+
+    transport = FakeHTTPTransport().add_sequence(
+        "virustotal.com/api/v3/analyses/",
+        [
+            FakeHTTPResponse(200, json_data={"data": {"attributes": {"status": "queued"}}})
+            for _ in range(5)
+        ],
     )
 
-    found, stats, ratio = poll_analysis(
-        "id_123", "fake_key", timeout=12, rate_limiter=RateLimiter(requests_per_minute=0.0)
-    )
-    assert found is False
-    assert stats is None
-    assert ratio is None
-    assert len(sleeps) >= 2
-    assert all(s >= 5.0 for s in sleeps)
-
-    for bad_timeout in (0, -10):
-        f_bad, s_bad, r_bad = poll_analysis(
-            "id_123",
-            "fake_key",
-            timeout=bad_timeout,
-            rate_limiter=RateLimiter(requests_per_minute=4.0),
+    with transport.patch_urlopen(monkeypatch):
+        found, stats, ratio = poll_analysis(
+            "id_123", "fake_key", timeout=12, rate_limiter=RateLimiter(requests_per_minute=0.0)
         )
-        assert f_bad is False
-        assert s_bad is None
-        assert r_bad is None
+        assert found is False
+        assert stats is None
+        assert ratio is None
+        assert len(sleeps) >= 2
+        assert all(s >= 5.0 for s in sleeps)
+
+        for bad_timeout in (0, -10):
+            f_bad, s_bad, r_bad = poll_analysis(
+                "id_123",
+                "fake_key",
+                timeout=bad_timeout,
+                rate_limiter=RateLimiter(requests_per_minute=4.0),
+            )
+            assert f_bad is False
+            assert s_bad is None
+            assert r_bad is None

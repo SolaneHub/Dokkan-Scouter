@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-import requests
-from tests.harness.fake_dokkandb import FakeDokkanDBClient, FakeHTTPResponse
+from tests.harness.fake_http import FakeHTTPResponse, FakeHTTPTransport
 
 from dokkan_scouter.ai.catalogs.support_catalog import (
     get_recommended_support_items,
@@ -35,6 +34,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     import pytest
+    from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
 
 class TestDokkanAI:
@@ -565,18 +565,17 @@ class TestDokkanAI:
             {"id": 600104, "name": "Stun Immunity", "description": "Immune to stun"},
         ]
 
-        def fake_http_get(url: str, *_args: Any, **_kwargs: Any) -> FakeHTTPResponse:
-            if "cards-by-ids" in str(url):
-                return FakeHTTPResponse(mock_cards)
-            if "enemy-skills-by-ids" in str(url):
-                return FakeHTTPResponse(mock_skills)
-            return FakeHTTPResponse([])
+        transport = (
+            FakeHTTPTransport(default=FakeHTTPResponse(200, json_data=[]))
+            .add_route("cards-by-ids", FakeHTTPResponse(200, json_data=mock_cards))
+            .add_route("enemy-skills-by-ids", FakeHTTPResponse(200, json_data=mock_skills))
+        )
 
-        monkeypatch.setattr(requests, "get", fake_http_get)
         (tmp_path / "dokkandb_stage_stats_17750035_glb.json").write_text(
             json.dumps(mock_stage_stats), encoding="utf-8"
         )
-        boss_info = client.get_stage_boss_info(1775, 17750035, force_refresh=False)
+        with transport.patch_requests(monkeypatch):
+            boss_info = client.get_stage_boss_info(1775, 17750035, force_refresh=False)
         assert boss_info is not None
         assert boss_info["stage_name"] == "Vs. Gohan"
         assert len(boss_info["phases"]) == 1

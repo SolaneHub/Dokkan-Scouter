@@ -1,10 +1,5 @@
 from __future__ import annotations
 
-import json
-import os
-import statistics
-import subprocess
-import time
 from typing import TYPE_CHECKING
 
 import cv2
@@ -25,11 +20,8 @@ from dokkan_scouter.automation.tasks.base_task import BaseTask
 from dokkan_scouter.automation.tasks.stage_farm import StageFarmTask
 from dokkan_scouter.automation.vision import SHARED_OCR_CACHE, Vision
 from dokkan_scouter.automation.vision.game_state import GameState, StateDetector
-from dokkan_scouter.core.system_tools import AppPaths
-from dokkan_scouter.integrations.adb_client import ADBClient
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
 
@@ -95,32 +87,20 @@ class TestVisionPyramidDownscaling:
         assert state2 == GameState.BATTLE_SCREEN
         assert "auto_button" in meta2
 
-    def test_pyramid_find_template_latency_under_35ms(self) -> None:
+    def test_pyramid_find_template_detection(self) -> None:
         screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
         tmpl = np.zeros((80, 80, 3), dtype=np.uint8)
         cv2.circle(tmpl, (40, 40), 30, (200, 200, 50), -1)
         screen[1800:1880, 700:780] = tmpl
 
         vision = Vision(template_loader=lambda _name: tmpl)
+        match = vision.find_template(screen, "button_start")
 
-        # Warm up
-        _ = vision.find_template(screen, "button_start")
-
-        samples_ms: list[float] = []
-        match = None
-        for _ in range(5):
-            t0 = time.perf_counter()
-            match = vision.find_template(screen, "button_start")
-            t1 = time.perf_counter()
-            samples_ms.append((t1 - t0) * 1000.0)
-
-        median_ms = statistics.median(samples_ms)
-        budget_ms = 75.0 if os.environ.get("CI") else 35.0
         assert match is not None
-        assert median_ms < budget_ms, (
-            f"Pyramid template matching median latency too high: {median_ms:.2f}ms "
-            f"(budget {budget_ms:.1f}ms, samples={[round(s, 2) for s in samples_ms]})"
-        )
+        x, y, score = match
+        assert 700 <= x <= 780
+        assert 1800 <= y <= 1880
+        assert score >= 0.8
 
 
 class TestFarmingBoostAndFriendReset:
@@ -554,313 +534,6 @@ class TestAutoControlHardening:
             assert len(fake_adb.tap_history) == 2
 
 
-class TestADBWirelessDiscovery:
-    """Verifies automatic Wi-Fi Wireless Debugging discovery without USB."""
-
-    @pytest.fixture
-    def isolated_app_dir(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-        monkeypatch.setattr(AppPaths, "get_base_dir", lambda: str(tmp_path))
-        return tmp_path
-
-    @pytest.fixture
-    def adb_subprocess(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> Callable[[Callable[[list[str], str | None], str]], None]:
-        """Stubs subprocess.run at the ADB OS boundary, passing (adb_args, serial) to handler."""
-
-        def _register(handler: Callable[[list[str], str | None], str]) -> None:
-            def fake_subprocess_run(
-                cmd: list[str], **_kwargs: object
-            ) -> subprocess.CompletedProcess[str]:
-                if len(cmd) >= 3 and cmd[1] == "-s":
-                    serial: str | None = cmd[2]
-                    args = cmd[3:]
-                else:
-                    serial = None
-                    args = cmd[1:]
-                stdout = handler(args, serial)
-                return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
-
-            monkeypatch.setattr(subprocess, "run", fake_subprocess_run)
-
-        return _register
-
-    def test_build_cmd_skips_serial_for_global_commands(self) -> None:
-        client = ADBClient(serial="192.168.1.169:5555", adb_path="adb")
-        adb = client.adb_path
-        assert client.build_cmd(["devices", "-l"]) == [adb, "devices", "-l"]
-        assert client.build_cmd(["connect", "192.168.1.169:46879"]) == [
-            adb,
-            "connect",
-            "192.168.1.169:46879",
-        ]
-        assert client.build_cmd(["mdns", "services"]) == [adb, "mdns", "services"]
-        assert client.build_cmd(["shell", "wm", "size"]) == [
-            adb,
-            "-s",
-            "192.168.1.169:5555",
-            "shell",
-            "wm",
-            "size",
-        ]
-
-    def test_parse_mdns_services_output(self) -> None:
-        raw = (
-            "List of discovered mdns services\n"
-            "adb-RZCTB0ETG9L-M36txo\t_adb-tls-connect._tcp.\t192.168.1.169:46879\n"
-            "adb-OTHER-123\t_adb-tls-pairing._tcp.\t192.168.1.169:33055\n"
-        )
-        assert ADBClient.parse_mdns_services_output(raw) == ["192.168.1.169:46879"]
-
-    def test_auto_connect_discovers_wifi_phone_and_prefers_over_emulator(
-        self,
-        isolated_app_dir: Path,
-        adb_subprocess: Callable[[Callable[[list[str], str | None], str]], None],
-    ) -> None:
-        _ = isolated_app_dir
-        client = ADBClient(adb_path="adb")
-        mdns_out = "adb-RZCTB0ETG9L-M36txo\t_adb-tls-connect._tcp.\t192.168.1.169:46879\n"
-        connected_wifi = False
-
-        def handle(args: list[str], _serial: str | None) -> str:
-            nonlocal connected_wifi
-            if args == ["devices", "-l"]:
-                if not connected_wifi:
-                    return (
-                        "List of devices attached\n"
-                        "127.0.0.1:5555 device product:sdk model:Emulator\n"
-                    )
-                return (
-                    "List of devices attached\n"
-                    "127.0.0.1:5555 device product:sdk model:Emulator\n"
-                    "192.168.1.169:46879 device product:a53x model:SM_A536B\n"
-                )
-            if args == ["mdns", "services"]:
-                return mdns_out
-            if args == ["connect", "192.168.1.169:46879"]:
-                connected_wifi = True
-                return "connected to 192.168.1.169:46879"
-            if args == ["shell", "wm", "size"]:
-                return "Physical size: 1080x2400"
-            return ""
-
-        adb_subprocess(handle)
-        serial = client.auto_connect()
-        assert serial == "192.168.1.169:46879"
-        assert client.get_screen_size() == (1080, 2400)
-
-    def test_pair_wireless_pairs_and_connects(
-        self,
-        isolated_app_dir: Path,
-        adb_subprocess: Callable[[Callable[[list[str], str | None], str]], None],
-    ) -> None:
-        _ = isolated_app_dir
-        client = ADBClient(adb_path="adb")
-        seen_cmds: list[list[str]] = []
-
-        def handle(args: list[str], _serial: str | None) -> str:
-            seen_cmds.append(args)
-            if args == ["pair", "192.168.1.169:33055", "599596"]:
-                return "Successfully paired to 192.168.1.169:33055"
-            if args == ["mdns", "services"]:
-                return "adb-RZCTB0ETG9L-M36txo\t_adb-tls-connect._tcp.\t192.168.1.169:46879\n"
-            if args == ["connect", "192.168.1.169:46879"]:
-                return "connected to 192.168.1.169:46879"
-            return ""
-
-        adb_subprocess(handle)
-        out = client.pair_wireless("192.168.1.169:33055", "599596")
-        assert "Successfully paired" in out
-        assert ["pair", "192.168.1.169:33055", "599596"] in seen_cmds
-        assert ["connect", "192.168.1.169:46879"] in seen_cmds
-
-    def test_auto_connect_matches_rebooted_phone_by_device_id_when_ip_port_changes(
-        self,
-        isolated_app_dir: Path,
-        adb_subprocess: Callable[[Callable[[list[str], str | None], str]], None],
-    ) -> None:
-        cache_path = isolated_app_dir / "wireless_devices.json"
-        cache_path.write_text(
-            json.dumps(
-                [
-                    {
-                        "ip": "192.168.1.169",
-                        "port": 46879,
-                        "serial": "192.168.1.169:46879",
-                        "device_id": "RZCTB0ETG9L",
-                        "ts": 1000,
-                    }
-                ]
-            ),
-            encoding="utf-8",
-        )
-
-        client = ADBClient(serial="192.168.1.169:46879", adb_path="adb")
-
-        def handle(args: list[str], serial: str | None) -> str:
-            if args == ["devices", "-l"]:
-                return (
-                    "List of devices attached\n"
-                    "192.168.1.201:39001 device product:other model:Pixel\n"
-                    "192.168.1.205:41234 device product:a53x model:SM_A536B\n"
-                )
-            if args == ["shell", "getprop", "ro.serialno"]:
-                return "OTHER123" if serial == "192.168.1.201:39001" else "RZCTB0ETG9L"
-            if args == ["shell", "wm", "size"]:
-                return "Physical size: 1080x2400"
-            return ""
-
-        adb_subprocess(handle)
-        chosen = client.auto_connect()
-        assert chosen == "192.168.1.205:41234"
-        assert client.device_id == "RZCTB0ETG9L"
-        cache = json.loads(cache_path.read_text(encoding="utf-8"))
-        assert len(cache) == 1
-        assert cache[0]["ip"] == "192.168.1.205"
-        assert cache[0]["port"] == 41234
-        assert cache[0]["device_id"] == "RZCTB0ETG9L"
-
-    def test_list_devices_disconnects_stale_offline_wireless(
-        self,
-        isolated_app_dir: Path,
-        adb_subprocess: Callable[[Callable[[list[str], str | None], str]], None],
-    ) -> None:
-        _ = isolated_app_dir
-        client = ADBClient(adb_path="adb")
-        disconnected: list[str] = []
-        reconnected = False
-
-        def handle(args: list[str], _serial: str | None) -> str:
-            nonlocal reconnected
-            if args == ["devices", "-l"]:
-                if not reconnected:
-                    return "List of devices attached\n192.168.1.169:46879 offline transport_id:1\n"
-                return (
-                    "List of devices attached\n"
-                    "192.168.1.169:49999 device product:a53x model:SM_A536B\n"
-                )
-            if args[0] == "disconnect":
-                disconnected.append(args[1])
-                return f"disconnected {args[1]}"
-            if args == ["mdns", "services"]:
-                return "adb-RZCTB0ETG9L-M36txo\t_adb-tls-connect._tcp.\t192.168.1.169:49999\n"
-            if args == ["connect", "192.168.1.169:49999"]:
-                reconnected = True
-                return "connected to 192.168.1.169:49999"
-            return ""
-
-        adb_subprocess(handle)
-        devices = client.list_devices(discover_wireless=True)
-        assert disconnected == ["192.168.1.169:46879"]
-        assert [d["serial"] for d in devices] == ["192.168.1.169:49999"]
-
-    def test_run_cmd_hot_reconnects_when_wireless_device_reboots(
-        self,
-        isolated_app_dir: Path,
-        adb_subprocess: Callable[[Callable[[list[str], str | None], str]], None],
-    ) -> None:
-        _ = isolated_app_dir
-        client = ADBClient(serial="192.168.1.169:46879", adb_path="adb")
-        client.device_id = "RZCTB0ETG9L"
-        reconnected = False
-
-        def handle(args: list[str], serial: str | None) -> str:
-            nonlocal reconnected
-            if serial == "192.168.1.169:46879":
-                raise subprocess.CalledProcessError(
-                    1, ["adb", "-s", serial, *args], stderr=f"error: device '{serial}' not found"
-                )
-            if args == ["disconnect", "192.168.1.169:46879"]:
-                return "disconnected\n"
-            if args == ["mdns", "services"]:
-                return "adb-RZCTB0ETG9L-M36txo\t_adb-tls-connect._tcp.\t192.168.1.169:49999\n"
-            if args == ["connect", "192.168.1.169:49999"]:
-                reconnected = True
-                return "connected to 192.168.1.169:49999\n"
-            if args == ["devices", "-l"]:
-                return (
-                    "List of devices attached\n"
-                    "192.168.1.169:49999 device product:a53x model:SM_A536B\n"
-                    if reconnected
-                    else "List of devices attached\n"
-                )
-            if serial == "192.168.1.169:49999":
-                if args[-2:] == ["getprop", "ro.serialno"]:
-                    return "RZCTB0ETG9L\n"
-                if args[-2:] == ["wm", "size"]:
-                    return "Physical size: 1080x2400\n"
-            return ""
-
-        adb_subprocess(handle)
-        out = client.run_cmd(["shell", "wm", "size"])
-        assert out == "Physical size: 1080x2400"
-        assert client.serial == "192.168.1.169:49999"
-
-    def test_pair_wireless_qr_discovery(
-        self,
-        isolated_app_dir: Path,
-        adb_subprocess: Callable[[Callable[[list[str], str | None], str]], None],
-    ) -> None:
-        _ = isolated_app_dir
-        svc, pwd, payload = ADBClient.build_wireless_qr_payload("ADB_WIFI_test123", "secretpw")
-        assert payload == "WIFI:T:ADB;S:ADB_WIFI_test123;P:secretpw;;"
-        assert len(ADBClient.render_qr_terminal(payload).splitlines()) > 5
-
-        client = ADBClient(adb_path="adb")
-        seen_pairs: list[tuple[str, str]] = []
-
-        def handle(args: list[str], _serial: str | None) -> str:
-            if args == ["mdns", "services"]:
-                return (
-                    "adb-RZCTB0ETG9L-123\t_adb-tls-pairing._tcp.\t192.168.1.169:33055\n"
-                    "ADB_WIFI_test123\t_adb-tls-pairing._tcp.\t192.168.1.169:37777\n"
-                )
-            if args[0] == "pair":
-                seen_pairs.append((args[1], args[2]))
-                return f"Successfully paired to {args[1]}"
-            return ""
-
-        adb_subprocess(handle)
-        out_qr = client.pair_wireless_qr(svc, pwd, timeout_s=2.0, poll_interval_s=0.05)
-        assert "Successfully paired" in out_qr
-        assert seen_pairs == [("192.168.1.169:37777", "secretpw")]
-
-    def test_enable_wifi_from_usb(
-        self,
-        isolated_app_dir: Path,
-        adb_subprocess: Callable[[Callable[[list[str], str | None], str]], None],
-    ) -> None:
-        _ = isolated_app_dir
-        client = ADBClient(adb_path="adb")
-        wifi_connected = False
-
-        def handle(args: list[str], _serial: str | None) -> str:
-            nonlocal wifi_connected
-            if args == ["devices", "-l"]:
-                base = "List of devices attached\nRZCTB0ETG9L device product:a53x model:SM_A536B\n"
-                if wifi_connected:
-                    base += "192.168.1.169:5555 device product:a53x model:SM_A536B\n"
-                return base
-            if args == ["shell", "ip", "-f", "inet", "addr", "show", "wlan0"]:
-                return "26: wlan0: <BROADCAST,MULTICAST,UP>\n    inet 192.168.1.169/24 brd 192.168.1.255 scope global wlan0\n"
-            if args == ["tcpip", "5555"]:
-                return "restarting in TCP mode port: 5555"
-            if args == ["connect", "192.168.1.169:5555"]:
-                wifi_connected = True
-                return "connected to 192.168.1.169:5555"
-            if args == ["shell", "getprop", "ro.serialno"]:
-                return "RZCTB0ETG9L"
-            if args == ["shell", "wm", "size"]:
-                return "Physical size: 1080x2400"
-            return ""
-
-        adb_subprocess(handle)
-        with VirtualClock():
-            serial = client.enable_wifi_from_usb()
-        assert serial == "192.168.1.169:5555"
-        assert client.serial == "192.168.1.169:5555"
-
-
 class TestVisionAndCacheFastPaths:
     """Verifies auto-control no-op guards, StateDetector fast paths, and OCR/DokkanDB cache."""
 
@@ -916,6 +589,7 @@ class TestVisionAndCacheFastPaths:
     def test_shared_ocr_single_instance_and_dokkandb_cache_fallback(
         self,
         tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
         mock_dokkandb_requests: None,
     ) -> None:
         _ = mock_dokkandb_requests
@@ -942,8 +616,78 @@ class TestVisionAndCacheFastPaths:
         assert any("chamber of spirit and time" in (ev.get("name") or "").lower() for ev in events)
         assert any("turtle school" in (ev.get("name") or "").lower() for ev in events)
 
-        from unittest.mock import patch
+        from tests.harness.fake_http import FakeHTTPTransport
 
-        with patch("requests.get", side_effect=requests.RequestException("simulated offline")):
+        offline = FakeHTTPTransport(default=requests.RequestException("simulated offline"))
+        with offline.patch_requests(monkeypatch):
             assert client.get_events(region="glb")
             assert client.get_events(region="glb", force_refresh=True)
+
+    def test_check_and_swap_never_double_taps_confirm(self, shared_vision: Vision) -> None:
+        fake_adb = FakeADBClient()
+        vision = FakeVision(fallback=shared_vision)
+        task = StageFarmTask(
+            adb=fake_adb,
+            vision=vision,
+            config={"link_leveling": {"protected_slots": []}},
+            auto_swap_links=True,
+        )
+        task.box_filter_initialized = True
+
+        # Even if TEAM_EDIT stays bright/visible while Dokkan processes the transition,
+        # check_and_swap_team_via_filter must tap Confirm exactly ONCE.
+        bright = np.full((2400, 1080, 3), 58, dtype=np.uint8).view(FastSyntheticFrame)
+        bright.state = GameState.TEAM_EDIT
+        bright.meta_lookup = {
+            "button_confirm_formation": (947, 1925, 0.99),
+            **{f"badge_team_slot_{slot}": (100 + slot * 120, 500, 0.99) for slot in range(1, 7)},
+        }
+        fake_adb.set_current_frame(bright)
+        with VirtualClock():
+            swapped = task.check_and_swap_team_via_filter(1080, 2400, {}, screen=bright)
+        assert swapped is False
+        assert len(fake_adb.tap_history) == 1
+        assert (fake_adb.tap_history[0]["x"], fake_adb.tap_history[0]["y"]) == (947, 1925)
+
+    def test_boost_zero_charges_without_popup_and_team_confirm_log(
+        self, shared_vision: Vision
+    ) -> None:
+        logs: list[str] = []
+        fake_adb = FakeADBClient()
+        task = BaseTask(adb=fake_adb, vision=shared_vision, config={}, on_status=logs.append)
+        task.use_boost = True
+
+        # TEAM_CONFIRM without boost button must not log "Boost already active."
+        empty_confirm = np.zeros((2400, 1080, 3), dtype=np.uint8)
+        task.handle_boost_toggle(empty_confirm, 1080, 2400, {"start_button": (840, 2065)})
+        assert not any("Boost already active." in line for line in logs)
+
+        # Attempt Again modal with BOOST OFF + grey empty 0/3 bars stays OFF after tap
+        modal = np.zeros((2400, 1080, 3), dtype=np.uint8)
+        paste_template_on_canvas(modal, "button_boost_off", 689, 1308, vision=shared_vision)
+        paste_template_on_canvas(modal, "button_ok", 776, 1671, vision=shared_vision)
+        paste_template_on_canvas(modal, "button_cancel", 304, 1671, vision=shared_vision)
+        # Paint monochrome grey boost bars (HSV saturation = 0)
+        modal[1288:1314, 349:586] = (80, 80, 80)
+        fake_adb.set_current_frame(modal)
+
+        meta = {"boost_off": (689, 1308), "ok_button": (776, 1671), "cancel_button": (304, 1671)}
+        task.handle_boost_toggle(modal, 1080, 2400, meta)
+        assert task.use_boost is False
+        assert any("0/3" in line for line in logs)
+
+    def test_state_detector_filter_modal_via_released_selected(self, shared_vision: Vision) -> None:
+        allowed = {"btn_released_selected", "button_ok"}
+        vision = Vision(
+            template_loader=lambda name: (
+                shared_vision.load_template(name) if name in allowed else None
+            )
+        )
+        detector = StateDetector(vision)
+        canvas = np.zeros((2400, 1080, 3), dtype=np.uint8)
+        paste_template_on_canvas(canvas, "btn_released_selected", 498, 1013, vision=vision)
+        paste_template_on_canvas(canvas, "button_ok", 542, 2023, vision=vision)
+
+        state, meta = detector.detect(canvas)
+        assert state == GameState.FILTER_MODAL
+        assert "filter_ok_button" in meta

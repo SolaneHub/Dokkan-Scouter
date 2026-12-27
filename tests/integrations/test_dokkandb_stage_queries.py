@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import requests
+from tests.harness.fake_http import FakeHTTPResponse, FakeHTTPTransport
 
 from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 from dokkan_scouter.integrations.dokkandb.stage_queries import (
@@ -15,42 +16,7 @@ from dokkan_scouter.integrations.dokkandb.stage_queries import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
-
-
-class _StubResponse:
-    """In-memory requests.Response double for DokkanDB transport tests."""
-
-    def __init__(self, status_code: int, payload: Any) -> None:
-        self.status_code = status_code
-        self._payload = payload
-        self.headers: dict[str, str] = {}
-
-    def raise_for_status(self) -> None:
-        if self.status_code >= 400:
-            raise requests.HTTPError(f"HTTP {self.status_code}")
-
-    def json(self) -> Any:
-        if isinstance(self._payload, Exception):
-            raise self._payload
-        return self._payload
-
-
-def _install_transport(
-    monkeypatch: pytest.MonkeyPatch,
-    router: Callable[[str], tuple[int, Any]],
-) -> list[str]:
-    calls: list[str] = []
-
-    def fake_get(url: str, *args: Any, **kwargs: Any) -> _StubResponse:
-        _ = (args, kwargs)
-        calls.append(url)
-        status, payload = router(url)
-        return _StubResponse(status, payload)
-
-    monkeypatch.setattr(requests, "get", fake_get)
-    return calls
 
 
 class TestParseStageBattles:
@@ -119,24 +85,30 @@ class TestFetchStageBossInfo:
             ]
         }
 
-        def router(url: str) -> tuple[int, Any]:
-            if "event-stats?code=50&code2=501" in url:
-                return (
+        transport = (
+            FakeHTTPTransport(default=FakeHTTPResponse(404, json_data=[]))
+            .add_route(
+                "event-stats?code=50&code2=501",
+                FakeHTTPResponse(
                     200,
-                    [
+                    json_data=[
                         {
                             "id": 501,
                             "name": "Stage 1: Ultimate Clash",
                             "enemy_info": json.dumps(enemy_info),
                         }
                     ],
-                )
-            if "cards-by-ids" in url:
-                return (200, [{"id": 1001, "name": "Broly", "element": 23}])
-            if "card?code=1001" in url:
-                return (
+                ),
+            )
+            .add_route(
+                "cards-by-ids",
+                FakeHTTPResponse(200, json_data=[{"id": 1001, "name": "Broly", "element": 23}]),
+            )
+            .add_route(
+                "card?code=1001",
+                FakeHTTPResponse(
                     200,
-                    [
+                    json_data=[
                         {
                             "id": 1001,
                             "name": "Broly",
@@ -146,35 +118,44 @@ class TestFetchStageBossInfo:
                             "special_increase_rates": [300],
                         }
                     ],
-                )
-            if "enemy-skills-by-ids" in url:
-                return (
+                ),
+            )
+            .add_route(
+                "enemy-skills-by-ids",
+                FakeHTTPResponse(
                     200,
-                    [
+                    json_data=[
                         {
                             "id": 701,
                             "name": "Damage Reduction",
                             "description": "Reduces damage received by 50%",
                         }
                     ],
-                )
-            if "enemy-ai-conditions-by-ai-types?ai_types=10" in url:
-                return (
+                ),
+            )
+            .add_route(
+                "enemy-ai-conditions-by-ai-types?ai_types=10",
+                FakeHTTPResponse(
                     200,
-                    [
+                    json_data=[
                         {"ai_type": 10, "action_type": "attack", "next_ai_type": 20},
                         {"ai_type": None, "action_type": "skip"},
                         {"ai_type": 10, "action_type": "super", "next_ai_type": "not_an_int"},
                     ],
-                )
-            if "enemy-ai-conditions-by-ai-types?ai_types=20" in url:
-                return (200, [{"ai_type": 20, "action_type": "super", "next_ai_type": 10}])
-            return (404, [])
+                ),
+            )
+            .add_route(
+                "enemy-ai-conditions-by-ai-types?ai_types=20",
+                FakeHTTPResponse(
+                    200, json_data=[{"ai_type": 20, "action_type": "super", "next_ai_type": 10}]
+                ),
+            )
+        )
 
-        calls = _install_transport(monkeypatch, router)
         client = DokkanDBClient(cache_dir=str(tmp_path), cache_ttl_seconds=60)
+        with transport.patch_requests(monkeypatch):
+            summary = fetch_stage_boss_info(client, event_id=50, stage_id=501, region="glb")
 
-        summary = fetch_stage_boss_info(client, event_id=50, stage_id=501, region="glb")
         assert summary is not None
         assert summary["event_id"] == 50
         assert summary["stage_id"] == 501
@@ -182,7 +163,7 @@ class TestFetchStageBossInfo:
         assert summary["phases"][0]["element_name"] == "Extreme STR"
         assert summary["phases"][0]["bosses"][0]["name"] == "Broly"
         assert summary["phases"][0]["bosses"][0]["categories"] == ["Movie Bosses"]
-        assert any("ai_types=20" in c for c in calls)
+        assert any("ai_types=20" in url for url in transport.urls)
 
     @pytest.mark.parametrize(
         "stage_payload",
@@ -200,31 +181,32 @@ class TestFetchStageBossInfo:
         monkeypatch: pytest.MonkeyPatch,
         stage_payload: list[Any],
     ) -> None:
-        _install_transport(monkeypatch, lambda _url: (200, stage_payload))
+        transport = FakeHTTPTransport(default=FakeHTTPResponse(200, json_data=stage_payload))
         client = DokkanDBClient(cache_dir=str(tmp_path), cache_ttl_seconds=60)
 
-        assert fetch_stage_boss_info(client, event_id=50, stage_id=501) is None
+        with transport.patch_requests(monkeypatch):
+            assert fetch_stage_boss_info(client, event_id=50, stage_id=501) is None
 
     def test_returns_none_on_http_error(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _install_transport(monkeypatch, lambda _url: (500, {"error": "server down"}))
+        transport = FakeHTTPTransport(
+            default=FakeHTTPResponse(500, json_data={"error": "server down"})
+        )
         client = DokkanDBClient(cache_dir=str(tmp_path), cache_ttl_seconds=60)
 
-        assert fetch_stage_boss_info(client, event_id=50, stage_id=501) is None
+        with transport.patch_requests(monkeypatch):
+            assert fetch_stage_boss_info(client, event_id=50, stage_id=501) is None
 
     def test_enrich_boss_cards_resilient_to_transport_errors(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        def failing_get(*args: Any, **kwargs: Any) -> Any:
-            _ = (args, kwargs)
-            raise requests.RequestException("network timeout")
-
-        monkeypatch.setattr(requests, "get", failing_get)
+        transport = FakeHTTPTransport(default=requests.RequestException("network timeout"))
         client = DokkanDBClient(cache_dir=str(tmp_path), cache_ttl_seconds=60)
         cards_map: dict[Any, dict[str, Any]] = {1001: {"id": 1001, "name": "Goku"}}
 
-        enrich_boss_cards(client, {1001, 9999}, cards_map, region="glb")
+        with transport.patch_requests(monkeypatch):
+            enrich_boss_cards(client, {1001, 9999}, cards_map, region="glb")
         assert cards_map[1001]["name"] == "Goku"
 
 
@@ -234,13 +216,19 @@ class TestFetchChallengeMissions:
     def test_resolves_missions_from_event_name_and_filters_stage(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        def router(url: str) -> tuple[int, Any]:
-            if "events-all" in url:
-                return (200, [{"id": 77, "name": "Ultimate Red Zone [Movie Edition]"}])
-            if "event-details?code=77" in url:
-                return (
+        transport = (
+            FakeHTTPTransport(default=FakeHTTPResponse(404, json_data=[]))
+            .add_route(
+                "events-all",
+                FakeHTTPResponse(
+                    200, json_data=[{"id": 77, "name": "Ultimate Red Zone [Movie Edition]"}]
+                ),
+            )
+            .add_route(
+                "event-details?code=77",
+                FakeHTTPResponse(
                     200,
-                    [
+                    json_data=[
                         {
                             "id": 77,
                             "mission_categories": [
@@ -261,29 +249,33 @@ class TestFetchChallengeMissions:
                             ],
                         }
                     ],
-                )
-            return (404, [])
-
-        _install_transport(monkeypatch, router)
+                ),
+            )
+        )
         client = DokkanDBClient(cache_dir=str(tmp_path), cache_ttl_seconds=60)
 
-        missions = fetch_challenge_missions(client, "Ultimate Red Zone", stage_num=2)
-        assert [m["id"] for m in missions] == [1]
+        with transport.patch_requests(monkeypatch):
+            missions = fetch_challenge_missions(client, "Ultimate Red Zone", stage_num=2)
+            # Integer event_name is treated directly as event_id
+            missions_int = fetch_challenge_missions(client, 77, stage_num=3)
 
-        # Integer event_name is treated directly as event_id
-        missions_int = fetch_challenge_missions(client, 77, stage_num=3)
+        assert [m["id"] for m in missions] == [1]
         assert [m["id"] for m in missions_int] == [2]
 
     def test_falls_back_to_challenge_catalog_and_deduplicates(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        def router(url: str) -> tuple[int, Any]:
-            if "events-all" in url:
-                return (500, {"error": "unavailable"})
-            if "missions-catalog-filtered?p_category=3" in url:
-                return (
+        transport = (
+            FakeHTTPTransport(default=FakeHTTPResponse(404, json_data=[]))
+            .add_route(
+                "events-all",
+                FakeHTTPResponse(500, json_data={"error": "unavailable"}),
+            )
+            .add_route(
+                "missions-catalog-filtered?p_category=3",
+                FakeHTTPResponse(
                     200,
-                    [
+                    json_data=[
                         {
                             "missions": [
                                 {
@@ -305,19 +297,20 @@ class TestFetchChallengeMissions:
                         },
                         "malformed-non-dict-group",
                     ],
-                )
-            return (404, [])
-
-        _install_transport(monkeypatch, router)
+                ),
+            )
+        )
         client = DokkanDBClient(cache_dir=str(tmp_path), cache_ttl_seconds=60)
 
-        missions = fetch_challenge_missions(client, "RE Red Zone [Movie Edition]", stage_num=1)
+        with transport.patch_requests(monkeypatch):
+            missions = fetch_challenge_missions(client, "RE Red Zone [Movie Edition]", stage_num=1)
         assert [m["id"] for m in missions] == [10]
 
     def test_returns_empty_list_when_catalog_is_empty(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _install_transport(monkeypatch, lambda _url: (200, []))
+        transport = FakeHTTPTransport(default=FakeHTTPResponse(200, json_data=[]))
         client = DokkanDBClient(cache_dir=str(tmp_path), cache_ttl_seconds=60)
 
-        assert fetch_challenge_missions(client, "Unknown Event") == []
+        with transport.patch_requests(monkeypatch):
+            assert fetch_challenge_missions(client, "Unknown Event") == []

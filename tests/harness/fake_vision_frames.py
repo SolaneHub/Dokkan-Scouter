@@ -359,11 +359,15 @@ def create_synthetic_team_confirm_frame(
     height: int = 2400,
     vision: Any = None,
 ) -> np.ndarray:
-    """Creates a synthetic Team Confirmation screen (button_start and button_team_formation)."""
+    """Creates a synthetic Team Confirmation screen (button_start, button_team_formation, button_friend_refresh)."""
     frame = np.zeros((height, width, 3), dtype=np.uint8)
     # Team formation button (ROI 0.30..0.55 H)
     fx, fy = int(width * 0.80), int(height * 0.49)
     paste_template_on_canvas(frame, "button_team_formation", fx, fy, vision=vision)
+
+    # Friend supporter refresh button (matches BaseTask.handle_team_confirm_friend_reset position)
+    rx, ry = int(width * 0.85), int(height * 0.585)
+    paste_template_on_canvas(frame, "button_friend_refresh", rx, ry, vision=vision)
 
     # Start button at bottom right (ROI 0.60..0.98 H)
     sx, sy = int(width * 0.75), int(height * 0.88)

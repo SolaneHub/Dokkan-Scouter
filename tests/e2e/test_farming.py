@@ -9,8 +9,12 @@ Covers:
 from __future__ import annotations
 
 import time
+from typing import TYPE_CHECKING
 
 import pytest
+
+if TYPE_CHECKING:
+    import numpy as np
 from tests.harness.fake_adb import FakeADBClient
 from tests.harness.fake_clock import VirtualClock
 from tests.harness.fake_vision_frames import (
@@ -32,10 +36,26 @@ from dokkan_scouter.automation.vision import Vision
 pytestmark = pytest.mark.slow
 
 
+def _make_e2e_vision() -> Vision:
+    """Creates a Vision instance for synthetic auto_active=False E2E flows.
+
+    Skips ``btn_auto_battle_on`` (never pasted in these scenarios) to avoid
+    repeated full-frame multi-scale misses on every StateDetector tick.
+    """
+    base = Vision()
+
+    def _loader(name: str) -> np.ndarray | None:
+        if name == "btn_auto_battle_on":
+            return None
+        return base.load_template(name)
+
+    return Vision(template_loader=_loader)
+
+
 def test_eza_farm_blackbox_progression_loop() -> None:
     """Verifies a full EZA climb cycle black-box without pixel assertions or internal spying."""
     adb = FakeADBClient(screen_size=(1080, 2400))
-    vision = Vision()
+    vision = _make_e2e_vision()
 
     f_eza_select_1 = create_synthetic_eza_select_frame(vision=vision)
     f_friend_select = create_synthetic_friend_select_frame(vision=vision)
@@ -136,7 +156,7 @@ def test_eza_farm_blackbox_progression_loop() -> None:
 def test_link_level_farm_blackbox_two_runs_with_deck_rebuild() -> None:
     """Verifies 2 full Link Leveling runs with team deck rebuild."""
     adb = FakeADBClient(screen_size=(1080, 2400), max_taps=100)
-    vision = Vision()
+    vision = _make_e2e_vision()
 
     f_quest_stage = create_synthetic_quest_stage_frame("area_39_3", vision=vision)
     f_difficulty = create_synthetic_difficulty_frame(vision=vision)
@@ -251,7 +271,7 @@ def test_link_level_farm_blackbox_two_runs_with_deck_rebuild() -> None:
 def test_stage_farm_blackbox_two_runs_target_reached() -> None:
     """Verifies 2 full stage farm runs black-box until reaching target runs limit."""
     adb = FakeADBClient(screen_size=(1080, 2400), max_taps=100)
-    vision = Vision()
+    vision = _make_e2e_vision()
 
     f_stage_select_1 = create_synthetic_difficulty_frame(vision=vision)
     f_friend_select_1 = create_synthetic_friend_select_frame(vision=vision)
@@ -353,7 +373,7 @@ def test_stage_farm_blackbox_two_runs_target_reached() -> None:
 def test_stage_farm_blackbox_stamina_depleted() -> None:
     """Verifies StageFarmTask stops cleanly when stamina depleted popup appears."""
     adb = FakeADBClient(screen_size=(1080, 2400), max_taps=100)
-    vision = Vision()
+    vision = _make_e2e_vision()
 
     f_stage_select = create_synthetic_difficulty_frame(vision=vision)
     f_stamina_empty = create_synthetic_stamina_empty_frame(vision=vision)

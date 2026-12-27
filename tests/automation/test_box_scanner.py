@@ -22,6 +22,7 @@ import numpy as np
 from tests.harness.fake_adb import FakeADBClient
 from tests.harness.fake_clock import VirtualClock
 from tests.harness.fake_dokkandb import FakeDokkanDBClient
+from tests.harness.fake_http import FakeHTTPResponse, FakeHTTPTransport
 from tests.harness.fake_vision_frames import create_synthetic_card_detail_frame
 from tests.harness.scenario_runner import FakeVision, FastSyntheticFrame
 
@@ -50,25 +51,6 @@ def _make_fast_frame(
     frame.state = GameState.UNKNOWN
     frame.meta_lookup = meta
     return frame
-
-
-class _FakeHTTPResponse:
-    def __init__(
-        self,
-        status_code: int,
-        payload: Any = None,
-        headers: dict[str, str] | None = None,
-    ) -> None:
-        self.status_code = status_code
-        self._payload = payload
-        self.headers = headers or {}
-
-    def json(self) -> Any:
-        return self._payload
-
-    def raise_for_status(self) -> None:
-        if self.status_code >= 400:
-            raise RuntimeError(f"HTTP {self.status_code}")
 
 
 class TestTitleNormalizationAndTextMatching:
@@ -374,29 +356,29 @@ class TestDokkanSyncerInMemory:
         syncer = DokkanSyncer(
             cache_dir=str(tmp_path), client=DokkanDBClient(cache_dir=str(tmp_path))
         )
-        call_count = 0
-
-        def mock_get(_url: str, **_kwargs: Any) -> _FakeHTTPResponse:
-            nonlocal call_count
-            call_count += 1
-            if call_count < 3:
-                return _FakeHTTPResponse(status_code=429, headers={"Retry-After": "0"})
-            return _FakeHTTPResponse(
-                status_code=200,
-                payload=[{"id": 5001, "name": "Recovered Goku", "element": 1}],
-            )
+        transport = FakeHTTPTransport().add_sequence(
+            "",
+            [
+                FakeHTTPResponse(status_code=429, headers={"Retry-After": "0"}),
+                FakeHTTPResponse(status_code=429, headers={"Retry-After": "0"}),
+                FakeHTTPResponse(
+                    status_code=200,
+                    json_data=[{"id": 5001, "name": "Recovered Goku", "element": 1}],
+                ),
+            ],
+        )
 
         with (
             patch(
                 "dokkan_scouter.integrations.dokkandb.client.requests.get",
-                side_effect=mock_get,
+                side_effect=transport.get,
             ),
             VirtualClock(),
         ):
             card = syncer.fetch_card_detail_sync(5001, force=True)
             assert card is not None
             assert card["id"] == 5001
-            assert call_count == 3
+            assert len(transport.requests) == 3
 
     def test_syncer_429_exhausted_falls_back_to_cache(self, tmp_path: Path) -> None:
         """Validates that if retries are exhausted on 429, it gracefully falls back to existing cache."""
@@ -409,13 +391,14 @@ class TestDokkanSyncerInMemory:
         with open(cache_file, "w", encoding="utf-8") as f:
             json.dump({"id": 5002, "name": "Cached Vegeta", "element": 2}, f)
 
-        def mock_get_429(_url: str, **_kwargs: Any) -> _FakeHTTPResponse:
-            return _FakeHTTPResponse(status_code=429, headers={"Retry-After": "0"})
+        transport = FakeHTTPTransport(
+            default=FakeHTTPResponse(status_code=429, headers={"Retry-After": "0"})
+        )
 
         with (
             patch(
                 "dokkan_scouter.integrations.dokkandb.client.requests.get",
-                side_effect=mock_get_429,
+                side_effect=transport.get,
             ),
             VirtualClock(),
         ):

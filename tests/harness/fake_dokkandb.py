@@ -8,6 +8,7 @@ from typing import Any, ClassVar
 
 import cv2
 import numpy as np
+from tests.harness.fake_http import FakeHTTPResponse
 
 from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
@@ -211,8 +212,50 @@ class FakeDokkanDBClient(DokkanDBClient):
         self.links = copy.deepcopy(self.SAMPLE_LINKS)
         self.catalog = copy.deepcopy(self.SAMPLE_CARDS_CATALOG)
 
+        # Seeded in-memory tables backing DokkanDBStatsProtocol
+        self._cards: dict[int, dict[str, Any]] = {}
+        self._stats: dict[int, dict[str, Any]] = {}
+        self._passives: dict[int, dict[str, Any]] = {}
+        self._links_lv10: dict[int, dict[str, Any]] = {}
+
         # Call counts / tracking
         self.calls_log: list[str] = []
+
+    def seed_card(self, card_id: int, card: dict[str, Any]) -> None:
+        """Seeds a full card payload returned by ``get_card``."""
+        self._cards[card_id] = copy.deepcopy(card)
+
+    def seed_stats(self, card_id: int, stats: dict[str, Any]) -> None:
+        """Seeds a HiPo stats payload returned by ``get_card_stats_with_hp``."""
+        self._stats[card_id] = copy.deepcopy(stats)
+
+    def seed_passive(self, card_id: int, passive: dict[str, Any]) -> None:
+        """Seeds a calculator passive payload returned by ``get_card_calculator_passive``."""
+        self._passives[card_id] = copy.deepcopy(passive)
+
+    def seed_link(self, link_id: int, link: dict[str, Any]) -> None:
+        """Seeds a Lv.10 link skill payload returned by ``get_link_skills_lv10``."""
+        self._links_lv10[link_id] = copy.deepcopy(link)
+
+    def register_card_bundle(
+        self,
+        card_id: int,
+        *,
+        card: dict[str, Any] | None = None,
+        stats: dict[str, Any] | None = None,
+        passive: dict[str, Any] | None = None,
+        links: dict[int, dict[str, Any]] | None = None,
+    ) -> None:
+        """Convenience helper to seed card metadata, stats, passive, and links in one call."""
+        if card is not None:
+            self.seed_card(card_id, card)
+        if stats is not None:
+            self.seed_stats(card_id, stats)
+        if passive is not None:
+            self.seed_passive(card_id, passive)
+        if links:
+            for link_id, link_payload in links.items():
+                self.seed_link(link_id, link_payload)
 
     def get_zbattles(
         self, region: str = "glb", active_only: bool = False, force_refresh: bool = False
@@ -437,8 +480,47 @@ class FakeDokkanDBClient(DokkanDBClient):
     ) -> dict[str, Any] | None:
         _ = (region, force_refresh, cache_only)
         self.calls_log.append(f"get_card_{card_id}")
+        if card_id in self._cards:
+            return copy.deepcopy(self._cards[card_id])
         card = next((c for c in self.catalog if c.get("id") == card_id), None)
         return copy.deepcopy(card) if card else None
+
+    def get_card_stats_with_hp(
+        self,
+        card_id: int,
+        region: str = "glb",
+        force_refresh: bool = False,
+        cache_only: bool = False,
+    ) -> dict[str, Any] | None:
+        _ = (region, force_refresh, cache_only)
+        self.calls_log.append(f"get_card_stats_with_hp_{card_id}")
+        stats = self._stats.get(card_id)
+        return copy.deepcopy(stats) if stats is not None else None
+
+    def get_card_calculator_passive(
+        self,
+        card_id: int,
+        region: str = "glb",
+        force_refresh: bool = False,
+        cache_only: bool = False,
+    ) -> dict[str, Any] | None:
+        _ = (region, force_refresh, cache_only)
+        self.calls_log.append(f"get_card_calculator_passive_{card_id}")
+        passive = self._passives.get(card_id)
+        return copy.deepcopy(passive) if passive is not None else None
+
+    def get_link_skills_lv10(
+        self,
+        link_ids: list[int],
+        region: str = "glb",
+        force_refresh: bool = False,
+        cache_only: bool = False,
+    ) -> dict[int, dict[str, Any]]:
+        _ = (region, force_refresh, cache_only)
+        self.calls_log.append("get_link_skills_lv10")
+        return {
+            lid: copy.deepcopy(self._links_lv10[lid]) for lid in link_ids if lid in self._links_lv10
+        }
 
     def search_cards(
         self, query: str, region: str = "glb", limit: int = 20
@@ -470,22 +552,6 @@ class FakeDokkanDBClient(DokkanDBClient):
         return []
 
 
-class FakeHTTPResponse:
-    """Simulated requests.Response object for in-memory HTTP mocking."""
-
-    def __init__(self, data: Any, status_code: int = 200, content: bytes = b"") -> None:
-        self._data = data
-        self.status_code = status_code
-        self.content = content or (b"\x89PNG\r\n\x1a\n" + b"\x00" * 200)
-
-    def json(self) -> Any:
-        return self._data
-
-    def raise_for_status(self) -> None:
-        if self.status_code >= 400:
-            raise RuntimeError(f"HTTP Error {self.status_code}")
-
-
 def fake_dokkandb_requests_get(url: str, *_args: Any, **_kwargs: Any) -> FakeHTTPResponse:
     """Direct drop-in side-effect for requests.get to simulate DokkanDB API endpoints in-memory.
 
@@ -505,7 +571,7 @@ def fake_dokkandb_requests_get(url: str, *_args: Any, **_kwargs: Any) -> FakeHTT
     if "cards-catalog-with-transformations" in clean_url or "chunk=" in clean_url:
         if "chunk=1" in clean_url:
             return FakeHTTPResponse(
-                [
+                json_data=[
                     {"id": 1001, "name": "LR Goku", "rarity": 5},
                     {"id": 1002, "name": "UR Vegeta", "rarity": 4},
                     {"id": 1003, "name": "SSR Raditz", "rarity": 3},
@@ -513,12 +579,12 @@ def fake_dokkandb_requests_get(url: str, *_args: Any, **_kwargs: Any) -> FakeHTT
             )
         if "chunk=2" in clean_url:
             return FakeHTTPResponse(
-                [
+                json_data=[
                     {"id": 1004, "name": "R Saibaman", "rarity": 2},
                     {"id": 1005, "name": "LR Gohan", "rarity": 5},
                 ]
             )
-        return FakeHTTPResponse([])
+        return FakeHTTPResponse(json_data=[])
 
     # 1.5. Category leaders
     if "category-leaders" in clean_url:
@@ -527,7 +593,7 @@ def fake_dokkandb_requests_get(url: str, *_args: Any, **_kwargs: Any) -> FakeHTT
         if match:
             cat_id = int(match.group(1))
         client = FakeDokkanDBClient()
-        return FakeHTTPResponse(client.get_category_leaders(cat_id))
+        return FakeHTTPResponse(json_data=client.get_category_leaders(cat_id))
 
     # 2. Individual card deep details
     if "/card" in clean_url or ("code=" in clean_url and "category-leaders" not in clean_url):
@@ -594,28 +660,28 @@ def fake_dokkandb_requests_get(url: str, *_args: Any, **_kwargs: Any) -> FakeHTT
                     "special_descriptions": ["Causes immense damage"],
                 }
             ]
-        return FakeHTTPResponse(data)
+        return FakeHTTPResponse(json_data=data)
 
     # 3. Categories
     if "categories" in clean_url:
-        return FakeHTTPResponse(FakeDokkanDBClient.SAMPLE_CATEGORIES)
+        return FakeHTTPResponse(json_data=FakeDokkanDBClient.SAMPLE_CATEGORIES)
 
     # 4. Links
     if "links" in clean_url:
-        return FakeHTTPResponse(FakeDokkanDBClient.SAMPLE_LINKS)
+        return FakeHTTPResponse(json_data=FakeDokkanDBClient.SAMPLE_LINKS)
 
     # 5. Z-Battles
     if "zbattle-all" in clean_url:
-        return FakeHTTPResponse(FakeDokkanDBClient.SAMPLE_ZBATTLES)
+        return FakeHTTPResponse(json_data=FakeDokkanDBClient.SAMPLE_ZBATTLES)
 
     # 6. Events all
     if "events-all" in clean_url:
-        return FakeHTTPResponse(FakeDokkanDBClient.SAMPLE_EVENTS)
+        return FakeHTTPResponse(json_data=FakeDokkanDBClient.SAMPLE_EVENTS)
 
     # 7. Area tabs
     if "area-tabs" in clean_url:
         return FakeHTTPResponse(
-            [
+            json_data=[
                 {"id": 1, "name": "Story", "area_category_ids": [1]},
                 {"id": 2, "name": "Growth", "area_category_ids": [2]},
                 {"id": 5, "name": "Challenge", "area_category_ids": [20]},
@@ -626,7 +692,7 @@ def fake_dokkandb_requests_get(url: str, *_args: Any, **_kwargs: Any) -> FakeHTT
     if any(k in clean_url for k in ("supabase.co", "assets/mirror", ".png", "thumb")):
         # Return valid PNG binary payload
         fake_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 250
-        return FakeHTTPResponse([], status_code=200, content=fake_png)
+        return FakeHTTPResponse(status_code=200, json_data=[], content=fake_png)
 
     # Fallback
-    return FakeHTTPResponse([])
+    return FakeHTTPResponse(json_data=[])

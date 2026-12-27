@@ -1,84 +1,24 @@
 from __future__ import annotations
 
+import json
 import subprocess
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pytest
+from tests.harness.fake_adb import FakeADBRunner
+from tests.harness.fake_clock import VirtualClock
 
 from dokkan_scouter.core.system_tools import AppPaths
 from dokkan_scouter.integrations import adb_discovery
 from dokkan_scouter.integrations.adb_client import ADBClient
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
 
-class _FakeScrcpyProc:
-    """Minimal Popen double for scrcpy lifecycle tests."""
-
-    def __init__(self, cmd: list[str], *, returncode: int | None = None) -> None:
-        self.cmd = cmd
-        self.returncode = returncode
-        self.terminated = False
-
-    def poll(self) -> int | None:
-        return self.returncode
-
-    def terminate(self) -> None:
-        self.terminated = True
-        if self.returncode is None:
-            self.returncode = 0
-
-
-class _FakeADBRunner:
-    """Behavioral subprocess runner double for ADB discovery tests."""
-
-    def __init__(self) -> None:
-        self.run_cmds: list[list[str]] = []
-        self.popen_procs: list[_FakeScrcpyProc] = []
-        self.run_handler: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None
-        self.popen_handler: Callable[[list[str]], _FakeScrcpyProc] | None = None
-
-    def set_run_outputs(self, *outputs: str) -> None:
-        it = iter(outputs)
-        self.run_handler = lambda cmd: subprocess.CompletedProcess(
-            cmd, 0, stdout=next(it), stderr=""
-        )
-
-    def set_popen_error(self, exc: Exception) -> None:
-        def _raise(cmd: list[str]) -> _FakeScrcpyProc:
-            _ = cmd
-            raise exc
-
-        self.popen_handler = _raise
-
-    def run(self, cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
-        self.run_cmds.append(cmd)
-        if self.run_handler is not None:
-            return self.run_handler(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-
-    def popen(self, cmd: list[str], **_kwargs: Any) -> _FakeScrcpyProc:
-        if self.popen_handler is not None:
-            return self.popen_handler(cmd)
-        proc = _FakeScrcpyProc(cmd)
-        self.popen_procs.append(proc)
-        return proc
-
-    def make_client(self, serial: str | None = None) -> ADBClient:
-        return ADBClient(
-            serial=serial,
-            adb_path="adb",
-            run_fn=self.run,
-            popen_fn=self.popen,
-            resolve_executable_fn=lambda p: p,
-        )
-
-
 @pytest.fixture
-def adb_runner() -> _FakeADBRunner:
-    return _FakeADBRunner()
+def adb_runner() -> FakeADBRunner:
+    return FakeADBRunner()
 
 
 @pytest.fixture(autouse=True)
@@ -91,7 +31,7 @@ class TestADBDevicesParsing:
     """Tests parsing of `adb devices -l` output and serial classification."""
 
     def test_parse_devices_output_handles_multiple_states_and_malformed_lines(
-        self, adb_runner: _FakeADBRunner
+        self, adb_runner: FakeADBRunner
     ) -> None:
         raw = (
             "List of devices attached\n"
@@ -112,13 +52,13 @@ class TestADBDevicesParsing:
         ]
         assert adb_runner.run_cmds == [["adb", "devices", "-l"]]
 
-    def test_parse_devices_output_empty_or_header_only(self, adb_runner: _FakeADBRunner) -> None:
+    def test_parse_devices_output_empty_or_header_only(self, adb_runner: FakeADBRunner) -> None:
         adb_runner.set_run_outputs("", "List of devices attached\n\n")
         client = adb_runner.make_client()
         assert client.list_devices() == []
         assert client.list_devices() == []
 
-    def test_is_usb_serial_and_connect_usb_flows(self, adb_runner: _FakeADBRunner) -> None:
+    def test_is_usb_serial_and_connect_usb_flows(self, adb_runner: FakeADBRunner) -> None:
         assert adb_discovery.is_usb_serial("R5CT123456A") is True
         assert adb_discovery.is_usb_serial("emulator-5554") is False
         assert adb_discovery.is_usb_serial("127.0.0.1:5555") is False
@@ -143,7 +83,7 @@ class TestADBDevicesParsing:
         ]
 
         # Unauthorized USB device reports actionable error
-        unauth_runner = _FakeADBRunner()
+        unauth_runner = FakeADBRunner()
         unauth_runner.set_run_outputs(
             "List of devices attached\nR5CT123456A unauthorized usb:1-1\n"
         )
@@ -151,7 +91,7 @@ class TestADBDevicesParsing:
             unauth_runner.make_client().connect_usb()
 
         # No USB device (only wireless) reports clear error
-        no_usb_runner = _FakeADBRunner()
+        no_usb_runner = FakeADBRunner()
         no_usb_runner.set_run_outputs(
             "List of devices attached\n192.168.1.44:37891 device model:SM_A536B\n"
         )
@@ -159,7 +99,7 @@ class TestADBDevicesParsing:
             no_usb_runner.make_client().connect_usb()
 
     def test_auto_connect_prefers_usb_over_wireless_and_emulator(
-        self, adb_runner: _FakeADBRunner
+        self, adb_runner: FakeADBRunner
     ) -> None:
         adb_runner.set_run_outputs(
             "List of devices attached\n"
@@ -293,7 +233,7 @@ class TestScrcpyLauncher:
     """Tests scrcpy command building, process reuse, missing binary, and stop."""
 
     def test_start_scrcpy_builds_command_with_serial_and_extra_args(
-        self, adb_runner: _FakeADBRunner
+        self, adb_runner: FakeADBRunner
     ) -> None:
         proc, started = adb_discovery.start_scrcpy(
             None,
@@ -331,7 +271,7 @@ class TestScrcpyLauncher:
         assert adb_runner.popen_procs[0].terminated is True
 
     def test_start_scrcpy_without_serial_and_missing_binary_error(
-        self, adb_runner: _FakeADBRunner
+        self, adb_runner: FakeADBRunner
     ) -> None:
         adb_runner.set_popen_error(FileNotFoundError("scrcpy not found"))
         proc, started = adb_discovery.start_scrcpy(
@@ -344,7 +284,7 @@ class TestScrcpyLauncher:
         assert started is False
 
         # Verify default window title when serial is None
-        fresh_runner = _FakeADBRunner()
+        fresh_runner = FakeADBRunner()
         proc_ok, started_ok = adb_discovery.start_scrcpy(
             None,
             resolve_executable=lambda p: p,
@@ -356,3 +296,247 @@ class TestScrcpyLauncher:
         assert [p.cmd for p in fresh_runner.popen_procs] == [
             ["scrcpy", "--window-title", "Dokkan Battle - Default"]
         ]
+
+
+class TestADBWirelessDiscovery:
+    """Verifies Wi-Fi Wireless Debugging discovery, pairing, and hot reconnect via FakeADBRunner."""
+
+    def test_build_cmd_skips_serial_for_global_commands(self) -> None:
+        client = ADBClient(serial="192.168.1.169:5555", adb_path="adb")
+        adb = client.adb_path
+        assert client.build_cmd(["devices", "-l"]) == [adb, "devices", "-l"]
+        assert client.build_cmd(["connect", "192.168.1.169:46879"]) == [
+            adb,
+            "connect",
+            "192.168.1.169:46879",
+        ]
+        assert client.build_cmd(["mdns", "services"]) == [adb, "mdns", "services"]
+        assert client.build_cmd(["shell", "wm", "size"]) == [
+            adb,
+            "-s",
+            "192.168.1.169:5555",
+            "shell",
+            "wm",
+            "size",
+        ]
+
+    def test_auto_connect_discovers_wifi_phone_and_prefers_over_emulator(
+        self, adb_runner: FakeADBRunner
+    ) -> None:
+        mdns_out = "adb-RZCTB0ETG9L-M36txo\t_adb-tls-connect._tcp.\t192.168.1.169:46879\n"
+        connected_wifi = False
+
+        def handle(args: list[str], _serial: str | None) -> str:
+            nonlocal connected_wifi
+            if args == ["devices", "-l"]:
+                if not connected_wifi:
+                    return (
+                        "List of devices attached\n"
+                        "127.0.0.1:5555 device product:sdk model:Emulator\n"
+                    )
+                return (
+                    "List of devices attached\n"
+                    "127.0.0.1:5555 device product:sdk model:Emulator\n"
+                    "192.168.1.169:46879 device product:a53x model:SM_A536B\n"
+                )
+            if args == ["mdns", "services"]:
+                return mdns_out
+            if args == ["connect", "192.168.1.169:46879"]:
+                connected_wifi = True
+                return "connected to 192.168.1.169:46879"
+            if args == ["shell", "wm", "size"]:
+                return "Physical size: 1080x2400"
+            return ""
+
+        adb_runner.set_run_handler(handle)
+        client = adb_runner.make_client()
+        assert client.auto_connect() == "192.168.1.169:46879"
+        assert client.get_screen_size() == (1080, 2400)
+
+    def test_pair_wireless_pairs_and_connects(self, adb_runner: FakeADBRunner) -> None:
+        seen_cmds: list[list[str]] = []
+
+        def handle(args: list[str], _serial: str | None) -> str:
+            seen_cmds.append(args)
+            if args == ["pair", "192.168.1.169:33055", "599596"]:
+                return "Successfully paired to 192.168.1.169:33055"
+            if args == ["mdns", "services"]:
+                return "adb-RZCTB0ETG9L-M36txo\t_adb-tls-connect._tcp.\t192.168.1.169:46879\n"
+            if args == ["connect", "192.168.1.169:46879"]:
+                return "connected to 192.168.1.169:46879"
+            return ""
+
+        adb_runner.set_run_handler(handle)
+        out = adb_runner.make_client().pair_wireless("192.168.1.169:33055", "599596")
+        assert "Successfully paired" in out
+        assert ["pair", "192.168.1.169:33055", "599596"] in seen_cmds
+        assert ["connect", "192.168.1.169:46879"] in seen_cmds
+
+    def test_auto_connect_matches_rebooted_phone_by_device_id_when_ip_port_changes(
+        self, isolated_app_dir: Path, adb_runner: FakeADBRunner
+    ) -> None:
+        cache_path = isolated_app_dir / "wireless_devices.json"
+        cache_path.write_text(
+            json.dumps(
+                [
+                    {
+                        "ip": "192.168.1.169",
+                        "port": 46879,
+                        "serial": "192.168.1.169:46879",
+                        "device_id": "RZCTB0ETG9L",
+                        "ts": 1000,
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        def handle(args: list[str], serial: str | None) -> str:
+            if args == ["devices", "-l"]:
+                return (
+                    "List of devices attached\n"
+                    "192.168.1.201:39001 device product:other model:Pixel\n"
+                    "192.168.1.205:41234 device product:a53x model:SM_A536B\n"
+                )
+            if args == ["shell", "getprop", "ro.serialno"]:
+                return "OTHER123" if serial == "192.168.1.201:39001" else "RZCTB0ETG9L"
+            if args == ["shell", "wm", "size"]:
+                return "Physical size: 1080x2400"
+            return ""
+
+        adb_runner.set_run_handler(handle)
+        client = adb_runner.make_client(serial="192.168.1.169:46879")
+        assert client.auto_connect() == "192.168.1.205:41234"
+        assert client.device_id == "RZCTB0ETG9L"
+        cache = json.loads(cache_path.read_text(encoding="utf-8"))
+        assert len(cache) == 1
+        assert cache[0]["ip"] == "192.168.1.205"
+        assert cache[0]["port"] == 41234
+        assert cache[0]["device_id"] == "RZCTB0ETG9L"
+
+    def test_list_devices_disconnects_stale_offline_wireless(
+        self, adb_runner: FakeADBRunner
+    ) -> None:
+        disconnected: list[str] = []
+        reconnected = False
+
+        def handle(args: list[str], _serial: str | None) -> str:
+            nonlocal reconnected
+            if args == ["devices", "-l"]:
+                if not reconnected:
+                    return "List of devices attached\n192.168.1.169:46879 offline transport_id:1\n"
+                return (
+                    "List of devices attached\n"
+                    "192.168.1.169:49999 device product:a53x model:SM_A536B\n"
+                )
+            if args[0] == "disconnect":
+                disconnected.append(args[1])
+                return f"disconnected {args[1]}"
+            if args == ["mdns", "services"]:
+                return "adb-RZCTB0ETG9L-M36txo\t_adb-tls-connect._tcp.\t192.168.1.169:49999\n"
+            if args == ["connect", "192.168.1.169:49999"]:
+                reconnected = True
+                return "connected to 192.168.1.169:49999"
+            return ""
+
+        adb_runner.set_run_handler(handle)
+        devices = adb_runner.make_client().list_devices(discover_wireless=True)
+        assert disconnected == ["192.168.1.169:46879"]
+        assert [d["serial"] for d in devices] == ["192.168.1.169:49999"]
+
+    def test_run_cmd_hot_reconnects_when_wireless_device_reboots(
+        self, adb_runner: FakeADBRunner
+    ) -> None:
+        client = adb_runner.make_client(serial="192.168.1.169:46879")
+        client.device_id = "RZCTB0ETG9L"
+        reconnected = False
+
+        def handle(args: list[str], serial: str | None) -> str:
+            nonlocal reconnected
+            if serial == "192.168.1.169:46879":
+                raise subprocess.CalledProcessError(
+                    1, ["adb", "-s", serial, *args], stderr=f"error: device '{serial}' not found"
+                )
+            if args == ["disconnect", "192.168.1.169:46879"]:
+                return "disconnected\n"
+            if args == ["mdns", "services"]:
+                return "adb-RZCTB0ETG9L-M36txo\t_adb-tls-connect._tcp.\t192.168.1.169:49999\n"
+            if args == ["connect", "192.168.1.169:49999"]:
+                reconnected = True
+                return "connected to 192.168.1.169:49999\n"
+            if args == ["devices", "-l"]:
+                return (
+                    "List of devices attached\n"
+                    "192.168.1.169:49999 device product:a53x model:SM_A536B\n"
+                    if reconnected
+                    else "List of devices attached\n"
+                )
+            if serial == "192.168.1.169:49999":
+                if args[-2:] == ["getprop", "ro.serialno"]:
+                    return "RZCTB0ETG9L\n"
+                if args[-2:] == ["wm", "size"]:
+                    return "Physical size: 1080x2400\n"
+            return ""
+
+        adb_runner.set_run_handler(handle)
+        out = client.run_cmd(["shell", "wm", "size"])
+        assert out == "Physical size: 1080x2400"
+        assert client.serial == "192.168.1.169:49999"
+
+    def test_pair_wireless_qr_discovery(self, adb_runner: FakeADBRunner) -> None:
+        svc, pwd, payload = ADBClient.build_wireless_qr_payload("ADB_WIFI_test123", "secretpw")
+        assert payload == "WIFI:T:ADB;S:ADB_WIFI_test123;P:secretpw;;"
+        assert len(ADBClient.render_qr_terminal(payload).splitlines()) > 5
+
+        seen_pairs: list[tuple[str, str]] = []
+
+        def handle(args: list[str], _serial: str | None) -> str:
+            if args == ["mdns", "services"]:
+                return (
+                    "adb-RZCTB0ETG9L-123\t_adb-tls-pairing._tcp.\t192.168.1.169:33055\n"
+                    "ADB_WIFI_test123\t_adb-tls-pairing._tcp.\t192.168.1.169:37777\n"
+                )
+            if args[0] == "pair":
+                seen_pairs.append((args[1], args[2]))
+                return f"Successfully paired to {args[1]}"
+            return ""
+
+        adb_runner.set_run_handler(handle)
+        out_qr = adb_runner.make_client().pair_wireless_qr(
+            svc, pwd, timeout_s=2.0, poll_interval_s=0.05
+        )
+        assert "Successfully paired" in out_qr
+        assert seen_pairs == [("192.168.1.169:37777", "secretpw")]
+
+    def test_enable_wifi_from_usb(self, adb_runner: FakeADBRunner) -> None:
+        client = adb_runner.make_client()
+        wifi_connected = False
+
+        def handle(args: list[str], _serial: str | None) -> str:
+            nonlocal wifi_connected
+            if args == ["devices", "-l"]:
+                base = "List of devices attached\nRZCTB0ETG9L device product:a53x model:SM_A536B\n"
+                if wifi_connected:
+                    base += "192.168.1.169:5555 device product:a53x model:SM_A536B\n"
+                return base
+            if args == ["shell", "ip", "-f", "inet", "addr", "show", "wlan0"]:
+                return (
+                    "26: wlan0: <BROADCAST,MULTICAST,UP>\n"
+                    "    inet 192.168.1.169/24 brd 192.168.1.255 scope global wlan0\n"
+                )
+            if args == ["tcpip", "5555"]:
+                return "restarting in TCP mode port: 5555"
+            if args == ["connect", "192.168.1.169:5555"]:
+                wifi_connected = True
+                return "connected to 192.168.1.169:5555"
+            if args == ["shell", "getprop", "ro.serialno"]:
+                return "RZCTB0ETG9L"
+            if args == ["shell", "wm", "size"]:
+                return "Physical size: 1080x2400"
+            return ""
+
+        adb_runner.set_run_handler(handle)
+        with VirtualClock():
+            serial = client.enable_wifi_from_usb()
+        assert serial == "192.168.1.169:5555"
+        assert client.serial == "192.168.1.169:5555"

@@ -253,7 +253,7 @@ class AutomatedScenarioRunner:
             "RESULTS_ATTEMPT_AGAIN",
             {
                 "header_clear": (int(w * 0.50), int(h * 0.15), 1.0),
-                "button_attempt_again": (int(w * 0.65), int(h * 0.85)),
+                "button_attempt_again": (int(w * 0.65), int(h * 0.85), 1.0),
             },
         )
 
@@ -269,6 +269,12 @@ class AutomatedScenarioRunner:
             return self._state_frames[state].copy()
         w, h = self.screen_size
         return np.zeros((h, w, 3), dtype=np.uint8)
+
+    def create_frame(
+        self, state: GameState | str, meta: dict[str, Any] | None = None
+    ) -> FastSyntheticFrame:
+        """Public helper creating a FastSyntheticFrame stamped with state metadata."""
+        return self._create_fast_frame(state, meta or {})
 
     def set_custom_frame(self, state: GameState | str, frame: np.ndarray) -> None:
         """Allows overriding or registering custom synthetic frames."""
