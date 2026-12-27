@@ -92,7 +92,7 @@ jobs:
             SHA256SUMS-web.txt
           body_path: RELEASE_NOTES_WEB.md
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: "Dokkan Scouter Web (${{ steps.meta.outputs.tag }})"
+          name: ${{ steps.meta.outputs.tag }}
           draft: false
           prerelease: false
         env:
