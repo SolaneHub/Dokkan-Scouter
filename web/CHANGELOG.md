@@ -16,4 +16,4 @@ and the web app follows independent Semantic Versioning (`web-vX.Y.Z`, tracked i
 - **Python AI Solver API (`src/dokkan_scouter/ui/web_server.py`, `tools/export_web_data.py`)**: served static `web/` assets alongside `/api/health`, `/api/missions`, and `/api/solve` backed by `DokkanConstraintSolver`, paired with full DokkanDB catalog and mission exports (`1,144` playable units).
 
 ### CI & Release
-- **Dedicated Web Release Pipeline (`.github/workflows/web-release.yml`, `tests/ci/test_version_parity.py`)**: added JS syntax checks, `__web_version__` parity validation against `web/index.html`, SHA-256 checksums, and curated release notes generation.
+- **Dedicated Web Release Pipeline (`.github/workflows/web-release.yml`, `tests/ci/test_version_parity.py`)**: added JS syntax checks, `__web_version__` parity validation against `web/index.html`, and curated notes-only release publishing.
