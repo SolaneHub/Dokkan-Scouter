@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v4.9.0] - 2026-12-27
+
+### Web App & Native Automation Studio
+- **Independent Web Version (`v1.0.0`) & Native Parity (`v4.9.0`) (`_version.py`, `web/index.html`, `src/dokkan_scouter/assets/ui/scouter.html`, `ui.web_server`, `tests/ci/test_version_parity.py`)**: introduced `__web_version__ = "1.0.0"` for the new standalone Web Event Clearing app (exposed via `/api/health` alongside `core_version`), kept native Desktop Automation Studio aligned with `__version__ = "4.9.0"`, and enforced both in the CI version parity gate.
+- **Native Automation Studio Refinements (`src/dokkan_scouter/assets/ui/*`, `ui.desktop_app`, `ui.desktop_queue`)**: added real queue auto-advance, interactive loadable/deletable saved queue presets, queue `Clear` button, clean 3-mode job picker (`EZA 999`, `Stage / Link`, `Box Scan`) with `Auto` stage preset, 3-card Quick Profiles overview, OS-aware shortcut hints (`⌘K` / `Ctrl K`), highlighted active sidebar navigation, macOS HIG-aligned app icon (80.5% grid) and runtime process name, and button metric parity with the web UI.
+
+### AI Solver, Catalog & Audits
+- **Mission Solver, Boss Stats & Full Catalog Sync (`ai.solver.mission_solver`, `ai.solver.leader_selection`, `ai.solver.engine`, `integrations.dokkandb.stage_parser`, `ui.web_server`, `tools/audit_dokkandb_mechanics.py`)**: fixed apostrophe category mission parsing, joint Category + Rainbow + Super/Extreme leader feasibility, `parse_numeric_id` trailing-ID extraction, exact HP/multi-enemy formatting, official support item/memory icons, and legacy `causality_type=0` classification in the strict DokkanDB mechanics audit.
+
 ## [v4.8.0] - 2026-12-26
 
 ### AI Combat, Solver & Storage

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SolaneHub/Dokkan-Scouter/releases"><img src="https://img.shields.io/badge/release-v4.8.0-blue.svg" alt="Release"></a>
+  <a href="https://github.com/SolaneHub/Dokkan-Scouter/releases"><img src="https://img.shields.io/badge/release-v4.9.0-blue.svg" alt="Release"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.12%2B-blue.svg" alt="Python"></a>
   <a href="https://github.com/SolaneHub/Dokkan-Scouter/releases"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey.svg" alt="Platform"></a>
   <a href="https://github.com/astral-sh/ruff"><img src="https://img.shields.io/badge/code%20style-ruff-000000.svg" alt="Code Style: Ruff"></a>
@@ -80,6 +80,18 @@ Each mode runs stateless per tick over ADB + OpenCV/RapidOCR:
 
 > [!NOTE]
 > Zero-latency phone mirroring is available via `--scrcpy`.
+
+### Precision Glass v6 UI Split (Desktop + Web)
+
+Dokkan-Scouter ships two complementary interfaces under the Precision Glass v6 design system:
+
+- **Desktop Automation Studio (`--gui`)**: Frameless PyWebView desktop application (`ui/desktop_app.py`, `ui/desktop_api.py`, `assets/ui/`) featuring 5 core views and 4 interactive modals connected directly to `BotEngine`.
+- **Static Web App (`web/`)**: Standalone client-side Event Clearing & Box Solver app deployable on GitHub Pages or Vercel. Regenerate its deterministic JSON bundles (`web/data/events.json`, `cards.json`, `demo_box.json`) with:
+  ```bash
+  uv run python tools/export_web_data.py
+  # Optionally merge real cards from your local DokkanDB cache / user_box.json:
+  uv run python tools/export_web_data.py --include-local-cache
+  ```
 
 ---
 
