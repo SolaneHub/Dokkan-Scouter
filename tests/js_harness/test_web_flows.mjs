@@ -586,4 +586,53 @@ describe("web/js end-to-end in-memory flows", () => {
       dom.restoreGlobals();
     }
   });
+
+  it("waits for /api/health warmup before dispatching /api/solve", async () => {
+    let healthChecks = 0;
+    let solveCalls = 0;
+    const dom = createFakeDom({
+      html: WEB_HTML,
+      url: "http://127.0.0.1:8000/#solver",
+      fetchHandler: async (url) => {
+        if (url.endsWith("/data/events.json")) return { body: { events: EVENTS_SUBSET } };
+        if (url.endsWith("/data/cards.json")) return { body: { cards: CARDS_SUBSET } };
+        if (url === "./api/health") {
+          healthChecks += 1;
+          return {
+            body: { ok: true, catalog_ready: true, catalog_warming: false },
+          };
+        }
+        if (url === "/api/solve") {
+          solveCalls += 1;
+          return { body: makePythonSolvePayload(CARDS_SUBSET) };
+        }
+        return { status: 404, body: { ok: false } };
+      },
+    });
+    dom.installGlobals();
+
+    try {
+      const { ScouterStore } = await import(webModuleUrl("store.js", "case=warmup-wait"));
+      const { initSolverView } = await import(webModuleUrl("solver.js", "case=warmup-wait"));
+
+      const store = new ScouterStore();
+      await store.init();
+      store.catalogReady = false;
+      store.setBox(DEMO_BOX);
+      store.route = { route: "solver", eventId: EVENTS_SUBSET[0].id };
+
+      const solverContainer = dom.document.getElementById("view-solver");
+      assert.ok(solverContainer);
+      const solverView = initSolverView(solverContainer, store);
+      solverView.render(EVENTS_SUBSET[0].id);
+      await flushMicrotasks(12);
+
+      assert.equal(healthChecks, 1);
+      assert.equal(solveCalls, 1);
+      assert.equal(store.catalogReady, true);
+      assert.ok(solverContainer.innerHTML.includes("Slot 1 Verified"));
+    } finally {
+      dom.restoreGlobals();
+    }
+  });
 });

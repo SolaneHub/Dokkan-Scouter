@@ -78,7 +78,55 @@ export function initSolverView(container, store) {
   let solverError = null;
   /** @type {boolean} */
   let isComputing = false;
+  /** @type {boolean} */
+  let isWarmingUp = false;
   let ignoreCategoryConstraint = false;
+
+  const WARMUP_POLL_MS = 2_000;
+  const WARMUP_MAX_MS = 120_000;
+
+  /**
+   * Fetches `/api/health` once and returns its JSON payload or null.
+   * @param {AbortSignal} signal
+   */
+  async function fetchHealth(signal) {
+    try {
+      const res = await fetch("./api/health", { signal });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Waits for the Python backend catalog warmup to finish via `/api/health` polling.
+   * @param {AbortSignal} signal
+   * @param {number} seq
+   */
+  async function waitForCatalogReady(signal, seq) {
+    const deadline = Date.now() + WARMUP_MAX_MS;
+    while (!signal.aborted && seq === pythonSolveSeq && Date.now() < deadline) {
+      const health = await fetchHealth(signal);
+      if (signal.aborted || seq !== pythonSolveSeq) return false;
+      if (!health || typeof health.catalog_ready !== "boolean") return true;
+      store.catalogReady = health.catalog_ready;
+      if (health.catalog_ready) return true;
+      if (!health.catalog_warming) return true;
+      await new Promise((resolve) => {
+        const timer = globalThis.setTimeout(resolve, WARMUP_POLL_MS);
+        signal.addEventListener(
+          "abort",
+          () => {
+            globalThis.clearTimeout(timer);
+            resolve(undefined);
+          },
+          { once: true },
+        );
+      });
+    }
+    return !signal.aborted && seq === pythonSolveSeq;
+  }
 
   /** @param {string | null} preferredId */
   function resolveEvent(preferredId) {
@@ -126,85 +174,139 @@ export function initSolverView(container, store) {
     render(selectedEventId);
 
     const activeMissionList = [...getActiveMissionIds(event)];
-    let didTimeout = false;
+    let waitedForWarmup = false;
     /** @type {ReturnType<typeof setTimeout> | null} */
     let fallbackTimer = null;
-    /** @type {AbortSignal} */
-    let requestSignal = controller.signal;
-    if (
-      typeof AbortSignal !== "undefined" &&
-      typeof AbortSignal.timeout === "function" &&
-      typeof AbortSignal.any === "function"
-    ) {
-      requestSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(SOLVE_TIMEOUT_MS)]);
-    } else {
+
+    const createAttemptSignal = () => {
+      let timedOut = false;
+      if (fallbackTimer !== null) {
+        globalThis.clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      if (
+        typeof AbortSignal !== "undefined" &&
+        typeof AbortSignal.timeout === "function" &&
+        typeof AbortSignal.any === "function"
+      ) {
+        return {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(SOLVE_TIMEOUT_MS)]),
+          didTimeout: () => timedOut,
+        };
+      }
+      const attemptController = new AbortController();
+      controller.signal.addEventListener(
+        "abort",
+        () => attemptController.abort(controller.signal.reason),
+        { once: true },
+      );
       fallbackTimer = globalThis.setTimeout(() => {
-        didTimeout = true;
-        controller.abort(new DOMException("Solver request timed out", "TimeoutError"));
+        timedOut = true;
+        attemptController.abort(new DOMException("Solver request timed out", "TimeoutError"));
       }, SOLVE_TIMEOUT_MS);
-    }
+      return {
+        signal: attemptController.signal,
+        didTimeout: () => timedOut,
+      };
+    };
+
+    const requestBody = JSON.stringify({
+      eventId: event.id,
+      stageId: selectedDiffStageId || effectiveStageId || 0,
+      difficulty: selectedDifficulty || 5,
+      stageName: String(event.stage ?? "Stage 1"),
+      eventName: String(event.name ?? "Event"),
+      mode: activePool,
+      ownedIds: store.box.ownedIds,
+      excludedIds: store.box.excludedIds,
+      potentialMap: store.box.potentialMap,
+      missionIds: activeMissionList,
+      stageNum,
+    });
 
     try {
-      const res = await fetch("/api/solve", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: requestSignal,
-        body: JSON.stringify({
-          eventId: event.id,
-          stageId: selectedDiffStageId || effectiveStageId || 0,
-          difficulty: selectedDifficulty || 5,
-          stageName: String(event.stage ?? "Stage 1"),
-          eventName: String(event.name ?? "Event"),
-          mode: activePool,
-          ownedIds: store.box.ownedIds,
-          excludedIds: store.box.excludedIds,
-          potentialMap: store.box.potentialMap,
-          missionIds: activeMissionList,
-          stageNum,
-        }),
-      });
-      if (seq !== pythonSolveSeq) return;
-      if (res.status === 404 || res.status === 405 || res.status === 501) {
-        pythonBackendAvailable = false;
-        pythonSolveResult = null;
-        isComputing = false;
+      if (store.catalogReady === false) {
+        waitedForWarmup = true;
+        isWarmingUp = true;
         render(selectedEventId);
-        return;
+        const ready = await waitForCatalogReady(controller.signal, seq);
+        if (!ready || seq !== pythonSolveSeq) return;
+        isWarmingUp = false;
+        render(selectedEventId);
       }
-      if (res.status >= 500) {
-        lastPythonKey = key;
-        pythonSolveResult = null;
-        solverError = `Python solver returned HTTP ${res.status}. Click Retry Solve to try again.`;
-        return;
+
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const attemptHandle = createAttemptSignal();
+        try {
+          const res = await fetch("/api/solve", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: attemptHandle.signal,
+            body: requestBody,
+          });
+          if (seq !== pythonSolveSeq) return;
+          if (res.status === 404 || res.status === 405 || res.status === 501) {
+            pythonBackendAvailable = false;
+            pythonSolveResult = null;
+            isComputing = false;
+            render(selectedEventId);
+            return;
+          }
+          if (res.status >= 500) {
+            lastPythonKey = key;
+            pythonSolveResult = null;
+            solverError = `Python solver returned HTTP ${res.status}. Click Retry Solve to try again.`;
+            return;
+          }
+          const data = await res.json();
+          if (seq !== pythonSolveSeq) return;
+          store.catalogReady = true;
+          if (data && data.ok === true && Array.isArray(data.rot1) && Array.isArray(data.rot2)) {
+            lastPythonKey = key;
+            pythonSolveResult = data;
+            solverError = null;
+          } else {
+            lastPythonKey = key;
+            pythonSolveResult = null;
+            solverError =
+              typeof data?.error === "string" && data.error.trim()
+                ? data.error.trim()
+                : "No valid team could satisfy the active stage and mission constraints.";
+          }
+          return;
+        } catch (err) {
+          if (seq !== pythonSolveSeq) return;
+          const errName = err && typeof err === "object" && "name" in err ? String(err.name) : "";
+          const isTimeout = attemptHandle.didTimeout() || errName === "TimeoutError";
+          if (isTimeout && attempt === 0 && !waitedForWarmup) {
+            const health = await fetchHealth(controller.signal);
+            if (seq !== pythonSolveSeq) return;
+            if (health && health.catalog_warming === true && health.catalog_ready === false) {
+              waitedForWarmup = true;
+              isWarmingUp = true;
+              store.catalogReady = false;
+              render(selectedEventId);
+              const ready = await waitForCatalogReady(controller.signal, seq);
+              if (!ready || seq !== pythonSolveSeq) return;
+              isWarmingUp = false;
+              render(selectedEventId);
+              continue;
+            }
+          }
+          if (isTimeout) {
+            lastPythonKey = key;
+            pythonSolveResult = null;
+            solverError = `Solver request timed out after ${Math.round(SOLVE_TIMEOUT_MS / 1000)}s. Click Retry Solve to try again.`;
+            return;
+          }
+          if (controller.signal.aborted || errName === "AbortError") {
+            return;
+          }
+          pythonBackendAvailable = false;
+          pythonSolveResult = null;
+          return;
+        }
       }
-      const data = await res.json();
-      if (seq !== pythonSolveSeq) return;
-      if (data && data.ok === true && Array.isArray(data.rot1) && Array.isArray(data.rot2)) {
-        lastPythonKey = key;
-        pythonSolveResult = data;
-        solverError = null;
-      } else {
-        lastPythonKey = key;
-        pythonSolveResult = null;
-        solverError =
-          typeof data?.error === "string" && data.error.trim()
-            ? data.error.trim()
-            : "No valid team could satisfy the active stage and mission constraints.";
-      }
-    } catch (err) {
-      if (seq !== pythonSolveSeq) return;
-      const errName = err && typeof err === "object" && "name" in err ? String(err.name) : "";
-      if (didTimeout || errName === "TimeoutError") {
-        lastPythonKey = key;
-        pythonSolveResult = null;
-        solverError = `Solver request timed out after ${Math.round(SOLVE_TIMEOUT_MS / 1000)}s. Click Retry Solve to try again.`;
-        return;
-      }
-      if (controller.signal.aborted || errName === "AbortError") {
-        return;
-      }
-      pythonBackendAvailable = false;
-      pythonSolveResult = null;
     } finally {
       if (fallbackTimer !== null) {
         globalThis.clearTimeout(fallbackTimer);
@@ -214,6 +316,7 @@ export function initSolverView(container, store) {
       }
       if (seq === pythonSolveSeq) {
         isComputing = false;
+        isWarmingUp = false;
         render(selectedEventId);
       }
     }
@@ -467,13 +570,19 @@ export function initSolverView(container, store) {
     }
 
     if (isComputing) {
+      const loadingTitle = isWarmingUp
+        ? "Warming up solver cache…"
+        : "Solving with Python DokkanConstraintSolver…";
+      const loadingDesc = isWarmingUp
+        ? "First request after server wake-up. Caching DokkanDB card data — solving starts automatically once ready."
+        : "Evaluating leader coverage, passive mechanics, Slot 1 lethal survival, and link synergy.";
       container.innerHTML = `
         <div class="solver-shell">
           ${buildSubheaderHtml()}
           <div class="solver-body">
             <div class="v6-card state-card">
-              <h2 class="state-title">Solving with Python DokkanConstraintSolver…</h2>
-              <p class="state-desc">Evaluating leader coverage, passive mechanics, Slot 1 lethal survival, and link synergy.</p>
+              <h2 class="state-title">${escapeHtml(loadingTitle)}</h2>
+              <p class="state-desc">${escapeHtml(loadingDesc)}</p>
             </div>
           </div>
         </div>

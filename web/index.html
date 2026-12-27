@@ -172,6 +172,7 @@
         .then((data) => {
           const el = document.getElementById("web-version");
           if (el && data?.version) el.textContent = `v${data.version}`;
+          if (typeof data?.catalog_ready === "boolean") store.catalogReady = data.catalog_ready;
         })
         .catch(() => {});
 

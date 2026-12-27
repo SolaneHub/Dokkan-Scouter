@@ -253,6 +253,8 @@ export class ScouterStore {
     this.sharedTeam = readShareableTeamFromUrl();
     /** @type {Set<(store: ScouterStore) => void>} */
     this._listeners = new Set();
+    /** @type {boolean | null} */
+    this.catalogReady = null;
     this.loaded = false;
   }
 
