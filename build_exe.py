@@ -94,16 +94,6 @@ def build(onefile: bool = False) -> None:
         "--hidden-import",
         "yaml",
         "--hidden-import",
-        "rich",
-        "--hidden-import",
-        "rich.table",
-        "--hidden-import",
-        "rich.panel",
-        "--hidden-import",
-        "rich.text",
-        "--hidden-import",
-        "rich.prompt",
-        "--hidden-import",
         "webview",
         "--collect-all",
         "rapidocr_onnxruntime",
@@ -172,9 +162,9 @@ def build(onefile: bool = False) -> None:
     print(f"Terminal binary:        {bin_path}")
     print("\nYou can test it now from your terminal:")
     if sys.platform == "win32":
-        print(f"  .\\dist\\Dokkan-Scouter\\{bin_name} --doctor")
+        print(f"  .\\dist\\Dokkan-Scouter\\{bin_name} --help")
     else:
-        print(f"  ./dist/Dokkan-Scouter/{bin_name} --doctor")
+        print(f"  ./dist/Dokkan-Scouter/{bin_name} --help")
     print("=" * 60)
 
 

@@ -5,35 +5,29 @@ from __future__ import annotations
 import base64
 import contextlib
 import os
+import threading
 from collections import deque
 from typing import TYPE_CHECKING, Any, cast
 
 from dokkan_scouter import __version__
-from dokkan_scouter.ai.combat.rotations import find_best_partners_for_card
-from dokkan_scouter.ai.models.card_models import snap_potential_percentage
 from dokkan_scouter.ai.solver.mission_solver import (
     ChallengeMission,
     MissionBatch,
     MissionBundler,
     MissionParser,
 )
-from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
-from dokkan_scouter.core.storage.box_store import update_card_potential
 from dokkan_scouter.core.storage.ownership_store import OwnershipStore
 from dokkan_scouter.core.system_tools import AppPaths
 from dokkan_scouter.ui.desktop_queue import (
     QueueManager,
     apply_potential_overrides,
-    build_box_overview,
     detect_platform_os,
     normalize_doctor_report,
-    resolve_box_card_tier,
     run_adb_quick_action,
-    serialize_owned_cards,
-    sync_ids_to_box,
     window_control,
 )
 from dokkan_scouter.ui.desktop_serializers import (
+    build_boss_stage,
     build_solve_error_payload,
     card_rarity_label,
     card_type_code,
@@ -41,9 +35,10 @@ from dokkan_scouter.ui.desktop_serializers import (
     check_threat_coverage,
     collect_unconfirmed_cards,
     extract_boss_threats,
+    extract_mission_category_ids,
+    extract_mission_category_names,
     pack_team_slot,
     serialize_card,
-    serialize_event_stages,
     serialize_events,
     serialize_excluded,
     serialize_mission_batches,
@@ -56,11 +51,6 @@ from dokkan_scouter.ui.desktop_tactical import (
     build_stage_meta,
     build_tactical_notes,
 )
-from dokkan_scouter.ui.wizards.common import (
-    build_boss_stage,
-    extract_mission_category_ids,
-    extract_mission_category_names,
-)
 
 if TYPE_CHECKING:
     from dokkan_scouter.core.bot_engine import BotEngineProtocol
@@ -72,6 +62,9 @@ class DesktopScouterApi:
     def __init__(self, engine: BotEngineProtocol) -> None:
         self._engine = engine
         self._catalog_cache: list[Any] | None = None
+        self._catalog_lock = threading.Lock()
+        self._cache_lock = threading.Lock()
+        self._solver_lock = threading.Lock()
         self._card_name_cache: dict[int, tuple[str, str]] = {}
         self._card_meta_cache: dict[int, tuple[str, str, str, str]] = {}
         self._mission_cache: dict[tuple[int, int], list[ChallengeMission]] = {}
@@ -177,24 +170,33 @@ class DesktopScouterApi:
         self._logs.append(str(msg))
 
     def _get_catalog_pool(self) -> list[Any]:
-        if self._catalog_cache is None:
-            pool = self._engine.load_catalog_pool(self._engine.dokkandb, category_ids=None)
-            self._catalog_cache = pool
-            for c in pool:
-                cid = int(getattr(c, "card_id", getattr(c, "id", 0)) or 0)
-                if cid > 0:
-                    name = str(getattr(c, "name", f"Card {cid}") or f"Card {cid}").replace(
-                        "\n", " "
-                    )
-                    color = card_type_color(c)
-                    self._card_name_cache[cid] = (name, color)
-                    self._card_meta_cache[cid] = (
-                        name,
-                        color,
-                        card_type_code(c),
-                        card_rarity_label(c),
-                    )
-        return self._catalog_cache
+        cached = self._catalog_cache
+        if cached is not None:
+            return cached
+        with self._catalog_lock:
+            if self._catalog_cache is None:
+                pool = self._engine.load_catalog_pool(self._engine.dokkandb, category_ids=None)
+                name_updates: dict[int, tuple[str, str]] = {}
+                meta_updates: dict[int, tuple[str, str, str, str]] = {}
+                for c in pool:
+                    cid = int(getattr(c, "card_id", getattr(c, "id", 0)) or 0)
+                    if cid > 0:
+                        name = str(getattr(c, "name", f"Card {cid}") or f"Card {cid}").replace(
+                            "\n", " "
+                        )
+                        color = card_type_color(c)
+                        name_updates[cid] = (name, color)
+                        meta_updates[cid] = (
+                            name,
+                            color,
+                            card_type_code(c),
+                            card_rarity_label(c),
+                        )
+                with self._cache_lock:
+                    self._card_name_cache.update(name_updates)
+                    self._card_meta_cache.update(meta_updates)
+                self._catalog_cache = pool
+            return self._catalog_cache
 
     def _serialize_excluded(self) -> list[dict[str, Any]]:
         store = OwnershipStore()
@@ -207,23 +209,6 @@ class DesktopScouterApi:
     @staticmethod
     def _apply_potential_overrides(pool: list[Any], potential_map: dict[int, int]) -> list[Any]:
         return apply_potential_overrides(pool, potential_map)
-
-    def _sync_ids_to_box(self, card_ids: list[int], store: OwnershipStore) -> None:
-        sync_ids_to_box(
-            card_ids,
-            store,
-            get_catalog_pool_fn=self._get_catalog_pool,
-            meta_cache=self._card_meta_cache,
-            name_cache=self._card_name_cache,
-        )
-
-    def _serialize_owned_cards(self, store: OwnershipStore) -> list[dict[str, Any]]:
-        return serialize_owned_cards(
-            store,
-            get_catalog_pool_fn=self._get_catalog_pool,
-            meta_cache=self._card_meta_cache,
-            name_cache=self._card_name_cache,
-        )
 
     def bootstrap(self) -> dict[str, Any]:
         """Returns initial events, ownership state, devices, and bot status."""
@@ -275,18 +260,6 @@ class DesktopScouterApi:
             "bot_logs": list(self._logs),
         }
 
-    def get_event_stages(self, event_id: int) -> dict[str, Any]:
-        """Fetches stages and difficulties for a specific Challenge event."""
-        details: dict[str, Any] | None = None
-        with contextlib.suppress(Exception):
-            details = self._engine.dokkandb.get_event_details(int(event_id))
-        quests: list[dict[str, Any]] = (
-            sorted(details.get("quests", []), key=lambda q: int(q.get("quest_id", 0)))
-            if isinstance(details, dict)
-            else []
-        )
-        return {"event_id": int(event_id), "stages": serialize_event_stages(quests)}
-
     def get_stage_missions(
         self, event_id: int, event_name: str = "", stage_num: int = 0
     ) -> dict[str, Any]:
@@ -311,7 +284,8 @@ class DesktopScouterApi:
 
         parsed = [MissionParser.parse(m) for m in raw_missions]
         applicable = [m for m in parsed if m.applies_to_stage(s_num or None) and m.is_restricted]
-        self._mission_cache[(ev_id, s_num)] = applicable
+        with self._cache_lock:
+            self._mission_cache[(ev_id, s_num)] = applicable
 
         batches_raw = MissionBundler.bundle_missions(applicable, target_stage=s_num or None)
         return {
@@ -333,16 +307,19 @@ class DesktopScouterApi:
         ev_id = int(event_id)
         s_num = int(stage_num)
         wanted = {int(mid) for mid in mission_ids}
-        cached = self._mission_cache.get((ev_id, s_num), [])
+        with self._cache_lock:
+            cached = list(self._mission_cache.get((ev_id, s_num), ()))
         selected = [m for m in cached if m.id in wanted]
         if not selected:
             # Cold cache or mismatched stage_num: fetch stage missions on demand.
             self.get_stage_missions(ev_id, event_name=event_name, stage_num=s_num)
-            cached = self._mission_cache.get((ev_id, s_num), [])
+            with self._cache_lock:
+                cached = list(self._mission_cache.get((ev_id, s_num), ()))
             selected = [m for m in cached if m.id in wanted]
         if not selected and s_num != 0:
             self.get_stage_missions(ev_id, event_name=event_name, stage_num=0)
-            cached = self._mission_cache.get((ev_id, 0), [])
+            with self._cache_lock:
+                cached = list(self._mission_cache.get((ev_id, 0), ()))
             selected = [m for m in cached if m.id in wanted]
         if not selected:
             return None
@@ -373,6 +350,7 @@ class DesktopScouterApi:
         mission_ids: list[int] | None = None,
         forced_leader_id: int | None = None,
         stage_num: int = 0,
+        owned_ids_override: set[int] | None = None,
         excluded_ids_override: set[int] | None = None,
         potential_map_override: dict[int, int] | None = None,
     ) -> dict[str, Any]:
@@ -402,20 +380,45 @@ class DesktopScouterApi:
         try:
             if mode == "scanned":
                 store_scan = OwnershipStore()
-                scanned_pool: list[Any] = []
-                if os.path.exists(AppPaths.get_user_box_path()):
-                    with contextlib.suppress(FileNotFoundError, ValueError):
-                        scanned_pool = list(self._engine.load_user_box())
-                seen_ids = {
-                    int(getattr(c, "card_id", getattr(c, "id", 0)) or 0) for c in scanned_pool
-                }
-                missing_owned = store_scan.owned_ids - seen_ids
-                if missing_owned:
-                    with contextlib.suppress(Exception):
-                        for c in self._get_catalog_pool():
+                catalog_pool = self._get_catalog_pool()
+                if owned_ids_override is not None:
+                    scanned_pool = [
+                        c
+                        for c in catalog_pool
+                        if int(getattr(c, "card_id", getattr(c, "id", 0)) or 0)
+                        in owned_ids_override
+                    ]
+                    pot_map_scan = (
+                        dict(potential_map_override) if potential_map_override is not None else {}
+                    )
+                else:
+                    scanned_pool = []
+                    if os.path.exists(AppPaths.get_user_box_path()):
+                        with contextlib.suppress(FileNotFoundError, ValueError):
+                            scanned_pool = list(self._engine.load_user_box())
+                    seen_ids = {
+                        int(getattr(c, "card_id", getattr(c, "id", 0)) or 0) for c in scanned_pool
+                    }
+                    missing_owned = store_scan.owned_ids - seen_ids
+                    if missing_owned:
+                        for c in catalog_pool:
                             cid = int(getattr(c, "card_id", getattr(c, "id", 0)) or 0)
                             if cid in missing_owned:
                                 scanned_pool.append(c)
+                    pot_map_scan = (
+                        dict(potential_map_override)
+                        if potential_map_override is not None
+                        else store_scan.potential_map
+                    )
+                excluded_scan: set[int] = (
+                    set(excluded_ids_override) if excluded_ids_override is not None else set()
+                )
+                if excluded_scan:
+                    scanned_pool = [
+                        c
+                        for c in scanned_pool
+                        if int(getattr(c, "card_id", getattr(c, "id", 0)) or 0) not in excluded_scan
+                    ]
                 if not scanned_pool:
                     return build_solve_error_payload(
                         "No scanned or owned cards found. Scan your box or confirm units as owned.",
@@ -424,10 +427,8 @@ class DesktopScouterApi:
                         phases,
                         self._serialize_excluded(),
                     )
-                candidate_pool = self._apply_potential_overrides(
-                    scanned_pool, store_scan.potential_map
-                )
-                friend_pool = self._get_catalog_pool() or candidate_pool
+                candidate_pool = self._apply_potential_overrides(scanned_pool, pot_map_scan)
+                friend_pool = catalog_pool or candidate_pool
             else:
                 if cat_ids or cat_names:
                     has_partial = bool(
@@ -446,24 +447,34 @@ class DesktopScouterApi:
                     full_pool = self._get_catalog_pool()
                 if mode == "lazy":
                     store_lazy = OwnershipStore()
-                    excluded = (
+                    excluded: set[int] = (
                         set(excluded_ids_override)
                         if excluded_ids_override is not None
                         else store_lazy.excluded_ids
                     )
-                    pot_map_lazy = (
+                    pot_map_mode: dict[int, int] = (
                         dict(potential_map_override)
                         if potential_map_override is not None
                         else store_lazy.potential_map
                     )
-                    candidate_pool = [
+                else:
+                    excluded = (
+                        set(excluded_ids_override) if excluded_ids_override is not None else set()
+                    )
+                    pot_map_mode = (
+                        dict(potential_map_override) if potential_map_override is not None else {}
+                    )
+                candidate_pool = (
+                    [
                         c
                         for c in full_pool
                         if int(getattr(c, "card_id", getattr(c, "id", 0)) or 0) not in excluded
                     ]
-                    candidate_pool = self._apply_potential_overrides(candidate_pool, pot_map_lazy)
-                else:
-                    candidate_pool = full_pool
+                    if excluded
+                    else full_pool
+                )
+                if pot_map_mode:
+                    candidate_pool = self._apply_potential_overrides(candidate_pool, pot_map_mode)
                 friend_pool = full_pool
         except Exception as exc:
             return build_solve_error_payload(
@@ -480,20 +491,26 @@ class DesktopScouterApi:
             )
 
         forced_leader = self._resolve_forced_leader(forced_leader_id, friend_pool)
-        effective_excluded = (
-            set(excluded_ids_override)
-            if (mode == "lazy" and excluded_ids_override is not None)
-            else (OwnershipStore().excluded_ids if mode == "lazy" else None)
-        )
-        try:
-            rec, shortlist = self._engine.team_builder.select_best_team_for_boss(
-                candidate_pool=candidate_pool,
-                boss_stage=stage,
-                forced_leader=forced_leader,
-                mission_batch=mission_batch,
-                excluded_ids=effective_excluded,
-                friend_pool=friend_pool,
+        if mode == "lazy":
+            effective_excluded: set[int] | None = (
+                set(excluded_ids_override)
+                if excluded_ids_override is not None
+                else OwnershipStore().excluded_ids
             )
+        else:
+            effective_excluded = (
+                set(excluded_ids_override) if excluded_ids_override is not None else None
+            )
+        try:
+            with self._solver_lock:
+                rec, shortlist = self._engine.team_builder.select_best_team_for_boss(
+                    candidate_pool=candidate_pool,
+                    boss_stage=stage,
+                    forced_leader=forced_leader,
+                    mission_batch=mission_batch,
+                    excluded_ids=effective_excluded,
+                    friend_pool=friend_pool,
+                )
         except Exception as exc:
             return build_solve_error_payload(
                 str(exc), threats, stage_meta, phases, self._serialize_excluded()
@@ -513,8 +530,8 @@ class DesktopScouterApi:
 
         pot_map_for_mode = (
             dict(potential_map_override)
-            if (mode == "lazy" and potential_map_override is not None)
-            else (OwnershipStore().potential_map if mode == "lazy" else {})
+            if potential_map_override is not None
+            else (OwnershipStore().potential_map if mode in ("lazy", "scanned") else {})
         )
 
         def _pack(card: Any, default_slot: str) -> dict[str, Any]:
@@ -574,127 +591,6 @@ class DesktopScouterApi:
             "owned_count": len(store.owned_ids),
             "excluded_cards": self._serialize_excluded(),
         }
-
-    def search_cards(self, query: str, limit: int = 12) -> list[dict[str, Any]]:
-        """Search playable DokkanDB cards by name for Forced Leader or Partner Finder."""
-        q = str(query or "").strip().lower()
-        if not q:
-            return []
-        pool = self._get_catalog_pool()
-        matches = [
-            c
-            for c in pool
-            if q in str(getattr(c, "name", "") or "").lower()
-            or q in str(getattr(c, "subtitle", "") or "").lower()
-        ]
-        matches.sort(
-            key=lambda c: int(getattr(c, "card_id", getattr(c, "id", 0)) or 0),
-            reverse=True,
-        )
-        return [serialize_card(c) for c in matches[: int(limit)]]
-
-    def find_partners(self, card_id: int, limit: int = 7) -> dict[str, Any]:
-        """Find best linking partners for a given card ID."""
-        cid = int(card_id)
-        pool = self._get_catalog_pool()
-        target: Any = next(
-            (c for c in pool if int(getattr(c, "card_id", getattr(c, "id", 0)) or 0) == cid),
-            None,
-        )
-        if target is None:
-            with contextlib.suppress(Exception):
-                get_card = getattr(self._engine.dokkandb, "get_card", None)
-                if callable(get_card):
-                    target = get_card(cid)
-        if target is None:
-            return {"ok": False, "error": f"Card #{cid} not found", "partners": []}
-        partners_raw = find_best_partners_for_card(target, pool[:300], top_k=int(limit))
-        partners: list[dict[str, Any]] = []
-        for p_card, score, shared in partners_raw:
-            item = serialize_card(p_card)
-            item["synergy_score"] = round(float(score), 1)
-            item["shared_links"] = list(shared)
-            partners.append(item)
-        return {"ok": True, "target": serialize_card(target), "partners": partners}
-
-    def confirm_owned(self, card_ids: list[int]) -> dict[str, Any]:
-        """Mark confirmed Lazy Box units as owned and mirror them into ``user_box.json``."""
-        ids = [int(cid) for cid in card_ids if int(cid) > 0]
-        store = OwnershipStore()
-        store.mark_owned(ids)
-        store.save()
-        self._sync_ids_to_box(ids, store)
-        return {"owned_count": len(store.owned_ids), "excluded_cards": self._serialize_excluded()}
-
-    def exclude_card(self, card_id: int) -> list[dict[str, Any]]:
-        """Persists a missing unit in OwnershipStore."""
-        store = OwnershipStore()
-        store.mark_missing([int(card_id)])
-        store.save()
-        return self._serialize_excluded()
-
-    def restore_card(self, card_id: int) -> list[dict[str, Any]]:
-        """Removes a card from missing units in OwnershipStore."""
-        store = OwnershipStore()
-        cid = int(card_id)
-        remaining = [x for x in store.excluded_ids if x != cid]
-        store.reset_missing()
-        if remaining:
-            store.mark_missing(remaining)
-        store.save()
-        return self._serialize_excluded()
-
-    def reset_ownership(self, scope: str = "missing") -> list[dict[str, Any]]:
-        """Clears excluded (or all) units in OwnershipStore."""
-        store = OwnershipStore()
-        if scope == "all":
-            store.reset_all()
-        else:
-            store.reset_missing()
-        store.save()
-        return self._serialize_excluded()
-
-    def set_card_potential(self, card_id: int, potential_percent: int) -> dict[str, Any]:
-        """Updates Hidden Potential (55/69/79/90/100) for an owned card."""
-        try:
-            cid = int(card_id)
-            if cid <= 0:
-                return {"ok": False, "error": f"Invalid card ID: {card_id}"}
-            snapped = max(55, snap_potential_percentage(potential_percent))
-        except (ValueError, TypeError) as exc:
-            return {"ok": False, "error": str(exc)}
-
-        store = OwnershipStore()
-        store.set_potential(cid, snapped)
-        store.save()
-
-        updated_box = False
-        box_path = AppPaths.get_user_box_path()
-        if os.path.exists(box_path):
-            try:
-                update_card_potential(cid, snapped, path=box_path)
-                updated_box = True
-            except KeyError:
-                updated_box = False
-            except (OSError, ValueError, TypeError) as exc:
-                return {"ok": False, "error": str(exc)}
-        if not updated_box and store.is_owned(cid):
-            self._sync_ids_to_box([cid], store)
-            updated_box = os.path.exists(box_path)
-
-        return {
-            "ok": True,
-            "card_id": cid,
-            "potential_percent": snapped,
-            "is_rainbow": snapped >= 100,
-            "updated_box": updated_box,
-            "owned_count": len(store.owned_ids),
-            "potential_map": {str(k): v for k, v in store.potential_map.items()},
-        }
-
-    def get_bot_presets(self) -> dict[str, Any]:
-        """Returns bot preset metadata."""
-        return {"link_stages": []}
 
     def start_bot(
         self,
@@ -817,30 +713,6 @@ class DesktopScouterApi:
             return {"ok": True, "state": getattr(st, "value", str(st))}
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
-
-    def _resolve_box_card_tier(self, card: Any) -> tuple[bool, str | None]:
-        """Returns `(is_tur_or_above, rarity_label_override)` using cached DokkanDB `lv_max`."""
-        return resolve_box_card_tier(card, self._engine.dokkandb)
-
-    def get_box_overview(self) -> dict[str, Any]:
-        """Returns scanned/owned box cards, TUR+ catalog minus excluded, and ownership counts."""
-        return build_box_overview(
-            store=OwnershipStore(),
-            load_user_box_fn=self._engine.load_user_box,
-            get_catalog_pool_fn=self._get_catalog_pool,
-            serialize_owned_fn=self._serialize_owned_cards,
-            serialize_excluded_fn=self._serialize_excluded,
-            dokkandb=self._engine.dokkandb,
-        )
-
-    def enrich_box(self, force: bool = False) -> dict[str, Any]:
-        """Hydrates user_box.json card metadata via DokkanSyncer."""
-        try:
-            enriched = DokkanSyncer().sync_box_details(force=bool(force), save_to_file=True)
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
-        else:
-            return {"ok": True, "count": len(enriched)}
 
     def build_wireless_qr(self) -> dict[str, Any]:
         """Generates a Wireless Debugging QR payload, vector SVG data URI, and terminal art."""

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 from typing import TYPE_CHECKING, Any, cast
 
+from dokkan_scouter.ai.models.boss_models import BossStage
 from dokkan_scouter.core.system_tools import read_cached_thumbnail_base64
 from dokkan_scouter.ui.desktop_tactical import build_unit_eval, extract_rich_kit_tags
-from dokkan_scouter.ui.wizards.common import extract_stage_difficulty
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -34,14 +35,6 @@ _SUPABASE_THUMB_TMPL = (
 _DOKKANDB_ASSET_BASE = (
     "https://enaskhebnjtktdfszdcb.supabase.co/storage/v1/object/public/assets/mirror/"
 )
-_DIFF_LABELS: dict[int, str] = {
-    0: "Normal",
-    1: "Hard",
-    2: "Z-Hard",
-    3: "Super",
-    4: "Super2",
-    5: "Super3",
-}
 
 
 def card_type_code(card: Any) -> str:
@@ -282,54 +275,6 @@ def serialize_events(events_raw: list[dict[str, Any]], *, limit: int = 80) -> li
     return events
 
 
-def serialize_event_stages(quests: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Serializes sorted quest entries into reverse-ordered stage/difficulty payloads."""
-    stages: list[dict[str, Any]] = []
-    for idx, q in enumerate(quests, 1):
-        stage_num = q.get("stage_num") or idx
-        qname = (
-            str(q.get("quest_name") or q.get("stage_name") or f"Stage {stage_num}")
-            .replace("\n", " ")
-            .strip()
-        )
-        sname = qname if qname.lower().startswith("stage ") else f"Stage {stage_num}: {qname}"
-        diffs_raw: list[dict[str, Any]] = list(q.get("stages") or [])
-        diffs: list[dict[str, Any]] = []
-        for d in diffs_raw:
-            sid = int(d.get("stage_id") or 0)
-            diff_val = extract_stage_difficulty(d)
-            diff_lbl = str(
-                d.get("difficulty_name") or _DIFF_LABELS.get(diff_val, f"Diff {diff_val}")
-            ).strip()
-            if sid > 0:
-                diffs.append(
-                    {
-                        "stage_id": sid,
-                        "difficulty": diff_val,
-                        "label": diff_lbl,
-                        "act": int(d.get("act") or 0),
-                    }
-                )
-        if not diffs and q.get("stage_id"):
-            diffs.append(
-                {
-                    "stage_id": int(q["stage_id"]),
-                    "difficulty": 1,
-                    "label": "Standard",
-                }
-            )
-        if diffs:
-            stages.append(
-                {
-                    "stage_num": stage_num,
-                    "stage_name": sname,
-                    "difficulties": diffs,
-                }
-            )
-    stages.reverse()
-    return stages
-
-
 def serialize_missions(missions: list[Any]) -> list[dict[str, Any]]:
     """Serializes parsed ChallengeMission objects for the UI."""
     return [
@@ -435,3 +380,106 @@ def collect_unconfirmed_cards(
                 seen_unconf.add(cid)
                 unconfirmed.append({"card_id": cid, "name": cname, "color": color})
     return unconfirmed
+
+
+def extract_mission_category_ids(mission_batch: Any) -> list[int] | None:
+    """Extracts category IDs from a mission batch if present."""
+    if not mission_batch:
+        return None
+    cat_ids: set[int] = set()
+    missions_raw: Any = getattr(mission_batch, "missions", None)
+    missions: list[Any] = (
+        cast("list[Any]", missions_raw)
+        if isinstance(missions_raw, list)
+        else (
+            cast("list[Any]", mission_batch) if isinstance(mission_batch, list) else [mission_batch]
+        )
+    )
+    for m in missions:
+        for cid in getattr(m, "category_ids", []) or []:
+            if isinstance(cid, int) or (isinstance(cid, str) and cid.isdigit()):
+                cat_ids.add(int(cid))
+    return sorted(cat_ids) if cat_ids else None
+
+
+def extract_mission_category_names(mission_batch: Any) -> list[str] | None:
+    """Extracts required category names from a mission batch if present."""
+    if not mission_batch:
+        return None
+    names: list[str] = []
+    seen: set[str] = set()
+
+    def _add_name(val: Any) -> None:
+        target: Any = val
+        if isinstance(val, tuple):
+            val_t = cast("tuple[Any, ...]", val)
+            target = val_t[1] if len(val_t) >= 2 else val_t
+        s = str(target).strip()
+        if s and s.lower() not in seen:
+            seen.add(s.lower())
+            names.append(s)
+
+    for entry in getattr(mission_batch, "required_categories", []) or []:
+        _add_name(entry)
+
+    missions_raw2: Any = getattr(mission_batch, "missions", None)
+    missions: list[Any] = (
+        cast("list[Any]", missions_raw2)
+        if isinstance(missions_raw2, list)
+        else (
+            cast("list[Any]", mission_batch) if isinstance(mission_batch, list) else [mission_batch]
+        )
+    )
+    for m in missions:
+        for attr in ("required_categories", "categories", "category_names", "category"):
+            val = getattr(m, attr, None)
+            if isinstance(val, (list, tuple, set)):
+                seq = cast("list[Any] | tuple[Any, ...] | set[Any]", val)
+                for item in seq:
+                    _add_name(item)
+            elif val:
+                _add_name(val)
+    return names or None
+
+
+def build_boss_stage(
+    boss_info: dict[str, Any] | None,
+    *,
+    stage_id: int,
+    event_id: int,
+    stage_name: str,
+    event_name: str,
+    difficulty: int,
+    stage_num: int | None = None,
+    dokkandb: Any | None = None,
+) -> Any:
+    """Constructs a BossStage domain model from DokkanDB boss_info or fallback metadata."""
+    if isinstance(boss_info, dict) and boss_info.get("phases"):
+        boss_payload = dict(boss_info)
+        boss_payload.setdefault("stage_id", stage_id)
+        boss_payload.setdefault("event_id", event_id)
+        boss_payload.setdefault("stage_name", stage_name)
+        boss_payload.setdefault("event_name", event_name)
+        boss_payload["difficulty"] = difficulty
+        if stage_num is not None:
+            boss_payload.setdefault("stage_num", stage_num)
+        return BossStage.from_dokkandb(boss_payload)
+
+    fallback_payload: dict[str, Any] = {
+        "stage_id": stage_id,
+        "event_id": event_id,
+        "stage_name": stage_name,
+        "event_name": event_name,
+        "difficulty": difficulty,
+        "phases": [],
+    }
+    if stage_num is not None:
+        fallback_payload["stage_num"] = stage_num
+    if dokkandb is not None and event_id and hasattr(dokkandb, "get_event_news_descriptions"):
+        with contextlib.suppress(Exception):
+            ann_id, news_descs = dokkandb.get_event_news_descriptions(event_id)
+            if ann_id is not None:
+                fallback_payload["announcement_id"] = ann_id
+            if news_descs:
+                fallback_payload["news_descriptions"] = news_descs
+    return BossStage.from_dokkandb(fallback_payload)

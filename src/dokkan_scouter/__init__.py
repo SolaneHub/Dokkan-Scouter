@@ -20,7 +20,6 @@ if TYPE_CHECKING:
     from dokkan_scouter.core.system_tools import AppPaths, SingleInstanceMutex, ToolLocator
     from dokkan_scouter.integrations.adb_client import ADBClient
     from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
-    from dokkan_scouter.ui.cli import TerminalCLI
 
 __author__ = "SolaneHub"
 
@@ -32,7 +31,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "GameState": ("dokkan_scouter.automation.vision.game_state", "GameState"),
     "SingleInstanceMutex": ("dokkan_scouter.core.system_tools", "SingleInstanceMutex"),
     "StateDetector": ("dokkan_scouter.automation.vision.game_state", "StateDetector"),
-    "TerminalCLI": ("dokkan_scouter.ui.cli", "TerminalCLI"),
     "ToolLocator": ("dokkan_scouter.core.system_tools", "ToolLocator"),
     "Vision": ("dokkan_scouter.automation.vision", "Vision"),
 }
@@ -54,7 +52,6 @@ __all__ = [
     "GameState",
     "SingleInstanceMutex",
     "StateDetector",
-    "TerminalCLI",
     "ToolLocator",
     "Vision",
     "__version__",

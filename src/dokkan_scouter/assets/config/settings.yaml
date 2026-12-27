@@ -5,11 +5,9 @@ device:
   scrcpy_path: scrcpy
   serial: ''
 farming:
-  eza_target_level: 999
   friend_selection_mode: reset_on_confirm
   stamina_refill_mode: none
 link_leveling:
-  preferred_difficulty: super
   protected_slots: []
   use_boost: false
 vision:
