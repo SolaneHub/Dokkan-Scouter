@@ -346,6 +346,36 @@ button {
 .el-str { color: var(--el-str); }
 .el-phy { color: var(--el-phy); }
 
+/* Art Variant Badge (shared across Box, Solver, Modals) */
+.badge-variant {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  color: var(--el-int, #c084fc);
+  background-color: rgb(192 132 252 / 0.14);
+  border: 1px solid rgb(192 132 252 / 0.42);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.badge-variant.is-base {
+  color: var(--status-cyan, #38bdf8);
+  background-color: rgb(56 189 248 / 0.14);
+  border-color: rgb(56 189 248 / 0.42);
+}
+
+.badge-variant.is-compact {
+  padding: 1px 4px;
+  font-size: 8.5px;
+  margin-inline-start: 4px;
+}
+
 /* =====================================================================
    5 Exact Figma (6:3) Responsive Breakpoints
    ===================================================================== */

@@ -7,6 +7,54 @@
 
 const BOX_STORAGE_KEY = "dokkan_scouter_box_v2";
 
+const DOKKANDB_CHAR_ASSETS = "layout/en/image/character_folder";
+const ASSET_PREFIXES = [
+  "https://api.dokkandb.com/assets/",
+  "https://enaskhebnjtktdfszdcb.supabase.co/storage/v1/object/public/assets/",
+];
+/** @type {Record<string, number>} */
+const ELEMENT_CODE = { AGL: 0, TEQ: 1, INT: 2, STR: 3, PHY: 4 };
+
+/**
+ * Routes allowlisted DokkanDB/Supabase asset URLs through the local disk-cached `/api/asset` proxy.
+ * @param {string} urlOrPath
+ * @returns {string}
+ */
+export function toCachedAssetUrl(urlOrPath) {
+  if (!urlOrPath) return "";
+  for (const prefix of ASSET_PREFIXES) {
+    if (urlOrPath.startsWith(prefix)) {
+      return `/api/asset?path=${encodeURIComponent(urlOrPath.slice(prefix.length))}`;
+    }
+  }
+  if (!urlOrPath.includes("://")) {
+    return `/api/asset?path=${encodeURIComponent(urlOrPath)}`;
+  }
+  return urlOrPath;
+}
+
+/**
+ * Builds the official DokkanDB composite thumbnail layer URLs for a card.
+ * @param {string} el
+ * @param {string} cardClass
+ * @param {string} rarity
+ */
+export function getOfficialFrameUrls(el, cardClass, rarity) {
+  const typeDigit = ELEMENT_CODE[el];
+  if (typeDigit === undefined) {
+    return null;
+  }
+  const isLr = rarity === "LR";
+  const rareSlug = isLr ? "lr" : "ur";
+  const rareCode = isLr ? "05" : "04";
+  const classPrefix = String(cardClass).toLowerCase() === "extreme" ? 20 : 10;
+  return {
+    bgUrl: toCachedAssetUrl(`${DOKKANDB_CHAR_ASSETS}/character_thumb_bg/cha_base_0${typeDigit}_${rareCode}.png`),
+    rarityUrl: toCachedAssetUrl(`${DOKKANDB_CHAR_ASSETS}/cha_rare_${rareSlug}.png`),
+    typeUrl: toCachedAssetUrl(`${DOKKANDB_CHAR_ASSETS}/cha_type_icon_${classPrefix + typeDigit}.png`),
+  };
+}
+
 /**
  * @typedef {{ ownedIds: number[], excludedIds: number[], potentialMap: Record<string, number> }} BoxState
  * @typedef {{ route: "events" | "solver" | "box" | "missions", eventId: string | null }} RouteState

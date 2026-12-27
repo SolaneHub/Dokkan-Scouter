@@ -171,17 +171,112 @@ describe("web/js end-to-end in-memory flows", () => {
 
       const tiles = boxContainer.querySelectorAll("[data-tile-id]");
       assert.equal(tiles.length, CARDS_SUBSET.length);
+      assert.equal(boxContainer.querySelector(".link-inspector"), null);
 
-      // Toggle exclusion ("Don't Own" / Excluded) from inspector button
-      const toggleBtn = boxContainer.querySelector("[data-inspector-toggle-state]");
-      assert.ok(toggleBtn);
-      const toggledId = Number(toggleBtn.getAttribute("data-inspector-toggle-state"));
-      assert.ok(toggledId > 0);
-      toggleBtn.click();
+      // Multi-select bulk exclude and bulk mark owned
+      const multiBtn = boxContainer.querySelector("#btn-box-multiselect");
+      assert.ok(multiBtn);
+      multiBtn.click();
+      assert.ok(boxContainer.querySelector(".box-bulk-bar"));
 
-      assert.equal(store.box.excludedIds.includes(toggledId), true);
+      const visibleTiles = boxContainer.querySelectorAll("[data-tile-id]");
+      const idA = Number(visibleTiles[0].getAttribute("data-tile-id"));
+      const idB = Number(visibleTiles[1].getAttribute("data-tile-id"));
+      visibleTiles[0].click();
+      // Re-query because click triggers re-render
+      boxContainer.querySelector(`[data-tile-id="${idB}"]`)?.click();
+
+      assert.ok(boxContainer.querySelector(".box-bulk-count")?.textContent?.includes("2 selected"));
+      boxContainer.querySelector("#btn-bulk-mark-excluded")?.click();
+      assert.equal(store.box.excludedIds.includes(idA), true);
+      assert.equal(store.box.excludedIds.includes(idB), true);
       const persisted = JSON.parse(dom.localStorage.getItem("dokkan_scouter_box_v2") ?? "{}");
-      assert.ok(Array.isArray(persisted.excludedIds) && persisted.excludedIds.includes(toggledId));
+      assert.ok(Array.isArray(persisted.excludedIds) && persisted.excludedIds.includes(idA));
+
+      // Select both again and mark owned
+      boxContainer.querySelector(`[data-tile-id="${idA}"]`)?.click();
+      boxContainer.querySelector(`[data-tile-id="${idB}"]`)?.click();
+      boxContainer.querySelector("#btn-bulk-mark-owned")?.click();
+      assert.equal(store.box.excludedIds.includes(idA), false);
+      assert.equal(store.box.excludedIds.includes(idB), false);
+
+      // Exit multi-select mode
+      boxContainer.querySelector("#btn-box-multiselect")?.click();
+      assert.equal(boxContainer.querySelector(".box-bulk-bar"), null);
+    } finally {
+      dom.restoreGlobals();
+    }
+  });
+
+  it("displays ALT and BASE badges on art variant pairs in box and inspector modal", async () => {
+    const cardsWithVariant = CARDS_SUBSET.map((c, idx) =>
+      idx === 0
+        ? { ...c, is_art_variant: true, base_card_id: 1012901 }
+        : idx === 1
+          ? { ...c, variant_card_ids: [1034761] }
+          : c,
+    );
+    const dom = createFakeDom({
+      html: WEB_HTML,
+      url: "http://127.0.0.1:8000/#box",
+      fetchHandler: async (url) => {
+        if (url.endsWith("/data/events.json")) return { body: { events: EVENTS_SUBSET } };
+        if (url.endsWith("/data/cards.json")) return { body: { cards: cardsWithVariant } };
+        return { status: 404, body: { ok: false } };
+      },
+    });
+    dom.installGlobals();
+
+    try {
+      const { ScouterStore } = await import(webModuleUrl("store.js", "case=variant"));
+      const { initBoxView } = await import(webModuleUrl("box.js", "case=variant"));
+      const { initModals } = await import(webModuleUrl("modals.js", "case=variant"));
+
+      const store = new ScouterStore();
+      await store.init();
+      store.setBox(DEMO_BOX);
+      initModals(store);
+
+      const boxContainer = dom.document.getElementById("view-box");
+      assert.ok(boxContainer);
+      const boxView = initBoxView(boxContainer, store);
+      boxView.render();
+
+      const variantBadge = boxContainer.querySelector(".char-tile-variant-badge:not(.is-base)");
+      assert.ok(variantBadge, "Expected .char-tile-variant-badge on art variant tile");
+      assert.equal(variantBadge.textContent?.trim(), "ALT");
+
+      const baseBadge = boxContainer.querySelector(".char-tile-variant-badge.is-base");
+      assert.ok(baseBadge, "Expected .char-tile-variant-badge.is-base on base counterpart tile");
+      assert.equal(baseBadge.textContent?.trim(), "BASE");
+
+      // Link Inspector side panel is removed from Box
+      assert.equal(boxContainer.querySelector(".link-inspector"), null);
+
+      // Opzione B: inline HiPo cycle button updates potentialMap without opening modal
+      const targetId = cardsWithVariant[0].id;
+      const beforePct = Number(store.box.potentialMap?.[String(targetId)] ?? 55);
+      boxContainer.querySelector(`[data-cycle-hipo="${targetId}"]`)?.click();
+      const afterPct = Number(store.box.potentialMap?.[String(targetId)] ?? 55);
+      assert.notEqual(afterPct, beforePct, "Expected inline HiPo click to cycle potential %");
+
+      // Clicking card opens DokkanDB directly instead of opening modal
+      const openedUrls = [];
+      const prevOpen = globalThis.open;
+      globalThis.open = (url) => {
+        openedUrls.push(String(url));
+        return null;
+      };
+      try {
+        boxContainer.querySelector(`[data-tile-id="${cardsWithVariant[1].id}"]`)?.click();
+      } finally {
+        globalThis.open = prevOpen;
+      }
+      assert.ok(
+        openedUrls.some((u) => u.endsWith(`/cards/${cardsWithVariant[1].id}`)),
+        "Expected clicking Box tile to open card on DokkanDB",
+      );
+      assert.equal(dom.document.querySelector(".v6-unit-modal"), null);
     } finally {
       dom.restoreGlobals();
     }
@@ -312,7 +407,7 @@ describe("web/js end-to-end in-memory flows", () => {
     }
   });
 
-  it("renders Bench section in DOM with toggle and live swap controls", async () => {
+  it("omits Bench section from solver DOM", async () => {
     const dom = createFakeDom({
       html: WEB_HTML,
       url: "http://127.0.0.1:8000/#solver",
@@ -350,25 +445,13 @@ describe("web/js end-to-end in-memory flows", () => {
       solverView.render(EVENTS_SUBSET[0].id);
       await flushMicrotasks();
 
-      const benchSection = solverContainer.querySelector(".v6-bench-section");
-      assert.ok(benchSection, "Expected .v6-bench-section in solver DOM");
-      const initialRows = solverContainer.querySelectorAll("[data-bench-id]");
-      assert.equal(initialRows.length, 3);
-
-      const toggleBtn = solverContainer.querySelector("#btn-bench-toggle");
-      assert.ok(toggleBtn, "Expected #btn-bench-toggle when bench has >3 units");
-      toggleBtn.click();
-      assert.equal(solverContainer.querySelectorAll("[data-bench-id]").length, 5);
-
-      // Swap first bench unit into Floater 1 (slot 4)
-      const swapBtn = solverContainer.querySelector("[data-swap-id]");
-      assert.ok(swapBtn);
-      const benchUnitId = swapBtn.getAttribute("data-swap-id");
-      swapBtn.click();
-      assert.ok(
-        solverContainer.querySelector(`[data-slot-index="4"][data-inspect-id="${benchUnitId}"]`),
-        "Expected swapped bench unit to occupy Floater 1 slot",
+      assert.equal(
+        solverContainer.querySelector(".v6-bench-section"),
+        null,
+        "Expected .v6-bench-section to be removed from solver DOM",
       );
+      assert.equal(solverContainer.querySelectorAll("[data-bench-id]").length, 0);
+      assert.equal(solverContainer.querySelector("#btn-bench-toggle"), null);
     } finally {
       dom.restoreGlobals();
     }

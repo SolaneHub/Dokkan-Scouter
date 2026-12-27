@@ -2,11 +2,11 @@
  * Dokkan Scouter — View 02 · Solver (#view-solver)
  * Client-side constraint solver filtering cards.json by pool (My Box / BiS / F2P),
  * active mission category requirements, and excluded units. Builds 2 synergistic
- * rotations + 3 floaters (with Friend Lead badge) + ranked Bench Shortlist with
- * live Swap & Don't Own recalculation.
+ * rotations + 3 floaters (with Friend Lead badge).
  */
 
 import { getSelectedMissionIds, setSelectedMissionIds, subscribeMissions } from "./missions.js";
+import { getOfficialFrameUrls, toCachedAssetUrl } from "./store.js";
 
 const POOLS = [
   { id: "lazy", label: "Lazy" },
@@ -16,18 +16,14 @@ const POOLS = [
 
 const MAX_RANKED_CANDIDATES = 60;
 const MAX_SLOT1_CANDIDATES = 24;
-const BENCH_RENDER_LIMIT = 40;
 const SOLVE_TIMEOUT_MS = 15_000;
+const HIPO_OPTIONS = [55, 69, 79, 90, 100];
 
-const SLOT_LABELS = [
-  "R1 · Slot 1",
-  "R1 · Slot 2",
-  "R2 · Slot 1",
-  "R2 · Slot 2",
-  "Floater 1",
-  "Floater 2",
-  "Friend Lead",
-];
+/** @param {number} current */
+function nextHipoValue(current) {
+  const idx = HIPO_OPTIONS.indexOf(current);
+  return idx === -1 ? HIPO_OPTIONS[0] : HIPO_OPTIONS[(idx + 1) % HIPO_OPTIONS.length];
+}
 
 /** @param {unknown} value */
 function escapeHtml(value) {
@@ -118,7 +114,7 @@ function elementClass(element) {
 }
 
 /**
- * Builds a complete team & bench shortlist from eligible cards.
+ * Builds a complete team from eligible cards.
  * Uses bounded top-candidate slices + pre-indexed link Sets to stay well under 50ms on 1,000+ cards.
  * @param {Array<Record<string, unknown>>} eligible
  * @param {import("./store.js").ScouterStore} store
@@ -131,11 +127,24 @@ function solveTeam(eligible, store) {
   const ranked = [...eligible].sort((a, b) => {
     const scoreDiff = Number(b.score ?? 0) - Number(a.score ?? 0);
     if (scoreDiff !== 0) return scoreDiff;
-    return Number(b.slot2_def ?? 0) - Number(a.slot2_def ?? 0);
+    const defDiff = Number(b.slot2_def ?? 0) - Number(a.slot2_def ?? 0);
+    if (defDiff !== 0) return defDiff;
+    return (a.is_art_variant ? 1 : 0) - (b.is_art_variant ? 1 : 0);
+  });
+
+  // Deduplicate art variants by canonical base ID, keeping the preferred (base) card first.
+  /** @type {Set<number>} */
+  const seenCanons = new Set();
+  const dedupedRanked = ranked.filter((card) => {
+    const cid = Number(card.id);
+    const canon = Number(card.base_card_id ?? cid) || cid;
+    if (seenCanons.has(canon)) return false;
+    seenCanons.add(canon);
+    return true;
   });
 
   // Pre-filter top candidate pool for fast O(1) synergy pairing
-  const topCandidates = ranked.slice(0, MAX_RANKED_CANDIDATES);
+  const topCandidates = dedupedRanked.slice(0, MAX_RANKED_CANDIDATES);
   const slot1Pool = [...topCandidates]
     .sort((a, b) => slot1Fitness(b) - slot1Fitness(a))
     .slice(0, MAX_SLOT1_CANDIDATES);
@@ -154,7 +163,7 @@ function solveTeam(eligible, store) {
   };
 
   // Pick 2 Slot 1 anchors
-  const r1s1 = pickBest(slot1Pool) ?? ranked[0];
+  const r1s1 = pickBest(slot1Pool) ?? dedupedRanked[0];
   const r2s1 = pickBest(slot1Pool) ?? r1s1;
 
   // Pick Slot 2 partners maximizing shared links + slot2_def from top candidates
@@ -187,12 +196,11 @@ function solveTeam(eligible, store) {
   // Pick 2 own floaters + 1 Friend Lead (copy of best leader/anchor)
   const f1 = pickBest(topCandidates) ?? r1s1;
   const f2 = pickBest(topCandidates) ?? r2s1;
-  const friendLead = ranked[0];
+  const friendLead = dedupedRanked[0];
 
   const squad = [r1s1, r1s2, r2s1, r2s2, f1, f2, friendLead];
-  const bench = ranked.filter((c) => !used.has(Number(c.id)));
 
-  return { squad, bench };
+  return { squad };
 }
 
 /**
@@ -301,7 +309,6 @@ function openModal(modalType, detail, renderFallbackHtml) {
 export function initSolverView(container, store) {
   /** @type {"lazy" | "bis" | "box"} */
   let activePool = "lazy";
-  let showAllBench = false;
   /** @type {string | null} */
   let lastPythonKey = null;
   /** @type {string} */
@@ -340,8 +347,6 @@ export function initSolverView(container, store) {
   let activeBundleId = null;
   /** @type {Array<Record<string, unknown>> | null} */
   let manualSquad = null;
-  /** @type {Array<Record<string, unknown>>} */
-  let currentBench = [];
   /** @type {number | null} */
   let selectedUnitId = null;
   /** @type {string | null} */
@@ -365,7 +370,7 @@ export function initSolverView(container, store) {
   }
 
   /**
-   * Normalizes a Python `pack_team_slot` or `bench` item into our UI card shape.
+   * Normalizes a Python `pack_team_slot` item into our UI card shape.
    * @param {Record<string, unknown>} slot
    */
   function normalizePythonSlot(slot) {
@@ -542,65 +547,10 @@ export function initSolverView(container, store) {
 
   /** @param {Record<string, unknown>} card */
   function inspectUnit(card) {
-    selectedUnitId = Number(card.id);
-    const links = Array.isArray(card.links) ? card.links : [];
-    const tags = Array.isArray(card.kit_tags) ? card.kit_tags : [];
-    const cats = Array.isArray(card.categories) ? card.categories : [];
-    const el = String(card.element ?? "");
-    const rarity = String(card.rarity ?? "");
-
-    openModal(
-      "unit-inspector",
-      { unit: card },
-      () => `
-        <div class="dialog-inner">
-          <div class="dialog-header">
-            <div>
-              <div class="unit-badges" style="margin-bottom:6px;">
-                <span class="badge-el ${elementClass(el)}">${escapeHtml(el)}</span>
-                <span class="badge-rarity" data-rarity="${escapeHtml(rarity)}">${escapeHtml(rarity)}</span>
-                <span class="badge-links">Score ${escapeHtml(card.score ?? "—")}</span>
-              </div>
-              <h2 class="dialog-title">${escapeHtml(card.name)}</h2>
-              <div style="font-size:13px; color:var(--text-secondary);">${escapeHtml(card.subname ?? "")}</div>
-            </div>
-            <button type="button" class="dialog-close" data-close-dialog aria-label="Close modal">✕</button>
-          </div>
-          <div class="dialog-kv-grid">
-            <div class="dialog-kv">
-              <div class="dialog-section-label">Slot 1 DEF</div>
-              <div class="mono" style="font-size:16px; font-weight:600;">${formatDef(Number(card.slot1_def ?? 0))}</div>
-            </div>
-            <div class="dialog-kv">
-              <div class="dialog-section-label">Slot 2 DEF</div>
-              <div class="mono" style="font-size:16px; font-weight:600;">${formatDef(Number(card.slot2_def ?? 0))}</div>
-            </div>
-          </div>
-          <div>
-            <div class="dialog-section-label">Leader Skill</div>
-            <div style="font-size:13px; color:var(--text-secondary); line-height:1.45;">${escapeHtml(card.leader_skill ?? "—")}</div>
-          </div>
-          <div>
-            <div class="dialog-section-label">Kit Mechanics</div>
-            <div class="dialog-chip-list">
-              ${tags.map((t) => `<span class="unit-tag">${escapeHtml(t)}</span>`).join("") || `<span class="unit-tag">Standard</span>`}
-            </div>
-          </div>
-          <div>
-            <div class="dialog-section-label">Link Skills (${links.length}/7)</div>
-            <div class="dialog-chip-list">
-              ${links.map((l) => `<span class="badge-links">${escapeHtml(l)}</span>`).join("")}
-            </div>
-          </div>
-          <div>
-            <div class="dialog-section-label">Categories</div>
-            <div class="dialog-chip-list">
-              ${cats.map((c) => `<span class="badge-cat">${escapeHtml(c)}</span>`).join("")}
-            </div>
-          </div>
-        </div>
-      `,
-    );
+    const id = Number(card?.id);
+    if (Number.isFinite(id) && id > 0) {
+      globalThis.open?.(`https://www.dokkandb.com/cards/${id}`, "_blank", "noopener,noreferrer");
+    }
   }
 
   /** @param {Record<string, unknown>} event */
@@ -716,22 +666,6 @@ export function initSolverView(container, store) {
     return String(card.name ?? "?").slice(0, 2).toUpperCase();
   }
 
-  /** @param {Record<string, unknown>} card */
-  function benchThumbHtml(card) {
-    const el = String(card.element ?? "").toUpperCase();
-    const url = thumbSrc(card);
-    return `
-      <span class="bench-thumb-wrap" data-el="${escapeHtml(el)}" aria-hidden="true">
-        <span class="bench-thumb-fallback">${escapeHtml(el || monogram(card))}</span>
-        ${
-          url
-            ? `<img class="bench-thumb-img" src="${escapeHtml(url)}" alt="" width="52" height="52" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
-            : ""
-        }
-      </span>
-    `;
-  }
-
   /**
    * Renders a Figma v6 horizontal unit card (96x96 rotation card or 72x72 floater card).
    * @param {Record<string, unknown>} card
@@ -754,14 +688,25 @@ export function initSolverView(container, store) {
     const tags = Array.isArray(card.kit_tags) && card.kit_tags.length > 0
       ? card.kit_tags.slice(0, compact ? 2 : 3).map(String).join(" · ")
       : `${el} · ${String(card.rarity ?? "UR")}`;
-    const url = thumbSrc(card);
+    const url = toCachedAssetUrl(thumbSrc(card));
+    const rarity = String(card.rarity ?? "UR").toUpperCase();
+    const cardClass = String(card.card_class ?? "Super");
+    const frameUrls = getOfficialFrameUrls(el, cardClass, rarity);
     const displayName = String(card.name ?? "");
     const isLeader = Boolean(card.is_leader);
     const isFriend = Boolean(card.is_friend);
+    const isVariant = Boolean(card.is_art_variant);
+    const hasAltVariants =
+      !isVariant && Array.isArray(card.variant_card_ids) && card.variant_card_ids.length > 0;
     const crownBadgeHtml = isLeader
       ? `<span class="v6-role-badge is-leader">LEADER</span>`
       : isFriend
         ? `<span class="v6-role-badge is-friend">FRIEND</span>`
+        : "";
+    const variantBadgeHtml = isVariant
+      ? `<span class="badge-variant is-compact" title="Alternative Art Variant">ALT</span>`
+      : hasAltVariants
+        ? `<span class="badge-variant is-base is-compact" title="Base card with Alternative Art Variant">BASE</span>`
         : "";
     const artTagHtml = isLeader
       ? `<span class="v6-art-corner-tag is-leader">LEAD</span>`
@@ -781,18 +726,40 @@ export function initSolverView(container, store) {
           aria-label="Inspect ${escapeHtml(displayName)}${isLeader ? " (Leader)" : isFriend ? " (Friend Leader)" : ""}"
         >
           <span class="v6-unit-art is-floater" aria-hidden="true">
-            <span class="v6-unit-fallback">${escapeHtml(monogram(card))}</span>
-            ${
-              url
-                ? `<img class="v6-unit-img" src="${escapeHtml(url)}" alt="" width="72" height="72" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
-                : ""
-            }
+            <span class="v6-unit-icon">
+              <span class="v6-unit-fallback">${escapeHtml(monogram(card))}</span>
+              ${
+                frameUrls
+                  ? `<img class="v6-unit-bg" src="${escapeHtml(frameUrls.bgUrl)}" alt="" width="56" height="56" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
+                  : ""
+              }
+              ${
+                url
+                  ? `<img class="v6-unit-img" src="${escapeHtml(url)}" alt="" width="70" height="70" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
+                  : ""
+              }
+              ${
+                frameUrls
+                  ? `<img class="v6-unit-rarity" src="${escapeHtml(frameUrls.rarityUrl)}" alt="" width="39" height="39" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />
+                     <img class="v6-unit-type" src="${escapeHtml(frameUrls.typeUrl)}" alt="" width="24" height="24" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
+                  : ""
+              }
+            </span>
             ${artTagHtml}
           </span>
           <span class="v6-unit-info is-floater">
             <span class="v6-unit-role-row">
-              <span class="v6-unit-role">${escapeHtml(roleLabel)} · ${potPct}%</span>
+              <span class="v6-unit-role">${escapeHtml(roleLabel)}</span>
+              <span
+                role="button"
+                tabindex="0"
+                class="v6-unit-hipo-btn ${potPct >= 100 ? "is-rainbow" : ""}"
+                data-cycle-hipo="${id}"
+                title="Click to cycle Hidden Potential (${potPct}%)"
+                aria-label="Cycle ${escapeHtml(displayName)} Hidden Potential from ${potPct}%"
+              >${potPct}%${potPct >= 100 ? "★" : ""}</span>
               ${crownBadgeHtml}
+              ${variantBadgeHtml}
             </span>
             <span class="v6-unit-name">${escapeHtml(displayName)}</span>
             <span class="v6-unit-kit">${escapeHtml(tags)}</span>
@@ -811,18 +778,40 @@ export function initSolverView(container, store) {
         aria-label="Inspect ${escapeHtml(displayName)}${isLeader ? " (Leader)" : isFriend ? " (Friend Leader)" : ""}"
       >
         <span class="v6-unit-art" aria-hidden="true">
-          <span class="v6-unit-fallback">${escapeHtml(monogram(card))}</span>
-          ${
-            url
-              ? `<img class="v6-unit-img" src="${escapeHtml(url)}" alt="" width="96" height="96" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
-              : ""
-          }
+          <span class="v6-unit-icon">
+            <span class="v6-unit-fallback">${escapeHtml(monogram(card))}</span>
+            ${
+              frameUrls
+                ? `<img class="v6-unit-bg" src="${escapeHtml(frameUrls.bgUrl)}" alt="" width="72" height="72" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
+                : ""
+            }
+            ${
+              url
+                ? `<img class="v6-unit-img" src="${escapeHtml(url)}" alt="" width="90" height="90" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
+                : ""
+            }
+            ${
+              frameUrls
+                ? `<img class="v6-unit-rarity" src="${escapeHtml(frameUrls.rarityUrl)}" alt="" width="50" height="50" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />
+                   <img class="v6-unit-type" src="${escapeHtml(frameUrls.typeUrl)}" alt="" width="31" height="31" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
+                : ""
+            }
+          </span>
           ${artTagHtml}
         </span>
         <span class="v6-unit-info">
           <span class="v6-unit-role-row">
-            <span class="v6-unit-role">${escapeHtml(roleLabel)} · ${potPct}%</span>
+            <span class="v6-unit-role">${escapeHtml(roleLabel)}</span>
+            <span
+              role="button"
+              tabindex="0"
+              class="v6-unit-hipo-btn ${potPct >= 100 ? "is-rainbow" : ""}"
+              data-cycle-hipo="${id}"
+              title="Click to cycle Hidden Potential (${potPct}%)"
+              aria-label="Cycle ${escapeHtml(displayName)} Hidden Potential from ${potPct}%"
+            >${potPct}%${potPct >= 100 ? "★" : ""}</span>
             ${crownBadgeHtml}
+            ${variantBadgeHtml}
           </span>
           <span class="v6-unit-name">${escapeHtml(displayName)}</span>
           <span class="v6-unit-stats">DEF ${escapeHtml(defText)} · ${escapeHtml(saText)}</span>
@@ -1090,23 +1079,21 @@ export function initSolverView(container, store) {
       return;
     }
 
-    /** @type {{ squad: Array<Record<string, unknown>>, bench: Array<Record<string, unknown>> } | null} */
+    /** @type {{ squad: Array<Record<string, unknown>> } | null} */
     let solved = null;
     if (pythonSolveResult && pythonSolveResult.ok === true && !manualSquad) {
       const pyRot1 = Array.isArray(pythonSolveResult.rot1) ? pythonSolveResult.rot1.map(normalizePythonSlot) : [];
       const pyRot2 = Array.isArray(pythonSolveResult.rot2) ? pythonSolveResult.rot2.map(normalizePythonSlot) : [];
       const pyFloaters = Array.isArray(pythonSolveResult.floaters) ? pythonSolveResult.floaters.map(normalizePythonSlot) : [];
-      const pyBench = Array.isArray(pythonSolveResult.bench) ? pythonSolveResult.bench.map(normalizePythonSlot) : [];
       if (pyRot1.length >= 2 && pyRot2.length >= 2 && pyFloaters.length >= 3) {
         solved = {
           squad: [pyRot1[0], pyRot1[1], pyRot2[0], pyRot2[1], pyFloaters[0], pyFloaters[1], pyFloaters[2]],
-          bench: pyBench,
         };
       }
     }
     if (!solved) {
       const eligible = getEligibleCards(event);
-      solved = manualSquad ? { squad: manualSquad, bench: currentBench } : solveTeam(eligible, store);
+      solved = manualSquad ? { squad: manualSquad } : solveTeam(eligible, store);
       if (solved && solved.squad.length >= 7 && !solved.squad.some((c) => c?.is_leader || c?.is_friend)) {
         solved.squad = solved.squad.map((c, i) => ({
           ...c,
@@ -1151,13 +1138,10 @@ export function initSolverView(container, store) {
     }
 
     manualSquad = solved.squad;
-    currentBench = solved.bench;
     const [r1s1, r1s2, r2s1, r2s2, f1, f2, friend] = solved.squad;
     const leaderShort = String(r1s1?.name ?? "Auto").split(" (")[0];
     const metrics = computeSquadMetrics(solved.squad, event, store);
     const totalLinksActive = Math.min(28, Math.round(metrics.avgLinks * 4));
-    const benchLimit = showAllBench ? BENCH_RENDER_LIMIT : 3;
-    const visibleBench = currentBench.slice(0, benchLimit);
 
     const phases = Array.isArray(event.phases) ? event.phases : [];
     const peakPhase = phases.reduce(
@@ -1278,39 +1262,6 @@ export function initSolverView(container, store) {
       ? Math.max(1, pythonSolveResult.rot2_shared_ki_links.length * 2)
       : Math.min(4, Math.max(1, Math.floor(r2LinksCount / 2)));
 
-    const benchHtml =
-      currentBench.length === 0
-        ? `<li class="v6-bench-empty">All eligible units are currently slotted.</li>`
-        : visibleBench
-            .map((card, idx) => {
-              const id = Number(card.id);
-              const roleHint = idx === 0 ? "Slot 1" : "Floater";
-              const scoreVal = Number(card.score ?? 0).toFixed(1);
-              const slotOptions = SLOT_LABELS.slice(0, 6)
-                .map(
-                  (lbl, sIdx) =>
-                    `<option value="${sIdx}" ${sIdx === 4 ? "selected" : ""}>${escapeHtml(lbl)}</option>`,
-                )
-                .join("");
-              return `
-                <li class="v6-bench-row bench-item" data-bench-id="${id}">
-                  <button type="button" class="v6-bench-btn" data-inspect-id="${id}" aria-label="Inspect ${escapeHtml(card.name)}">
-                    ${benchThumbHtml(card)}
-                    <span class="v6-bench-name">${escapeHtml(card.name)}</span>
-                    <span class="v6-bench-meta">${roleHint} · ${scoreVal}</span>
-                  </button>
-                  <div class="bench-actions">
-                    <select class="bench-swap-select" data-swap-slot="${id}" aria-label="Target slot for ${escapeHtml(card.name)}">
-                      ${slotOptions}
-                    </select>
-                    <button type="button" class="btn-bench is-swap" data-swap-id="${id}">Swap</button>
-                    <button type="button" class="btn-bench is-exclude" data-exclude-id="${id}">Don't Own</button>
-                  </div>
-                </li>
-              `;
-            })
-            .join("");
-
     container.innerHTML = `
       <div class="solver-shell">
         ${buildSubheaderHtml(leaderShort)}
@@ -1391,20 +1342,6 @@ export function initSolverView(container, store) {
               ${railLoadoutHtml}
 
               <button type="button" class="v6-playbook-link" id="btn-boss-playbook">Full Playbook &amp; Phases →</button>
-
-              <section class="v6-bench-section" aria-label="Bench shortlist">
-                <div class="v6-bench-head">
-                  <span class="rail-eyebrow">BENCH SHORTLIST (${currentBench.length})</span>
-                  ${
-                    currentBench.length > 3
-                      ? `<button type="button" class="v6-bench-toggle" id="btn-bench-toggle">${showAllBench ? "Show less" : `Show all (${Math.min(currentBench.length, BENCH_RENDER_LIMIT)})`}</button>`
-                      : ""
-                  }
-                </div>
-                <ul class="v6-bench-list">
-                  ${benchHtml}
-                </ul>
-              </section>
             </aside>
           </div>
         </div>
@@ -1412,58 +1349,36 @@ export function initSolverView(container, store) {
     `;
 
     bindControls(event, solved.squad);
-    container.querySelector("#btn-bench-toggle")?.addEventListener("click", () => {
-      showAllBench = !showAllBench;
-      render(selectedEventId);
-    });
 
-    // Inspect unit click (rotation tiles, floater tiles, bench names)
+    // Inline Hidden Potential cycle (re-solves with updated HiPo %)
+    for (const hipoBtn of container.querySelectorAll("[data-cycle-hipo]")) {
+      const cycle = (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        const id = Number(hipoBtn.getAttribute("data-cycle-hipo"));
+        const current = Number(store.box.potentialMap?.[String(id)] ?? 55);
+        const next = nextHipoValue(current);
+        manualSquad = null;
+        store.setBox({
+          ...store.box,
+          potentialMap: { ...store.box.potentialMap, [String(id)]: next },
+        });
+      };
+      hipoBtn.addEventListener("click", cycle);
+      hipoBtn.addEventListener("keydown", (e) => {
+        const ke = /** @type {KeyboardEvent} */ (e);
+        if (ke.key === "Enter" || ke.key === " ") cycle(e);
+      });
+    }
+
+    // Open card on DokkanDB (rotation tiles, floater tiles)
     for (const btn of container.querySelectorAll("[data-inspect-id]")) {
-      btn.addEventListener("click", () => {
+      btn.addEventListener("click", (e) => {
+        if (e.target instanceof HTMLElement && e.target.closest("[data-cycle-hipo]")) return;
         const id = Number(btn.getAttribute("data-inspect-id"));
         const card = store.getCardById(id);
         if (card) {
           inspectUnit(card);
-        }
-      });
-    }
-
-    // Bench Swap action (client-side live recalculation)
-    for (const swapBtn of container.querySelectorAll("[data-swap-id]")) {
-      swapBtn.addEventListener("click", () => {
-        const benchId = Number(swapBtn.getAttribute("data-swap-id"));
-        const slotSelect = container.querySelector(`[data-swap-slot="${benchId}"]`);
-        const slotIdx = slotSelect instanceof HTMLSelectElement ? Number(slotSelect.value) : 4;
-        const incoming = currentBench.find((c) => Number(c.id) === benchId);
-        if (!incoming || !manualSquad || slotIdx < 0 || slotIdx >= 6) {
-          return;
-        }
-        const outgoing = manualSquad[slotIdx];
-        const nextSquad = [...manualSquad];
-        nextSquad[slotIdx] = incoming;
-        const nextBench = currentBench.filter((c) => Number(c.id) !== benchId);
-        if (outgoing && !nextSquad.some((c) => Number(c.id) === Number(outgoing.id))) {
-          nextBench.push(outgoing);
-          nextBench.sort((a, b) => Number(b.score ?? 0) - Number(a.score ?? 0));
-        }
-        manualSquad = nextSquad;
-        currentBench = nextBench;
-        render(selectedEventId);
-      });
-    }
-
-    // Bench Don't Own action (excludes unit and re-solves)
-    for (const exBtn of container.querySelectorAll("[data-exclude-id]")) {
-      exBtn.addEventListener("click", () => {
-        const id = Number(exBtn.getAttribute("data-exclude-id"));
-        manualSquad = null;
-        if (!store.box.excludedIds.includes(id)) {
-          store.setBox({
-            ...store.box,
-            excludedIds: [...store.box.excludedIds, id],
-          });
-        } else {
-          render(selectedEventId);
         }
       });
     }
