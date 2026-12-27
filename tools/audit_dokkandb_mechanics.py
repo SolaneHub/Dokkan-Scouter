@@ -116,6 +116,7 @@ UNKNOWN_EFF_SAMPLE_TIMINGS: frozenset[int] = frozenset({1, 4, 5, 6, 7, 15})
 HANDLED_CAUSALITY_TYPES: frozenset[int] = frozenset({3, 19, 24, 34, 41, 42, 43})
 KNOWN_NON_DEFENSIVE_CAUSALITY_TYPES: frozenset[int] = frozenset(
     {
+        0,  # Legacy DokkanDB sentinel (no causality / unconditional)
         1,
         2,
         4,

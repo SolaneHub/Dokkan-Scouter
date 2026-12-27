@@ -334,7 +334,16 @@ class DokkanConstraintSolver:
                         )
 
             if mission_batch is not None:
-                for req_count, cat_name in getattr(mission_batch, "required_categories", []):
+                req_rainbow = bool(getattr(mission_batch, "requires_rainbow", False))
+                missing_types: set[int] = (
+                    {0, 1, 2, 3, 4} - {tc.element % 10 for tc in team_cards}
+                    if req_rainbow
+                    else set()
+                )
+                req_cats_raw: list[tuple[int, str]] = list(
+                    getattr(mission_batch, "required_categories", None) or []
+                )
+                for req_count, cat_name in req_cats_raw:
                     if req_count >= 6:
                         continue
                     c_lower = cat_name.strip().lower()
@@ -344,17 +353,35 @@ class DokkanConstraintSolver:
                         if any(c_cat.strip().lower() == c_lower for c_cat in tc.categories)
                     )
                     deficit = req_count - current_cnt
-                    if deficit > 0 and slots_left <= deficit:
-                        cat_cands = [
-                            c
-                            for c in candidate_subset
-                            if any(c_cat.strip().lower() == c_lower for c_cat in c.categories)
-                        ]
+                    if deficit <= 0:
+                        continue
+                    cat_cands: list[DokkanCard] = [
+                        c
+                        for c in candidate_subset
+                        if any(c_cat.strip().lower() == c_lower for c_cat in c.categories)
+                    ]
+                    if slots_left <= deficit:
                         if cat_cands:
                             candidate_subset = cat_cands
                             logs.append(
                                 f"Enforced slot for mission Category '{cat_name}' (Current: {current_cnt}/{req_count})"
                             )
+                    elif req_rainbow and missing_types:
+                        flex_left = slots_left - deficit
+                        cat_types: set[int] = {c.element % 10 for c in cat_cands}
+                        flex_only_types: set[int] = missing_types - cat_types
+                        if len(flex_only_types) >= flex_left:
+                            joint_cands: list[DokkanCard] = [
+                                c
+                                for c in candidate_subset
+                                if any(c_cat.strip().lower() == c_lower for c_cat in c.categories)
+                                or (c.element % 10) in flex_only_types
+                            ]
+                            if joint_cands:
+                                candidate_subset = joint_cands
+                                logs.append(
+                                    f"Reserved flex slot for Rainbow types {sorted(flex_only_types)} alongside Category '{cat_name}'"
+                                )
 
                 for req_count, char_name in getattr(mission_batch, "required_characters", []):
                     char_lower = str(char_name).strip().lower()
@@ -374,17 +401,13 @@ class DokkanConstraintSolver:
                                 f"Enforced slot for mission Character '{char_name}' (Current: {current_cnt}/{req_count})"
                             )
 
-                if getattr(mission_batch, "requires_rainbow", False):
-                    missing_types = {0, 1, 2, 3, 4} - {tc.element % 10 for tc in team_cards}
-                    if missing_types and slots_left <= len(missing_types):
-                        rb_cands = [
-                            c for c in candidate_subset if (c.element % 10) in missing_types
-                        ]
-                        if rb_cands:
-                            candidate_subset = rb_cands
-                            logs.append(
-                                f"Enforced slot for Rainbow type ({len(missing_types)} missing types)"
-                            )
+                if req_rainbow and missing_types and slots_left <= len(missing_types):
+                    rb_cands = [c for c in candidate_subset if (c.element % 10) in missing_types]
+                    if rb_cands:
+                        candidate_subset = rb_cands
+                        logs.append(
+                            f"Enforced slot for Rainbow type ({len(missing_types)} missing types)"
+                        )
 
             if slots_left <= s1_deficit:
                 s1_pool = [

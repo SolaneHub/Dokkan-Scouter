@@ -43,44 +43,68 @@ def leader_meets_mission_constraints(
     if mission_batch is None:
         return True
 
+    req_super = bool(getattr(mission_batch, "requires_all_super", False))
+    req_extreme = bool(getattr(mission_batch, "requires_all_extreme", False))
+    if req_super:
+        if not leader.is_super:
+            return False
+        eligible = [o for o in eligible if o.is_super]
+        if len(eligible) < 5:
+            return False
+    if req_extreme:
+        if not leader.is_extreme:
+            return False
+        eligible = [o for o in eligible if o.is_extreme]
+        if len(eligible) < 5:
+            return False
+
+    req_rainbow = bool(getattr(mission_batch, "requires_rainbow", False))
+    missing_types = {0, 1, 2, 3, 4} - {leader.element % 10}
+    if req_rainbow:
+        covered_types = {leader.element % 10} | {o.element % 10 for o in eligible}
+        if len(covered_types) < 5:
+            return False
+
     req_categories = getattr(mission_batch, "required_categories", [])
     if req_categories:
         all_pool = [leader, *eligible]
         for req_cnt, req_cat in req_categories:
             cat_lower = req_cat.strip().lower()
-            matching_cnt = sum(
-                1
-                for card in all_pool
-                if any(c_cat.strip().lower() == cat_lower for c_cat in card.categories)
-            )
+            leader_in_cat = any(c_cat.strip().lower() == cat_lower for c_cat in leader.categories)
+            cat_subs = [
+                o
+                for o in eligible
+                if any(c_cat.strip().lower() == cat_lower for c_cat in o.categories)
+            ]
+            matching_cnt = (1 if leader_in_cat else 0) + len(cat_subs)
             if matching_cnt < req_cnt:
                 return False
+            if req_rainbow:
+                needed_cat_subs = max(0, int(req_cnt) - (1 if leader_in_cat else 0))
+                flex_subs = max(0, 5 - needed_cat_subs)
+                cat_sub_types = {o.element % 10 for o in cat_subs}
+                non_cat_sub_types = {
+                    o.element % 10
+                    for o in eligible
+                    if not any(c_cat.strip().lower() == cat_lower for c_cat in o.categories)
+                }
+                uncovered_by_cat = missing_types - cat_sub_types
+                if len(uncovered_by_cat) > flex_subs or not uncovered_by_cat.issubset(
+                    non_cat_sub_types
+                ):
+                    return False
 
     req_characters = getattr(mission_batch, "required_characters", [])
     if req_characters:
         all_pool = [leader, *eligible]
         for req_cnt, req_char in req_characters:
-            char_lower = req_char.strip().lower()
+            char_lower = str(req_char).strip().lower()
             matching_cnt = sum(
                 1 for card in all_pool if char_lower in (card.name or "").strip().lower()
             )
             if matching_cnt < req_cnt:
                 return False
 
-    if (
-        getattr(mission_batch, "requires_all_super", False)
-        and (1 if leader.is_super else 0) + sum(1 for o in eligible if o.is_super) < 6
-    ):
-        return False
-    if (
-        getattr(mission_batch, "requires_all_extreme", False)
-        and (1 if leader.is_extreme else 0) + sum(1 for o in eligible if o.is_extreme) < 6
-    ):
-        return False
-    if getattr(mission_batch, "requires_rainbow", False):
-        covered_types = {leader.element % 10} | {o.element % 10 for o in eligible}
-        if len(covered_types) < 5:
-            return False
     return True
 
 

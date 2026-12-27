@@ -121,7 +121,7 @@ CURATED_PERMANENT_MEMORIES: list[dict[str, Any]] = [
         "priority": 8,
     },
     {
-        "id": 50017,
+        "id": 50012,
         "name": "Super Hero Fading Away",
         "categories": ["Super Heroes"],
         "effect": '"Super Heroes" Category allies\' ATK & DEF +10% in battle',
@@ -129,7 +129,7 @@ CURATED_PERMANENT_MEMORIES: list[dict[str, Any]] = [
         "priority": 10,
     },
     {
-        "id": 50014,
+        "id": 50003,
         "name": "Kakarot",
         "categories": ["Movie Heroes"],
         "effect": '"Movie Heroes" Category allies\' Ki +1 and ATK & DEF +20% in battle',
@@ -137,7 +137,7 @@ CURATED_PERMANENT_MEMORIES: list[dict[str, Any]] = [
         "priority": 10,
     },
     {
-        "id": 50018,
+        "id": 50014,
         "name": "Goku and Chi-Chi's Interview",
         "categories": ["Bond of Parent and Child"],
         "effect": '"Bond of Parent and Child" Category allies\' ATK & DEF +10% in battle',
@@ -145,7 +145,7 @@ CURATED_PERMANENT_MEMORIES: list[dict[str, Any]] = [
         "priority": 9,
     },
     {
-        "id": 30014,
+        "id": 30013,
         "name": "Confident Gogeta",
         "categories": ["Fused Fighters"],
         "effect": '"Fused Fighters" Category allies\' ATK & DEF +10% in battle',
@@ -153,7 +153,7 @@ CURATED_PERMANENT_MEMORIES: list[dict[str, Any]] = [
         "priority": 9,
     },
     {
-        "id": 40011,
+        "id": 40009,
         "name": "Trunks and Mai's Departure",
         "categories": ["Future Saga"],
         "effect": '"Future Saga" Category allies\' ATK & DEF +10% in battle',
@@ -161,7 +161,7 @@ CURATED_PERMANENT_MEMORIES: list[dict[str, Any]] = [
         "priority": 9,
     },
     {
-        "id": 40012,
+        "id": 40011,
         "name": "Endless Battles of Saiyans",
         "categories": ["Power Beyond Super Saiyan"],
         "effect": '"Power Beyond Super Saiyan" Category allies\' Ki +1 and ATK & DEF +20% in battle',

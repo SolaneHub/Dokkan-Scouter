@@ -157,6 +157,8 @@ def _build_super_attacks(
     ]
 
     sa_actions = [a for a in action_summary if a["action_type"] >= 2]
+    if action_summary and not sa_actions:
+        return []
     count = max(len(sa_actions), len(sa_rates), len(sa_names))
     if count == 0:
         return []
@@ -360,7 +362,10 @@ def assemble_stage_boss_summary(
                             break
 
                 e_base_sa = max((sa["damage"] for sa in super_attacks), default=0)
-                if e_base_sa <= 0 and e_atk > 0:
+                can_super = (not action_summary) or any(
+                    a["action_type"] >= 2 for a in action_summary
+                )
+                if e_base_sa <= 0 and e_atk > 0 and can_super:
                     fallback_mult = (
                         3.5
                         if (stage_diff >= 5 or e_atk >= 1_000_000)

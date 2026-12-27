@@ -121,12 +121,16 @@ class MissionParser:
         stage_num = applicable_stages[0] if applicable_stages else None
 
         categories: list[tuple[int, str]] = []
-        # Pattern: 6 "Dragon Ball Seekers" Category or 6 'Pure Saiyans' Category
+        # Pattern: 6 "Goku's Family" Category or 6 'Pure Saiyans' Category (allow apostrophes inside double quotes)
         cat_matches = re.findall(
-            r'(\d+)(?:\s+or\s+more)?\s+["\']([^"\']+)["\']\s+Category', desc, re.IGNORECASE
+            r'(\d+)(?:\s+or\s+more)?\s+(?:"([^"]+)"|\'([^\']+)\')\s+Category',
+            desc,
+            re.IGNORECASE,
         )
-        for count_str, cat_name in cat_matches:
-            categories.append((int(count_str), cat_name.strip()))
+        for count_str, dq_cat, sq_cat in cat_matches:
+            cat_name = (dq_cat or sq_cat).strip()
+            if cat_name:
+                categories.append((int(count_str), cat_name))
 
         cat_names_lower = {c.lower() for _, c in categories}
         required_characters: list[tuple[int, str]] = []
@@ -135,12 +139,12 @@ class MissionParser:
             counted_char_matches = re.findall(
                 r"with\s+(?:at\s+least\s+)?(\d+)(?:\s+or\s+more)?\s+"
                 r"(?:characters?\s+(?:whose\s+names?\s+includes?\s+)?)?"
-                r'["\']([^"\']+)["\'](?!\s+Category)\s+(?:characters?\s+)?on\s+your\s+team',
+                r'(?:"([^"]+)"|\'([^\']+)\')(?!\s+Category)\s+(?:characters?\s+)?on\s+your\s+team',
                 source_text,
                 re.IGNORECASE,
             )
-            for cnt_str, char_name in counted_char_matches:
-                clean_char = char_name.strip()
+            for cnt_str, dq_char, sq_char in counted_char_matches:
+                clean_char = (dq_char or sq_char).strip()
                 key = clean_char.lower()
                 if clean_char and key not in cat_names_lower and key not in seen_chars:
                     seen_chars.add(key)
@@ -150,12 +154,12 @@ class MissionParser:
                 r"(?:with|including)\s+"
                 r"(?:a\s+character\s+whose\s+name\s+includes\s+|"
                 r"characters?\s+whose\s+names?\s+includes?\s+)?"
-                r'["\']([^"\']+)["\'](?!\s+Category)\s+(?:characters?\s+)?on\s+your\s+team',
+                r'(?:"([^"]+)"|\'([^\']+)\')(?!\s+Category)\s+(?:characters?\s+)?on\s+your\s+team',
                 source_text,
                 re.IGNORECASE,
             )
-            for char_name in single_char_matches:
-                clean_char = char_name.strip()
+            for dq_char, sq_char in single_char_matches:
+                clean_char = (dq_char or sq_char).strip()
                 key = clean_char.lower()
                 if clean_char and key not in cat_names_lower and key not in seen_chars:
                     seen_chars.add(key)
