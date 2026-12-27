@@ -6,6 +6,8 @@ import argparse
 import functools
 import json
 import re
+import threading
+import time
 import urllib.error
 import urllib.request
 from datetime import UTC, datetime
@@ -198,6 +200,7 @@ class ScouterWebHandler(SimpleHTTPRequestHandler):
                     "engine": "python-solver",
                     "version": __web_version__,
                     "core_version": __version__,
+                    **self.api.catalog_status(),
                 },
             )
             return
@@ -253,12 +256,33 @@ class ScouterWebHandler(SimpleHTTPRequestHandler):
             self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": str(exc)})
 
 
+def _start_background_warmup(api: DesktopScouterApi) -> threading.Thread:
+    """Starts a daemon thread to warm the solver catalog cache without blocking HTTP bind."""
+
+    def _run() -> None:
+        t0 = time.monotonic()
+        try:
+            count = api.warm_catalog_cache()
+        except Exception as exc:
+            print(f"[warmup] Catalog cache warmup failed: {exc}", flush=True)
+        else:
+            print(
+                f"[warmup] Ready: {count} cards cached in {time.monotonic() - t0:.2f}s",
+                flush=True,
+            )
+
+    thread = threading.Thread(target=_run, name="solver-cache-warmup", daemon=True)
+    thread.start()
+    return thread
+
+
 def create_web_server(
     *,
     host: str = "127.0.0.1",
     port: int = 8000,
     web_dir: Path | None = None,
     engine: BotEngineProtocol | None = None,
+    prewarm: bool = False,
 ) -> ThreadingHTTPServer:
     """Creates a configured `ThreadingHTTPServer` bound to `DesktopScouterApi`."""
     resolved_dir = (web_dir or _DEFAULT_WEB_DIR).resolve()
@@ -270,7 +294,29 @@ def create_web_server(
 
     _BoundHandler.api = api
     handler_factory = functools.partial(_BoundHandler, directory=str(resolved_dir))
-    return ThreadingHTTPServer((host, port), handler_factory)
+    server = ThreadingHTTPServer((host, port), handler_factory)
+    if prewarm:
+        _start_background_warmup(api)
+    return server
+
+
+def warm_cache_cli(engine: BotEngineProtocol | None = None) -> int:
+    """Pre-warms the disk catalog cache for build-time deployments (e.g. Render Build Command)."""
+    cache_dir = AppPaths.get_cache_dir()
+    print(f"[warm-cache] Target cache dir: {cache_dir}", flush=True)
+    t0 = time.monotonic()
+    active_engine = engine if engine is not None else BotEngine()
+    api = DesktopScouterApi(active_engine)
+    try:
+        count = api.warm_catalog_cache()
+    except Exception as exc:
+        print(f"[warm-cache] Warning: failed to warm cache ({exc}); continuing build.", flush=True)
+        return 0
+    print(
+        f"[warm-cache] Done: {count} cards cached in {time.monotonic() - t0:.2f}s",
+        flush=True,
+    )
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -280,9 +326,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--web-dir", type=Path, default=_DEFAULT_WEB_DIR)
+    parser.add_argument(
+        "--warm-cache",
+        action="store_true",
+        help="Populate the solver disk cache and exit (for build-time pre-warming).",
+    )
     args = parser.parse_args(argv)
 
-    server = create_web_server(host=args.host, port=args.port, web_dir=args.web_dir)
+    if args.warm_cache:
+        return warm_cache_cli()
+
+    server = create_web_server(host=args.host, port=args.port, web_dir=args.web_dir, prewarm=True)
     print(f"Dokkan Scouter Web + Python AI Solver on http://{args.host}:{args.port}/", flush=True)
     try:
         server.serve_forever()

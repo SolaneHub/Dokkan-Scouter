@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from tests.harness.fake_desktop_engine import FakeDesktopEngine
 
-from dokkan_scouter.ui.web_server import create_web_server, parse_numeric_id
+from dokkan_scouter.ui.web_server import create_web_server, parse_numeric_id, warm_cache_cli
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -62,6 +62,8 @@ def test_web_server_health_and_solve_endpoints(tmp_path: Path) -> None:
         assert health["engine"] == "python-solver"
         assert isinstance(health["version"], str)
         assert isinstance(health["core_version"], str)
+        assert health["catalog_ready"] is False
+        assert health["catalog_warming"] is False
 
         conn.request("GET", "/api/missions?eventId=ev_901&eventName=Red%20Zone&stageNum=1")
         resp_m = conn.getresponse()
@@ -234,3 +236,38 @@ def test_web_server_solve_bis_mode_respects_excluded_ids_and_returns_bench(
             for slot in cast("list[dict[str, Any]]", body[key])
         }
         assert excluded_id not in slotted_ids
+
+
+@pytest.mark.fast
+def test_web_server_prewarm_and_warm_cache_cli(tmp_path: Path) -> None:
+    import time
+
+    (tmp_path / "index.html").write_text("<h1>Dokkan</h1>", encoding="utf-8")
+    engine = FakeDesktopEngine()
+    server = create_web_server(
+        host="127.0.0.1", port=0, web_dir=tmp_path, engine=engine, prewarm=True
+    )
+    port = int(server.server_address[1])
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
+    thread.start()
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        ready = False
+        for _ in range(50):
+            conn.request("GET", "/api/health")
+            resp = conn.getresponse()
+            health = cast("dict[str, Any]", json.loads(resp.read().decode("utf-8")))
+            if health.get("catalog_ready") is True:
+                ready = True
+                break
+            time.sleep(0.02)
+        assert ready is True
+    finally:
+        conn.close()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+    assert warm_cache_cli(engine=FakeDesktopEngine()) == 0

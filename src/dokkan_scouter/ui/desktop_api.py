@@ -62,6 +62,7 @@ class DesktopScouterApi:
     def __init__(self, engine: BotEngineProtocol) -> None:
         self._engine = engine
         self._catalog_cache: list[Any] | None = None
+        self._catalog_warming: bool = False
         self._catalog_lock = threading.Lock()
         self._cache_lock = threading.Lock()
         self._solver_lock = threading.Lock()
@@ -169,33 +170,48 @@ class DesktopScouterApi:
     def _on_log(self, msg: str) -> None:
         self._logs.append(str(msg))
 
+    def catalog_status(self) -> dict[str, bool]:
+        """Return whether the in-memory solver catalog cache is ready or warming up."""
+        return {
+            "catalog_ready": self._catalog_cache is not None,
+            "catalog_warming": self._catalog_warming,
+        }
+
+    def warm_catalog_cache(self) -> int:
+        """Populate the solver catalog cache eagerly and return loaded card count."""
+        return len(self._get_catalog_pool())
+
     def _get_catalog_pool(self) -> list[Any]:
         cached = self._catalog_cache
         if cached is not None:
             return cached
         with self._catalog_lock:
             if self._catalog_cache is None:
-                pool = self._engine.load_catalog_pool(self._engine.dokkandb, category_ids=None)
-                name_updates: dict[int, tuple[str, str]] = {}
-                meta_updates: dict[int, tuple[str, str, str, str]] = {}
-                for c in pool:
-                    cid = int(getattr(c, "card_id", getattr(c, "id", 0)) or 0)
-                    if cid > 0:
-                        name = str(getattr(c, "name", f"Card {cid}") or f"Card {cid}").replace(
-                            "\n", " "
-                        )
-                        color = card_type_color(c)
-                        name_updates[cid] = (name, color)
-                        meta_updates[cid] = (
-                            name,
-                            color,
-                            card_type_code(c),
-                            card_rarity_label(c),
-                        )
-                with self._cache_lock:
-                    self._card_name_cache.update(name_updates)
-                    self._card_meta_cache.update(meta_updates)
-                self._catalog_cache = pool
+                self._catalog_warming = True
+                try:
+                    pool = self._engine.load_catalog_pool(self._engine.dokkandb, category_ids=None)
+                    name_updates: dict[int, tuple[str, str]] = {}
+                    meta_updates: dict[int, tuple[str, str, str, str]] = {}
+                    for c in pool:
+                        cid = int(getattr(c, "card_id", getattr(c, "id", 0)) or 0)
+                        if cid > 0:
+                            name = str(getattr(c, "name", f"Card {cid}") or f"Card {cid}").replace(
+                                "\n", " "
+                            )
+                            color = card_type_color(c)
+                            name_updates[cid] = (name, color)
+                            meta_updates[cid] = (
+                                name,
+                                color,
+                                card_type_code(c),
+                                card_rarity_label(c),
+                            )
+                    with self._cache_lock:
+                        self._card_name_cache.update(name_updates)
+                        self._card_meta_cache.update(meta_updates)
+                    self._catalog_cache = pool
+                finally:
+                    self._catalog_warming = False
             return self._catalog_cache
 
     def _serialize_excluded(self) -> list[dict[str, Any]]:
