@@ -5,6 +5,16 @@ All notable changes to **Dokkan-Scouter Web (Event Clearing)** will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the web app follows independent Semantic Versioning (`web-vX.Y.Z`, tracked in `src/dokkan_scouter/_version.py` as `__web_version__`).
 
+## [web-v1.1.0] - 2026-12-27
+
+### Web App & UI
+- **Official Composite Card Frames & Variant Badges (`web/js/store.js`, `web/js/box.js`, `web/js/solver.js`, `web/js/modals.js`, `web/styles/*`)**: routed card thumbnails and layers through the cached `/api/asset` proxy with official DokkanDB rarity/type frames and `ALT` / `BASE` art-variant badges.
+- **Box Multi-Select & Quick HiPo Cycling (`web/js/box.js`, `web/styles/box.css`)**: added multi-select bulk ownership actions, direct DokkanDB links, and inline Hidden Potential cycling.
+- **Unit Inspector Transformations & Solver Cleanup (`web/js/modals.js`, `web/js/solver.js`, `web/styles/modals.css`, `web/styles/solver.css`, `tests/js_harness/test_web_flows.mjs`)**: added transformation form switching, Leader Skill display, and HiPo slider in the unit inspector; deduplicated art variants canonically and removed the Bench section from the solver view.
+
+### Backend & Data
+- **Asset Proxy, Live Filtering & Exported Forms (`src/dokkan_scouter/ui/web_server.py`, `tools/export_web_data.py`, `web/data/*.json`)**: added `/api/asset` disk caching, unreleased card filtering in `/api/solve`, and live-filtered `cards.json` / `events.json` / `demo_box.json` exports including transformation metadata.
+
 ## [web-v1.0.1] - 2026-12-27
 
 ### Web App & UI

@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.0.1] - 2026-12-27
+
+### Desktop Studio & Packaging
+- **macOS Native Window & `.app` Bundle (`build_exe.py`, `ui.desktop_app`, `assets/ui/styles/base.css`)**: switched macOS standalone builds to `--windowed` `.app` bundles by default (with `--console` opt-in), disabled frameless mode on macOS to use native window chrome, and hid the custom titlebar on `darwin`.
+
+### Automation & AI Solver
+- **Farming Recovery & Art-Variant Tie-Breaking (`automation.tasks.stage_farm`, `automation.tasks.task_recovery`, `ai.solver.pool`, `tests/automation/test_farming_flows.py`, `tests/ai/models/test_art_variants_and_potential.py`)**: prevented blind recovery taps outside `post_results` screens, guarded team-prep state behind `box_filter_initialized`, and preferred base cards over art variants when deduplication ranks tie.
+
+### Web Server & Companion Sync
+- **Cached Asset Proxy & Live-Only Filtering (`ui.web_server`, `tools/export_web_data.py`)**: added disk-cached `/api/asset` PNG proxying with `no-cache` headers on static web files, excluded unreleased cards from `/api/solve`, and added live-timestamp filtering, art-variant links, and transformation forms to web exports (paired with `web-v1.1.0`).
+
 ## [v5.0.0] - 2026-12-27
 
 ### Breaking & Architecture
