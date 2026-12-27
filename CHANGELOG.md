@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.0.2] - 2026-12-27
+
+### Automation & Vision
+- **Farming Stability & Vision Guards (`automation.tasks.*`, `automation.vision.*`, `button_remove_all.png`)**: detected empty 0/3 boost charge bars without a popup, prevented double Confirm taps during `TEAM_EDIT` fade-outs with a cooldown + dimmed-patch guard, debounced transient auto-control disappearance in battle/map, propagated `stop_event` into the Aged Meat stamina refill loop, updated `button_remove_all` template/ROIs, and delegated `FILTER_MODAL` detection to `is_filter_dialog_open`.
+
+### Desktop Studio UI
+- **Version Sync & Controls Polish (`assets/ui/scouter.html`, `js/core.js`, `js/modals.js`, `partials/overview.html`, `styles/adb.css`, `styles/desktop_views.css`)**: deduplicated `#ver-lbl` via `[data-version-label]`, auto-scrolled active command palette items into view with responsive max-height, clarified the `USES STA` tag, and normalized cross-browser `<select>` styling.
+
+### Testing, CI & Companion Sync
+- **Shared Test Harness & Fast Matrix (`tests/harness/*`, `tests/ci/test_architectural_invariants.py`, `tools/run_matrix.py`, `tools/bench_solver.py`)**: consolidated shared `FakeHTTPTransport`, `FakeADBRunner`, and `FakeDokkanDBClient` stubs across test suites, enforced a 1,000-LOC cap on JS modules, moved JS syntax/harness checks into `--tier fast`, and paired with `web-v1.1.1`.
+
 ## [v5.0.1] - 2026-12-27
 
 ### Desktop Studio & Packaging

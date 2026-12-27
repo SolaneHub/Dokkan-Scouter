@@ -5,6 +5,12 @@ All notable changes to **Dokkan-Scouter Web (Event Clearing)** will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the web app follows independent Semantic Versioning (`web-vX.Y.Z`, tracked in `src/dokkan_scouter/_version.py` as `__web_version__`).
 
+## [web-v1.1.1] - 2026-12-27
+
+### Web App & UI
+- **Modular JS Split (`web/js/modals.js`, `modal_unit.js`, `modal_boss.js`, `solver.js`, `solver_engine.js`, `solver_render.js`)**: extracted Unit Inspector, Boss Playbook, pure client-side solver engine, and template renderer into dedicated ES modules under the 1,000-LOC cap.
+- **Box & Solver Layout Polish (`web/js/box.js`, `web/styles/box.css`, `web/styles/solver.css`)**: removed redundant caption metadata, prevented box tile captions from colliding with the HiPo button, refined floater card spacing/badges, and normalized cross-browser `<select>` picker icons.
+
 ## [web-v1.1.0] - 2026-12-27
 
 ### Web App & UI
