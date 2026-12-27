@@ -90,7 +90,7 @@ def _resolve_category_name_in_memory(
 
 
 def deduplicate_pool(candidate_pool: list[DokkanCard]) -> list[DokkanCard]:
-    """Deduplicates art variants/duplicates keeping highest HiPo/EZA/rainbow copy."""
+    """Deduplicates art variants/duplicates keeping highest HiPo/EZA/rainbow copy, preferring base cards on ties."""
     unique_map: dict[int, DokkanCard] = {}
     for card in candidate_pool:
         key = card.canonical_identity
@@ -98,15 +98,19 @@ def deduplicate_pool(candidate_pool: list[DokkanCard]) -> list[DokkanCard]:
         if existing is None:
             unique_map[key] = card
             continue
-        card_pot = get_effective_potential_percent(card)
-        ex_pot = get_effective_potential_percent(existing)
-        card_eza = card.is_eza or card.is_seza
-        ex_eza = existing.is_eza or existing.is_seza
-        if (
-            (card.is_rainbow and not existing.is_rainbow)
-            or (card_pot > ex_pot)
-            or (card_eza and not ex_eza)
-        ):
+        card_rank = (
+            bool(card.is_rainbow),
+            get_effective_potential_percent(card),
+            bool(card.is_eza or card.is_seza),
+            not bool(card.is_art_variant),
+        )
+        ex_rank = (
+            bool(existing.is_rainbow),
+            get_effective_potential_percent(existing),
+            bool(existing.is_eza or existing.is_seza),
+            not bool(existing.is_art_variant),
+        )
+        if card_rank > ex_rank:
             unique_map[key] = card
     unique_pool = list(unique_map.values())
     if len(unique_pool) < 6:

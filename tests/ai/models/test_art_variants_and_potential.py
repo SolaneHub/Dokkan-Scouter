@@ -261,6 +261,45 @@ def test_solver_excludes_variant_and_base_on_same_team() -> None:
     assert 1012901 not in shortlist_canon_ids
 
 
+def test_deduplicate_pool_prefers_base_card_on_equal_rank() -> None:
+    from dokkan_scouter.ai.solver.pool import deduplicate_pool
+
+    base_gogeta = DokkanCard(
+        id=1012901,
+        name="Super Saiyan Goku & Super Saiyan Vegeta",
+        subname="Fused Super Power",
+        element=12,
+        potential_percent=100,
+        is_rainbow=True,
+    )
+    var_gogeta = DokkanCard(
+        id=1034761,
+        name="Super Saiyan Goku & Super Saiyan Vegeta",
+        subname="Fused Super Power",
+        element=12,
+        potential_percent=100,
+        is_rainbow=True,
+    )
+    fillers = [
+        DokkanCard(
+            id=2000000 + i,
+            name=f"Filler {i}",
+            subname="Test",
+            element=11 + (i % 4),
+            potential_percent=100,
+            is_rainbow=True,
+        )
+        for i in range(6)
+    ]
+
+    # Put the art variant BEFORE the base card in the input pool
+    deduped = deduplicate_pool([var_gogeta, base_gogeta, *fillers])
+    deduped_ids = {c.id for c in deduped}
+
+    assert 1012901 in deduped_ids
+    assert 1034761 not in deduped_ids
+
+
 # =============================================================================
 # 3. SCREEN 3 & HIDDEN POTENTIAL % EVALUATION TESTS
 # =============================================================================
