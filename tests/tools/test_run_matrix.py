@@ -164,7 +164,10 @@ def test_resolve_tool_command_venv_and_fallbacks(
     # Restore real host platform so shutil.which() honors PATHEXT for pyright.exe on Windows.
     monkeypatch.setattr("tools.run_matrix.sys.platform", "win32" if os.name == "nt" else "darwin")
     monkeypatch.setenv("PATH", str(path_bin))
-    assert resolve_tool_command("pyright") == [str(fake_pyright)]
+    # Compare with normcase because shutil.which() appends uppercase PATHEXT (".EXE") on Windows.
+    resolved_pyright = resolve_tool_command("pyright")
+    assert len(resolved_pyright) == 1
+    assert os.path.normcase(resolved_pyright[0]) == os.path.normcase(str(fake_pyright))
 
     monkeypatch.setenv("PATH", str(empty_path))
     assert resolve_tool_command("pyright", "--strict") == ["uv", "run", "pyright", "--strict"]
