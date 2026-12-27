@@ -17,9 +17,15 @@ import contextlib
 import json
 import re
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, NotRequired, TypedDict, cast
 
+from dokkan_scouter.ai.models.art_variants import (
+    get_canonical_card_id,
+    get_variant_card_ids,
+    is_art_variant,
+)
 from dokkan_scouter.ai.solver.mission_solver import MissionBundler, MissionParser
 from dokkan_scouter.core.catalogs.boss_catalog import list_boss_stages
 from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
@@ -174,6 +180,18 @@ class WebEvent(TypedDict):
     stages: NotRequired[list[StageItem]]
 
 
+class WebTransformation(TypedDict):
+    id: int
+    name: str
+    subname: str
+    element: ElementCode
+    card_class: ClassCode
+    rarity: RarityCode
+    links: list[str]
+    thumb_url: str | None
+    art_url: str | None
+
+
 class WebCard(TypedDict):
     id: int
     name: str
@@ -191,6 +209,10 @@ class WebCard(TypedDict):
     categories: list[str]
     thumb_url: str | None
     art_url: str | None
+    is_art_variant: NotRequired[bool]
+    base_card_id: NotRequired[int]
+    variant_card_ids: NotRequired[list[int]]
+    transformations: NotRequired[list[WebTransformation]]
 
 
 class DemoBoxPayload(TypedDict):
@@ -840,9 +862,40 @@ def _select_featured_event(events: list[WebEvent], *, prefer_first: bool = False
         featured["featured"] = True
 
 
-def _is_active_challenge_event(item: dict[str, Any]) -> bool:
-    """Returns True when a DokkanDB event matches ``only=true`` (active/open)."""
-    return str(item.get("active") or "").strip().lower() in ("normal", "portal")
+def _current_utc_iso() -> str:
+    """Returns current UTC timestamp formatted for lexicographical ISO comparisons."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _is_live_timestamp(raw_value: Any, now_iso: str) -> bool:
+    """Returns True when an ISO timestamp is empty/missing or already live (<= now_iso)."""
+    text = str(raw_value or "").strip()
+    if not text:
+        return True
+    return text[:19] <= now_iso
+
+
+def _is_active_challenge_event(item: dict[str, Any], now_iso: str | None = None) -> bool:
+    """Returns True when a DokkanDB event is active/open and already live."""
+    active_ok = str(item.get("active") or "").strip().lower() in ("normal", "portal")
+    return active_ok and _is_live_timestamp(item.get("start_at"), now_iso or _current_utc_iso())
+
+
+def _is_live_card(raw_card: dict[str, Any], now_iso: str) -> bool:
+    """Returns True when a card's initial release date is already live (<= now_iso)."""
+    release_ts = raw_card.get("open_at_card") or raw_card.get("open_at")
+    return _is_live_timestamp(release_ts, now_iso)
+
+
+def _effective_live_sort_date(raw_card: dict[str, Any], now_iso: str) -> str:
+    """Returns the latest card release/EZA/update timestamp that is already live (<= now_iso)."""
+    open_at = str(raw_card.get("open_at") or "").strip()
+    if open_at and open_at[:19] <= now_iso:
+        return open_at
+    open_at_card = str(raw_card.get("open_at_card") or "").strip()
+    if open_at_card and open_at_card[:19] <= now_iso:
+        return open_at_card
+    return ""
 
 
 def _export_events_from_cache(cache_dir: Path) -> list[WebEvent]:
@@ -853,6 +906,7 @@ def _export_events_from_cache(cache_dir: Path) -> list[WebEvent]:
         boss_stages_by_event.setdefault(stage.event_id, []).append(stage.to_dict())
 
     challenge_cats = _load_challenge_category_ids(cache_dir)
+    now_iso = _current_utc_iso()
     raw_events_data = _load_json(cache_dir / "dokkandb_events_glb.json")
     if isinstance(raw_events_data, list):
         challenge_events = [
@@ -860,7 +914,7 @@ def _export_events_from_cache(cache_dir: Path) -> list[WebEvent]:
             for item in cast("list[Any]", raw_events_data)
             if isinstance(item, dict)
             and cast("dict[str, Any]", item).get("category") in challenge_cats
-            and _is_active_challenge_event(cast("dict[str, Any]", item))
+            and _is_active_challenge_event(cast("dict[str, Any]", item), now_iso)
             and "dummy_image.png"
             not in str(cast("dict[str, Any]", item).get("banner_image_path") or "")
         ]
@@ -1082,7 +1136,7 @@ def _normalize_raw_card(
     is_lr = rarity_str == "LR" or (rarity_str.isdigit() and int(rarity_str) >= 5)
     cls_raw = str(raw_card.get("card_class") or "")
     thumb_url, art_url = resolve_card_artwork(card_id)
-    return {
+    card_payload: WebCard = {
         "id": card_id,
         "name": _clean_text(raw_card.get("name") or f"Card {card_id}"),
         "subname": _clean_text(raw_card.get("subname") or ""),
@@ -1110,6 +1164,50 @@ def _normalize_raw_card(
         "thumb_url": thumb_url,
         "art_url": art_url,
     }
+    if is_art_variant(card_id):
+        card_payload["is_art_variant"] = True
+        card_payload["base_card_id"] = get_canonical_card_id(card_id)
+    elif variant_ids := sorted(get_variant_card_ids(card_id)):
+        card_payload["variant_card_ids"] = variant_ids
+    raw_forms = raw_card.get("transformation_data")
+    if isinstance(raw_forms, list) and raw_forms:
+        forms: list[WebTransformation] = []
+        seen_form_ids: set[int] = set()
+        for raw_form in cast("list[Any]", raw_forms):
+            if not isinstance(raw_form, dict):
+                continue
+            f_dict = cast("dict[str, Any]", raw_form)
+            f_id = int(f_dict.get("id") or 0)
+            if f_id <= 0 or f_id in seen_form_ids:
+                continue
+            seen_form_ids.add(f_id)
+            f_el = f_dict.get("element")
+            f_rarity = str(f_dict.get("rarity") or "").strip().upper()
+            f_is_lr = f_rarity == "LR" or (f_rarity.isdigit() and int(f_rarity) >= 5)
+            f_cls = str(f_dict.get("card_class") or "")
+            f_thumb, f_art = resolve_card_artwork(f_id)
+            forms.append(
+                {
+                    "id": f_id,
+                    "name": _clean_text(f_dict.get("name") or f"Form {f_id}"),
+                    "subname": _clean_text(f_dict.get("subname") or ""),
+                    "element": _parse_element_code(
+                        f_el if f_el is not None else str(f_dict.get("element_name") or "")
+                    ),
+                    "card_class": "Extreme"
+                    if f_cls.lower() == "extreme" or (isinstance(f_el, int) and f_el >= 20)
+                    else "Super",
+                    "rarity": "LR" if f_is_lr else "UR",
+                    "links": _resolve_card_names(
+                        f_dict.get("link_ids"), link_map, f_dict.get("links")
+                    ),
+                    "thumb_url": f_thumb,
+                    "art_url": f_art,
+                }
+            )
+        if forms:
+            card_payload["transformations"] = forms
+    return card_payload
 
 
 def _is_playable_ur_lr(raw_card: dict[str, Any]) -> bool:
@@ -1201,7 +1299,11 @@ def export_cards(
                 continue
             if _MIN_REAL_CARD_ID <= cid < 4_000_000 and _is_playable_ur_lr(d_card):
                 merged = dict(raw_by_id.get(cid, {}))
+                catalog_open_at = str(merged.get("open_at") or "")
                 merged.update({k: v for k, v in d_card.items() if v is not None})
+                detail_open_at = str(merged.get("open_at") or "")
+                if catalog_open_at and catalog_open_at > detail_open_at:
+                    merged["open_at"] = catalog_open_at
                 raw_by_id[cid] = merged
 
     local_box_path = Path(AppPaths.get_user_box_path())
@@ -1232,10 +1334,12 @@ def export_cards(
     if not raw_by_id:
         return export_cards(source="fixtures")
 
+    now_iso = _current_utc_iso()
     cards = [
         norm
         for cid, raw_card in raw_by_id.items()
-        if (
+        if _is_live_card(raw_card, now_iso)
+        and (
             norm := _normalize_raw_card(
                 raw_card, link_map=link_map, cat_map=cat_map, card_stats=stats_by_id.get(cid)
             )
@@ -1244,11 +1348,7 @@ def export_cards(
     ]
     cards.sort(
         key=lambda c: (
-            str(
-                raw_by_id.get(c["id"], {}).get("open_at_card")
-                or raw_by_id.get(c["id"], {}).get("open_at")
-                or ""
-            ),
+            _effective_live_sort_date(raw_by_id.get(c["id"], {}), now_iso),
             c["id"],
         ),
         reverse=True,

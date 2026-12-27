@@ -6,6 +6,9 @@ import argparse
 import functools
 import json
 import re
+import urllib.error
+import urllib.request
+from datetime import UTC, datetime
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from dokkan_scouter._version import __version__, __web_version__
 from dokkan_scouter.core.bot_engine import BotEngine
+from dokkan_scouter.core.system_tools import AppPaths, atomic_write_bytes
 from dokkan_scouter.ui.desktop_api import DesktopScouterApi
 
 if TYPE_CHECKING:
@@ -21,6 +25,39 @@ if TYPE_CHECKING:
 
 _DEFAULT_WEB_DIR = Path(__file__).resolve().parents[3] / "web"
 _EVENT_ID_RE = re.compile(r"(\d+)")
+_SAFE_ASSET_PATH_RE = re.compile(r"^[a-zA-Z0-9_./-]+\.png$")
+_ASSET_UPSTREAMS = (
+    "https://api.dokkandb.com/assets/",
+    "https://enaskhebnjtktdfszdcb.supabase.co/storage/v1/object/public/assets/",
+)
+
+
+def _fetch_cached_asset(rel_path: str) -> bytes | None:
+    """Returns PNG bytes for an allowlisted DokkanDB asset, cached atomically on disk."""
+    cleaned = rel_path.strip().lstrip("/")
+    if not cleaned or ".." in cleaned or not _SAFE_ASSET_PATH_RE.match(cleaned):
+        return None
+    cache_root = Path(AppPaths.get_cache_dir()) / "web_assets"
+    cache_file = (cache_root / cleaned).resolve()
+    try:
+        cache_file.relative_to(cache_root.resolve())
+    except ValueError:
+        return None
+    if cache_file.is_file():
+        return cache_file.read_bytes()
+    for base_url in _ASSET_UPSTREAMS:
+        url = f"{base_url}{cleaned}"
+        req = urllib.request.Request(url, headers={"User-Agent": "DokkanScouter/1.0"})  # noqa: S310
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310
+                if resp.status == HTTPStatus.OK:
+                    data: bytes = resp.read()
+                    if data:
+                        atomic_write_bytes(cache_file, data)
+                        return data
+        except (OSError, urllib.error.URLError, TimeoutError):
+            continue
+    return None
 
 
 def parse_numeric_id(value: Any, default: int = 0) -> int:
@@ -34,6 +71,35 @@ def parse_numeric_id(value: Any, default: int = 0) -> int:
         return int(text)
     matches = _EVENT_ID_RE.findall(text)
     return int(matches[-1]) if matches else default
+
+
+def _get_unreleased_card_ids() -> set[int]:
+    """Returns IDs from `catalog_index.json` whose initial release date is still in the future."""
+    catalog_path = Path(AppPaths.get_cache_dir()) / "catalog_index.json"
+    if not catalog_path.is_file():
+        return set()
+    try:
+        raw = json.loads(catalog_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        return set()
+    items: Any = (
+        cast("list[Any]", raw)
+        if isinstance(raw, list)
+        else (cast("dict[str, Any]", raw).get("cards") if isinstance(raw, dict) else None)
+    )
+    if not isinstance(items, list):
+        return set()
+    now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")
+    unreleased: set[int] = set()
+    for item in cast("list[Any]", items):
+        if not isinstance(item, dict):
+            continue
+        card = cast("dict[str, Any]", item)
+        cid = int(card.get("id") or 0)
+        release_ts = str(card.get("open_at_card") or card.get("open_at") or "").strip()
+        if cid > 0 and release_ts and release_ts[:19] > now_iso:
+            unreleased.add(cid)
+    return unreleased
 
 
 def handle_solve_request(api: DesktopScouterApi, payload: dict[str, Any]) -> dict[str, Any]:
@@ -80,6 +146,10 @@ def handle_solve_request(api: DesktopScouterApi, payload: dict[str, Any]) -> dic
             if cid > 0 and isinstance(v, (int, float)):
                 potential_map_override[cid] = max(0, min(100, round(float(v))))
 
+    unreleased_ids = _get_unreleased_card_ids()
+    if unreleased_ids:
+        excluded_ids_override = (excluded_ids_override or set()) | unreleased_ids
+
     result = api.solve_stage(
         event_id=event_id,
         stage_id=stage_id,
@@ -112,6 +182,12 @@ class ScouterWebHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(encoded)
 
+    def end_headers(self) -> None:
+        req_path = urlsplit(self.path).path
+        if req_path != "/api/asset" and not req_path.startswith("/api/"):
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
     def do_GET(self) -> None:
         parsed_url = urlsplit(self.path)
         if parsed_url.path == "/api/health":
@@ -124,6 +200,20 @@ class ScouterWebHandler(SimpleHTTPRequestHandler):
                     "core_version": __version__,
                 },
             )
+            return
+        if parsed_url.path == "/api/asset":
+            qs = parse_qs(parsed_url.query)
+            rel_path = str((qs.get("path") or [""])[0])
+            data = _fetch_cached_asset(rel_path)
+            if data is None:
+                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Asset not found"})
+                return
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            self.end_headers()
+            self.wfile.write(data)
             return
         if parsed_url.path == "/api/missions":
             qs = parse_qs(parsed_url.query)
