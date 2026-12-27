@@ -257,7 +257,7 @@ export function initBoxView(container, store) {
         tabindex="0"
         aria-selected="${multiSelectMode ? (isMultiSelected ? "true" : "false") : isSelected ? "true" : "false"}"
         aria-label="${escapeHtml(card.name)} ${escapeHtml(el)} ${escapeHtml(rarity)} ${potPct}%${isVariant ? " Alternative Art Variant" : hasAltVariants ? " Base Card with Alt Art Variant" : ""}"
-        title="${escapeHtml(card.name)}${isVariant ? " (Alt Art Variant)" : hasAltVariants ? " (Base Card)" : ""}"
+        title="${escapeHtml(card.name)}${isVariant ? " (Alt Art Variant)" : hasAltVariants ? " (Base Card)" : ""} — Open on DokkanDB"
       >
         <div class="char-tile-icon" aria-hidden="true">
           <span class="char-tile-fallback">
@@ -295,7 +295,6 @@ export function initBoxView(container, store) {
         </button>
         <div class="char-tile-caption">
           <span class="char-tile-name">${escapeHtml(card.name)}</span>
-          <span class="char-tile-meta">DokkanDB ↗</span>
         </div>
       </article>
     `;

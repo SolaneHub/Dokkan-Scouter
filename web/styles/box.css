@@ -277,8 +277,9 @@
 }
 
 .box-category-select {
-  appearance: none;
   -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
   block-size: 32px;
   max-inline-size: 185px;
   padding: 4px 30px 4px 10px;
@@ -295,6 +296,10 @@
   font-weight: 500;
   cursor: pointer;
   transition: border-color 140ms ease;
+}
+
+.box-category-select::picker-icon {
+  display: none;
 }
 
 .box-category-select:hover,
@@ -546,19 +551,19 @@
   background: linear-gradient(135deg, rgb(120 53 15 / 0.92), rgb(131 24 67 / 0.92), rgb(30 58 138 / 0.92));
 }
 
-/* Bottom caption overlay: revealed on hover/focus so the official thumb stays unobstructed */
+/* Bottom caption overlay: revealed on hover/focus without colliding with the bottom-right HiPo button */
 .char-tile-caption {
   position: absolute;
   inset-inline: 0;
   inset-block-end: 0;
-  z-index: 2;
-  block-size: 32px;
-  padding: 0 8px;
+  z-index: 3;
+  min-block-size: 28px;
+  padding: 6px 48px 4px 7px;
+  border-radius: 0 0 var(--radius-sm, 6px) var(--radius-sm, 6px);
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 6px;
-  background: linear-gradient(180deg, rgba(8, 9, 11, 0) 0%, rgba(8, 9, 11, 0.85) 55%, rgba(8, 9, 11, 0.96) 100%);
+  background: linear-gradient(180deg, rgba(8, 9, 11, 0) 0%, rgba(8, 9, 11, 0.88) 52%, rgba(8, 9, 11, 0.96) 100%);
   opacity: 0;
   transition: opacity 140ms ease;
   pointer-events: none;
@@ -774,8 +779,8 @@
   }
 
   .char-tile-caption {
-    block-size: 30px;
-    padding: 0 6px 5px;
+    min-block-size: 26px;
+    padding: 5px 46px 4px 6px;
   }
 
   .char-tile-name {
