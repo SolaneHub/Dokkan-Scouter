@@ -1,0 +1,322 @@
+/* Dokkan Scouter — View 04 (Event Missions & Bundles)
+ * Precision Glass v6 · Responsive Breakpoints:
+ *   MD <= 900px | SM <= 639px
+ */
+
+/* =====================================================================
+   View 04 · Event Missions & Bundles (#view-missions)
+   ===================================================================== */
+
+.missions-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.missions-header-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.missions-title {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-weight: 600;
+  font-size: 24px;
+  line-height: 1.2;
+  letter-spacing: -0.7px;
+  color: var(--text-primary);
+}
+
+.missions-subtitle {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.missions-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* Bundle Clear Optimizer Switch */
+.optimizer-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.optimizer-toggle:hover {
+  border-color: var(--border-strong);
+}
+
+.optimizer-switch {
+  appearance: none;
+  position: relative;
+  inline-size: 34px;
+  block-size: 20px;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-hover);
+  border: 1px solid var(--border-strong);
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+  flex-shrink: 0;
+}
+
+.optimizer-switch::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  inline-size: 14px;
+  block-size: 14px;
+  border-radius: 50%;
+  background-color: var(--text-secondary);
+  transition: transform 140ms ease, background-color 140ms ease;
+}
+
+.optimizer-switch:checked {
+  background-color: rgb(56 189 247 / 0.25);
+  border-color: var(--status-cyan);
+}
+
+.optimizer-switch:checked::after {
+  transform: translateX(14px);
+  background-color: var(--status-cyan);
+}
+
+/* Recommended Bundle Cards */
+.bundles-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+}
+
+.bundle-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--cyan-border);
+  background-color: var(--cyan-surface);
+  border-radius: 14px;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.bundle-card:hover {
+  border-color: var(--status-cyan);
+  background-color: rgb(56 189 247 / 0.09);
+}
+
+.bundle-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bundle-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--status-cyan);
+}
+
+.bundle-stone-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--status-warn);
+  background-color: rgb(251 191 36 / 0.1);
+  border: 1px solid rgb(251 191 36 / 0.3);
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+}
+
+.bundle-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.25px;
+}
+
+.bundle-meta {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.bundle-missions-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.bundle-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-block-start: auto;
+  padding-block-start: 6px;
+}
+
+/* Interactive Missions Checklist */
+.missions-checklist-card {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.missions-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mission-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.mission-row:hover {
+  background-color: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.mission-row.is-checked {
+  border-color: rgb(249 115 22 / 0.45);
+  background-color: rgb(249 115 22 / 0.06);
+}
+
+.mission-checkbox {
+  inline-size: 16px;
+  block-size: 16px;
+  accent-color: var(--accent-orange);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mission-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.mission-label {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.mission-req {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.mission-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.mission-cat-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--status-cyan);
+  background-color: rgb(56 189 247 / 0.1);
+  border: 1px solid rgb(56 189 247 / 0.28);
+}
+
+.mission-reward-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--status-warn);
+  background-color: rgb(251 191 36 / 0.1);
+  border: 1px solid rgb(251 191 36 / 0.28);
+  white-space: nowrap;
+}
+
+.missions-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.missions-selection-summary {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+/* =====================================================================
+   Responsive Breakpoints (Missions)
+   MD <= 900px (768px) | SM <= 639px (390px)
+   ===================================================================== */
+
+@media (max-width: 900px) {
+  .missions-header {
+    align-items: stretch;
+    gap: 12px;
+  }
+}
+
+@media (max-width: 639px) {
+  .bundles-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .missions-header-controls {
+    inline-size: 100%;
+  }
+
+  .missions-action-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

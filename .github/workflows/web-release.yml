@@ -1,0 +1,89 @@
+name: Web Release
+
+on:
+  push:
+    tags:
+      - "web-v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Web release tag (e.g. web-v1.0.0)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  release-web:
+    name: Verify, Package & Release Web
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install uv & Python
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Verify Web JS Syntax
+        run: |
+          for f in web/js/*.js; do
+            node --check "$f"
+          done
+
+      - name: Verify Version Parity & Web Server Tests
+        run: uv run pytest tests/ci/test_version_parity.py tests/ui/test_web_server.py -q
+
+      - name: Resolve Web Release Tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          tag = os.environ.get("INPUT_TAG", "").strip()
+          if not tag and os.environ.get("REF_TYPE", "").strip() == "tag":
+              tag = os.environ.get("REF_NAME", "").strip()
+          if not tag:
+              text = Path("src/dokkan_scouter/_version.py").read_text(encoding="utf-8")
+              m = re.search(r'^__web_version__\s*=\s*["\']([^"\']+)["\']', text, re.MULTILINE)
+              if not m:
+                  raise SystemExit("Could not resolve __web_version__ from _version.py")
+              tag = f"web-v{m.group(1)}"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"tag={tag}\n")
+          print(f"Resolved web release tag: {tag}")
+          PY
+
+      - name: Package Web Distribution
+        run: zip -r dokkan-scouter-web.zip web
+
+      - name: Generate SHA-256 Checksum
+        run: python3 .github/scripts/release_artifacts.py checksums dokkan-scouter-web.zip --output SHA256SUMS-web.txt
+
+      - name: Publish Web GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            dokkan-scouter-web.zip
+            SHA256SUMS-web.txt
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Dokkan Scouter Web (${{ steps.meta.outputs.tag }})"
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,57 @@
+/* Dokkan Scouter — Precision Glass v6 Design Tokens */
+
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-base: #08090a;
+  --bg-surface: #0d0f12;
+  --bg-elevated: #13161b;
+  --bg-hover: #191d24;
+
+  /* Borders */
+  --border-subtle: #22262f;
+  --border-strong: #313744;
+
+  /* Typography colors */
+  --text-primary: #f4f5f7;
+  --text-secondary: #9aa3b2;
+  --text-muted: #7d8696;
+  --text-on-accent: #08090a;
+
+  /* Brand & Status accents */
+  --accent-orange: #f97316;
+  --status-success: #34d399;
+  --status-warn: #fbbf24;
+  --status-error: #f87171;
+  --status-info: #60a5fa;
+  --status-cyan: #38bdf7;
+
+  /* Dokkan Elements */
+  --el-agl: #38bdf8;
+  --el-teq: #4ade80;
+  --el-int: #c084fc;
+  --el-str: #f87171;
+  --el-phy: #fbbf24;
+
+  /* Fonts */
+  --font-sans: "Geist", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Layout Metrics */
+  --nav-height: 62px;
+  --bottom-bar-height: 56px;
+  --container-max: 1280px;
+  --container-pad-x: 80px;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-pill: 9999px;
+
+  /* Elevation */
+  --shadow-card: 0 16px 40px -12px rgba(0, 0, 0, 0.45), inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+  --shadow-float: 0 24px 64px -16px rgba(0, 0, 0, 0.55), inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+}

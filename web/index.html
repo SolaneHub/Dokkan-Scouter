@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dokkan Scouter — Event Clearing</title>
+    <link rel="icon" type="image/png" href="./assets/icons/dokkan-scouter-icon.png" />
+    <link rel="apple-touch-icon" href="./assets/icons/dokkan-scouter-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles/tokens.css" />
+    <link rel="stylesheet" href="./styles/base.css" />
+    <link rel="stylesheet" href="./styles/events.css" />
+    <link rel="stylesheet" href="./styles/solver.css" />
+    <link rel="stylesheet" href="./styles/box.css" />
+    <link rel="stylesheet" href="./styles/missions.css" />
+    <link rel="stylesheet" href="./styles/modals.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="#events" aria-label="Dokkan Scouter Home">
+          <img class="brand-logo" src="./assets/icons/dokkan-scouter-icon.png" alt="" width="28" height="28" decoding="async" />
+          <span class="brand-name">Dokkan Scouter</span>
+          <span class="brand-version mono" id="web-version">v1.0.0</span>
+        </a>
+
+        <nav class="site-nav" aria-label="Primary">
+          <ul class="nav-links" data-nav-group="primary">
+            <li><a class="nav-link" data-route="events" href="#events" aria-current="page">Events</a></li>
+            <li><a class="nav-link" data-route="solver" href="#solver">Solver</a></li>
+            <li><a class="nav-link" data-route="box" href="#box">Box</a></li>
+          </ul>
+        </nav>
+
+        <div class="header-actions">
+          <button class="search-trigger" type="button" id="search-trigger" aria-label="Open search">
+            <span style="display:inline-flex;align-items:center;gap:7px;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <span>Search…</span>
+            </span>
+            <kbd class="search-kbd"><span class="kbd-sym">⌘</span><span class="kbd-key">K</span></kbd>
+          </button>
+          <a class="box-pill" href="#box" id="box-pill">Box: <span class="mono" id="box-count">0</span></a>
+          <button
+            class="menu-button"
+            type="button"
+            popovertarget="mobile-nav-menu"
+            popovertargetaction="toggle"
+            aria-controls="mobile-nav-menu"
+            aria-label="Open navigation menu"
+          >
+            <span aria-hidden="true">☰</span>
+          </button>
+          <div id="mobile-nav-menu" class="mobile-menu" popover="auto">
+            <ul class="mobile-menu-list">
+              <li><a class="nav-link" data-route="events" href="#events">Events</a></li>
+              <li><a class="nav-link" data-route="solver" href="#solver">Solver</a></li>
+              <li><a class="nav-link" data-route="box" href="#box">Box</a></li>
+              <li><a class="nav-link" data-route="missions" href="#missions">Missions</a></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="app-main">
+      <div class="container" id="app-root">
+        <section id="view-events" class="view-panel" aria-live="polite"></section>
+        <section id="view-solver" class="view-panel" hidden aria-live="polite"></section>
+        <section id="view-box" class="view-panel" hidden aria-live="polite"></section>
+        <section id="view-missions" class="view-panel" hidden aria-live="polite"></section>
+      </div>
+    </main>
+
+    <dialog id="web-modal" class="v6-modal" closedby="any" aria-labelledby="web-modal-title"></dialog>
+    <dialog id="command-palette" class="v6-modal v6-cmdk" closedby="any" aria-label="Quick search events and units"></dialog>
+
+    <nav class="bottom-tab-bar" aria-label="Mobile Navigation">
+      <a class="bottom-tab-link" data-route="events" href="#events" aria-current="page">Events</a>
+      <a class="bottom-tab-link" data-route="solver" href="#solver">Solver</a>
+      <a class="bottom-tab-link" data-route="box" href="#box">Box</a>
+      <a class="bottom-tab-link" data-route="missions" href="#missions">Missions</a>
+    </nav>
+
+    <script type="module">
+      import { initBoxView } from "./js/box.js";
+      import { initEventsView } from "./js/events.js";
+      import { initMissionsView } from "./js/missions.js";
+      import { initModals } from "./js/modals.js";
+      import { initSolverView } from "./js/solver.js";
+      import { parseHashRoute, store } from "./js/store.js";
+
+      const viewPanels = {
+        events: document.getElementById("view-events"),
+        solver: document.getElementById("view-solver"),
+        box: document.getElementById("view-box"),
+        missions: document.getElementById("view-missions"),
+      };
+
+      const eventsView = viewPanels.events ? initEventsView(viewPanels.events, store) : null;
+      const solverView = viewPanels.solver ? initSolverView(viewPanels.solver, store) : null;
+      const boxView = viewPanels.box ? initBoxView(viewPanels.box, store) : null;
+      const missionsView = viewPanels.missions ? initMissionsView(viewPanels.missions, store) : null;
+      initModals(store);
+
+      function syncNav(activeRoute) {
+        document.querySelectorAll("[data-route]").forEach((el) => {
+          const isMatch = el.getAttribute("data-route") === activeRoute;
+          el.classList.toggle("is-active", isMatch);
+          if (isMatch) {
+            el.setAttribute("aria-current", "page");
+          } else {
+            el.removeAttribute("aria-current");
+          }
+        });
+      }
+
+      function syncViews(s) {
+        const activeRoute = s.route.route;
+        for (const [name, panel] of Object.entries(viewPanels)) {
+          if (panel) {
+            panel.hidden = name !== activeRoute;
+          }
+        }
+        if (activeRoute === "events") {
+          eventsView?.render();
+        } else if (activeRoute === "solver") {
+          solverView?.render(s.route.eventId);
+        } else if (activeRoute === "box") {
+          boxView?.render();
+        } else if (activeRoute === "missions") {
+          missionsView?.render(s.route.eventId);
+        }
+      }
+
+      store.subscribe((s) => {
+        const countEl = document.getElementById("box-count");
+        if (countEl) {
+          countEl.textContent = String(Math.max(0, s.cards.length - s.box.excludedIds.length));
+        }
+        syncNav(s.route.route);
+        syncViews(s);
+      });
+
+      const mobileMenu = document.getElementById("mobile-nav-menu");
+
+      function closeMobileMenu() {
+        if (mobileMenu?.matches(":popover-open")) {
+          mobileMenu.hidePopover();
+        }
+      }
+
+      mobileMenu?.querySelectorAll("a").forEach((link) => {
+        link.addEventListener("click", closeMobileMenu);
+      });
+
+      globalThis.addEventListener("hashchange", () => {
+        closeMobileMenu();
+        store.route = parseHashRoute();
+        store.emit();
+      });
+
+      syncViews(store);
+
+      fetch("./api/health")
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          const el = document.getElementById("web-version");
+          if (el && data?.version) el.textContent = `v${data.version}`;
+        })
+        .catch(() => {});
+
+      store.init().catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (viewPanels.events) {
+          const card = document.createElement("div");
+          card.className = "v6-card state-card";
+          const title = document.createElement("h2");
+          title.className = "state-title";
+          title.textContent = "Data Load Error";
+          const desc = document.createElement("p");
+          desc.className = "state-desc";
+          desc.textContent = msg;
+          card.append(title, desc);
+          viewPanels.events.replaceChildren(card);
+        }
+      });
+    </script>
+  </body>
+</html>
