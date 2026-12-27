@@ -222,7 +222,7 @@ wheels = [
 
 [[package]]
 name = "dokkan-scouter"
-version = "4.9.0"
+version = "5.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "numpy" },

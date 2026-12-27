@@ -5,6 +5,15 @@ All notable changes to **Dokkan-Scouter Web (Event Clearing)** will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the web app follows independent Semantic Versioning (`web-vX.Y.Z`, tracked in `src/dokkan_scouter/_version.py` as `__web_version__`).
 
+## [web-v1.0.1] - 2026-12-27
+
+### Web App & UI
+- **Bench Shortlist Actions & Solve Cancellation (`web/js/solver.js`, `web/js/modals.js`)**: added interactive bench shortlist slot-swap and `Don't Own` exclusion actions, aborted stale in-flight solve requests on event/stage/difficulty/pool changes, and simplified mission modal loading.
+- **Responsive Events Table (`web/styles/events.css`)**: switched `.events-table` to `table-layout: fixed` with `@container (max-width: 1040px)` column sizing rules.
+
+### Backend & CI
+- **Solver API & Web Flow Tests (`src/dokkan_scouter/ui/web_server.py`, `tests/js_harness/test_web_flows.mjs`, `.github/workflows/web-release.yml`)**: added `ownedIds` override support and removed global solve serialization lock in `web_server.py`, and wired automated `node --test` web flow checks into `web-release.yml`.
+
 ## [web-v1.0.0] - 2026-12-27
 
 ### Web App & UI

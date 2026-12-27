@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.0.0] - 2026-12-27
+
+### Breaking & Architecture
+- **Legacy CLI & Wizards Removal (`__main__.py`, `ui.cli`, `ui.wizards/*`, `ui.panels`, `ui.briefing`, `ui.formatters`, `ui.report_formatters`, `ui.team_presentation`, `pyproject.toml`, `build_exe.py`)**: removed the legacy terminal CLI and interactive wizards, dropped `questionary`, moved `rich` to dev dependencies, and streamlined the entrypoint to launch Desktop Automation Studio and the Web App directly.
+
+### Desktop Studio & Web App
+- **Desktop Bridge, Web Solver & Responsive UI (`ui.desktop_api`, `ui.desktop_queue`, `ui.desktop_serializers`, `ui.web_server`, `web/js/solver.js`, `web/js/modals.js`, `web/styles/events.css`)**: streamlined desktop API/queue serialization, added `ownedIds` override support and lock-free `/api/solve` handling, added bench shortlist swap/exclude actions and in-flight solve cancellation, and improved responsive table layout in the Web App.
+
+### Testing, Benchmarks & Docs
+- **JS UI Harness, Consolidated Solver Suites & Matrix (`tests/js_harness/*`, `tests/ai/solver/*`, `tools/bench_hotpaths.py`, `tools/run_matrix.py`, `.github/workflows/web-release.yml`, `AGENTS.md`, `README.md`, `docs/COMMANDS.md`, `docs/architecture_pipeline.svg`)**: added Node-based JS UI flow tests for Desktop Studio and Web App, consolidated solver regression suites, added `bench_hotpaths.py`, integrated JS checks into `run_matrix.py` and `web-release.yml`, and updated documentation and architecture diagrams.
+
 ## [v4.9.0] - 2026-12-27
 
 ### Web App & Native Automation Studio

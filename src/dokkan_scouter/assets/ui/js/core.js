@@ -118,7 +118,7 @@ async function initApp() {
   }
 
   const verEl = document.getElementById('ver-lbl');
-  if (verEl) verEl.textContent = 'v' + (boot?.version || '4.9.0') + ' · Local ADB';
+  if (verEl) verEl.textContent = 'v' + (boot?.version || '5.0.0') + ' · Local ADB';
 
   const devs = Array.isArray(boot?.devices) ? boot.devices : [];
   if (typeof _updateDeviceRailCard === 'function') {
