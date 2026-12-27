@@ -63,6 +63,7 @@ class BaseTask:
         self._last_auto_map_tap_ts = 0.0
         self._last_auto_battle_tap_ts = 0.0
         self._auto_toggle_cooldown_s = 3.0
+        self._missing_auto_controls_count = 0
         self._attempt_again_tapped_ts = 0.0
         self._attempt_again_confirmed_ts = 0.0
         self._last_sta_required: int | None = None
@@ -229,6 +230,10 @@ class BaseTask:
             self.log(f"Friend reset: tapping auto-assign supporter on TEAM_CONFIRM ({rx}, {ry})...")
             self.adb.tap(rx, ry, delay_after=0.8)
 
+    def _are_boost_bars_empty(self, screen: np.ndarray, boost_x: int, boost_y: int) -> bool:
+        """Returns True if the 3 boost charge bars to the left of BOOST OFF are grey/empty (0/3)."""
+        return screen_finders.are_boost_bars_empty(screen, boost_x, boost_y)
+
     def handle_boost_toggle(self, screen: np.ndarray, w: int, h: int, meta: dict[str, Any]) -> None:
         """Controls the Boost feature according to self.use_boost flag and handles 0/3 depletion."""
         if getattr(self, "use_boost", None) is None:
@@ -239,13 +244,16 @@ class BaseTask:
         )
         had_modal_ok = "ok_button" in meta
         had_cancel = "cancel_button" in meta
+        is_stage_or_modal = (
+            "diff_super" in meta or "diff_z_hard" in meta or "diff_super2" in meta or had_cancel
+        )
 
         if self.use_boost:
             if boost_off_coord:
                 boost_btn_x, boost_btn_y = boost_off_coord[0], boost_off_coord[1]
                 self.log("🚀 Boost flag enabled: activating Boost (tapping BOOST OFF)...")
                 self.adb.tap(boost_btn_x, boost_btn_y, delay_after=0.5)
-                # Check if 0/3 charges depleted popup dialog appears
+                # Check if 0/3 charges depleted popup dialog appears (or boost remained 0/3 OFF)
                 try:
                     chk_screen = self.adb.screencap()
                     ok_match = screen_finders.find_ok_button(self.vision, chk_screen)
@@ -267,17 +275,26 @@ class BaseTask:
                         )
                         self.adb.tap(ok_match[0], ok_match[1], delay_after=0.5)
                         self.use_boost = False
+                    else:
+                        still_off = self.vision.find_template(chk_screen, "button_boost_off")
+                        if (
+                            still_off
+                            and abs(still_off[0] - boost_btn_x) <= 40
+                            and abs(still_off[1] - boost_btn_y) <= 40
+                            and self._are_boost_bars_empty(chk_screen, still_off[0], still_off[1])
+                        ):
+                            self.log(
+                                "Boost charges depleted (0/3). Continuing farming without boost."
+                            )
+                            self.use_boost = False
                 except Exception as exc:
                     logging.getLogger(__name__).debug(
                         "Failed to dismiss boost depleted dialog: %s", exc
                     )
-            else:
+            elif is_stage_or_modal:
                 self.log("Boost already active.")
         elif not boost_off_coord:
             # Only tap to disable if we are on a screen known to contain a boost button (STAGE_SELECT or modal)
-            is_stage_or_modal = (
-                "diff_super" in meta or "diff_z_hard" in meta or "diff_super2" in meta or had_cancel
-            )
             if is_stage_or_modal:
                 boost_btn_x = int(w * 0.64)
                 boost_btn_y = int(h * 0.777)
@@ -490,6 +507,7 @@ class BaseTask:
             last_sta_current=self._last_sta_current,
             last_sta_max=self._last_sta_max,
             inspect_screen=inspect_restore_sta_screen,
+            stop_event=self._stop_event,
         )
         self._last_sta_current = sta_current
         self._last_sta_max = sta_max
@@ -540,12 +558,19 @@ class BaseTask:
         if screen is None:
             screen = self.adb.screencap()
         if self.ensure_stage_auto_controls(screen):
+            self._missing_auto_controls_count = 0
             return
 
-        # Only tap manually if auto controls are not present (e.g. first time clearing a stage)
-        if not screen_finders.has_auto_controls(self.vision, screen):
-            self.log("ℹ️ Auto controls not present on screen: proceeding with manual advance...")
-            self.adb.tap(int(screen_w * 0.50), int(screen_h * 0.52), delay_after=0.5)
+        if screen_finders.has_auto_controls(self.vision, screen):
+            self._missing_auto_controls_count = 0
+            return
+
+        # Ignore brief SA/cut-in frames where Auto controls hide temporarily
+        self._missing_auto_controls_count += 1
+        if self._missing_auto_controls_count < 4:
+            return
+        self.log("ℹ️ Auto controls not present on screen: proceeding with manual advance...")
+        self.adb.tap(int(screen_w * 0.50), int(screen_h * 0.52), delay_after=0.5)
 
     def handle_map(
         self,
@@ -558,11 +583,18 @@ class BaseTask:
         if screen is None:
             screen = self.adb.screencap()
         if self.ensure_stage_auto_controls(screen):
+            self._missing_auto_controls_count = 0
             return
 
-        # Only tap center dice if auto controls are NOT present on screen (e.g. first time clear)
-        if not screen_finders.has_auto_controls(self.vision, screen):
-            self.adb.tap(int(screen_w * 0.50), int(screen_h * 0.80), delay_after=0.6)
+        if screen_finders.has_auto_controls(self.vision, screen):
+            self._missing_auto_controls_count = 0
+            return
+
+        # Ignore brief map transition frames where Auto controls hide temporarily
+        self._missing_auto_controls_count += 1
+        if self._missing_auto_controls_count < 4:
+            return
+        self.adb.tap(int(screen_w * 0.50), int(screen_h * 0.80), delay_after=0.6)
 
     def navigate_to_zbattle_list(self, max_steps: int = 15) -> bool:
         """

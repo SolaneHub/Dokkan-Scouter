@@ -13,6 +13,7 @@ from dokkan_scouter.automation.vision import VisionProtocol, screen_finders
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from threading import Event
 
     from dokkan_scouter.integrations.adb_client import ADBProtocol
 
@@ -128,6 +129,7 @@ def run_stamina_refill_flow(
     last_sta_current: int | None,
     last_sta_max: int | None,
     inspect_screen: Callable[..., Any] = inspect_restore_sta_screen,
+    stop_event: Event | None = None,
 ) -> tuple[bool, int | None, int | None]:
     """Handles Dokkan's multi-screen Restore STA flow using Aged Meat (never Dragon Stones).
 
@@ -162,6 +164,8 @@ def run_stamina_refill_flow(
         usage_recorded = True
 
     for _step in range(20):
+        if stop_event is not None and stop_event.is_set():
+            return False, sta_current, sta_max
         screen = adb.screencap()
         insp = inspect_screen(screen, vision)
 
@@ -338,6 +342,8 @@ def run_stamina_refill_flow(
                 steps_needed = min(20, abs(cur_qty - target_qty))
                 if btn:
                     for _ in range(steps_needed):
+                        if stop_event is not None and stop_event.is_set():
+                            return False, sta_current, sta_max
                         adb.tap(btn[0], btn[1], delay_after=0.08)
                     wait_check(0.35)
                     # Re-inspect after adjusting count before confirming OK

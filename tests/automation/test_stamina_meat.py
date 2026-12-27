@@ -415,3 +415,29 @@ class TestHomogeneousAgedMeatRefill:
         assert task.last_sta_required == 54
         assert task.last_sta_current == 22
         assert task.last_sta_max == 422
+
+    def test_refill_flow_aborts_immediately_when_stop_event_set(
+        self, shared_vision: Vision, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake_adb = FakeADBClient()
+        logs: list[str] = []
+        task = BaseTask(
+            adb=fake_adb,
+            vision=shared_vision,
+            config={"farming": {"stamina_refill_mode": "meat"}},
+            use_meat=True,
+            on_status=logs.append,
+        )
+        task.stop()
+
+        def _should_not_run(*_args: Any, **_kwargs: Any) -> RestoreStaInspection:
+            raise AssertionError("inspect_screen must not run after stop")
+
+        monkeypatch.setattr(
+            "dokkan_scouter.automation.tasks.base_task.inspect_restore_sta_screen",
+            _should_not_run,
+        )
+        ok = task.handle_stamina_refill(1080, 2400, {"cancel_button": (303, 1575)})
+        assert ok is False
+        assert fake_adb.tap_history == []
+        assert not any("Out of Aged Meat" in line for line in logs)

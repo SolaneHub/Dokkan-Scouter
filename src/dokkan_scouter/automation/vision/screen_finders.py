@@ -312,6 +312,24 @@ def is_boost_off(vision: VisionProtocol, screen: np.ndarray) -> tuple[int, int] 
     return None
 
 
+def are_boost_bars_empty(screen: np.ndarray, boost_x: int, boost_y: int) -> bool:
+    """Returns True if the 3 boost charge bars to the left of BOOST OFF are grey/empty (0/3)."""
+    if screen.ndim != 3 or screen.shape[2] < 3:
+        return False
+    s_h, s_w = screen.shape[:2]
+    x1 = max(0, boost_x - int(s_w * 0.315))
+    x2 = max(0, boost_x - int(s_w * 0.095))
+    y1 = max(0, boost_y - int(s_h * 0.010))
+    y2 = min(s_h, boost_y + int(s_h * 0.004))
+    if x2 <= x1 or y2 <= y1:
+        return False
+    bars_roi = screen[y1:y2, x1:x2]
+    if bars_roi.size == 0 or int(bars_roi.max()) == 0:
+        return False
+    hsv = cv2.cvtColor(bars_roi, cv2.COLOR_BGR2HSV)
+    return float((hsv[:, :, 1] >= 80).mean()) < 0.02
+
+
 def find_stage_saiyan_training(
     vision: VisionProtocol, screen: np.ndarray
 ) -> tuple[int, int] | None:

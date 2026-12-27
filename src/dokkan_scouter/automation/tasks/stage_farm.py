@@ -70,6 +70,7 @@ class StageFarmTask(BaseTask):
         self.stamina_depleted = False
         self._last_selected_difficulty: str | None = None
         self._last_stage_tap_ts: float = 0.0
+        self._last_team_confirm_tap_ts: float = 0.0
 
     def open_box_filter(
         self, screen_w: int, screen_h: int, meta: dict[str, Any] | None = None
@@ -303,6 +304,8 @@ class StageFarmTask(BaseTask):
                         if self.handle_stamina_refill(w, h, meta):
                             self.wait_check(0.35)
                             continue
+                        if self._stop_event.is_set():
+                            break
                     elif "cancel_button" in meta:
                         self.adb.tap(*meta["cancel_button"], delay_after=0.6)
                     else:
@@ -355,6 +358,7 @@ class StageFarmTask(BaseTask):
                         not self.box_filter_initialized or self._needs_team_link_check
                     ):
                         self.check_and_swap_team_via_filter(w, h, meta, screen=screen)
+                        self._last_team_confirm_tap_ts = time.monotonic()
                         if self.box_filter_initialized:
                             self._needs_team_link_check = False
                             self._team_prepared_for_run = True
@@ -371,11 +375,21 @@ class StageFarmTask(BaseTask):
                 # 4b. Team Edit Screen (confirm formation after swap)
                 if state == GameState.TEAM_EDIT:
                     unknown_counter = 0
+                    if (time.monotonic() - self._last_team_confirm_tap_ts) < 4.5:
+                        self.wait_check(0.25)
+                        continue
                     c_match = self.vision.find_template(screen, "button_confirm_formation")
                     if c_match:
-                        self.adb.tap(c_match[0], c_match[1], delay_after=0.5)
+                        cx, cy = c_match[0], c_match[1]
+                        # Skip dimmed fade-out transition frames to avoid tapping Support Memory
+                        if _deck.is_confirm_button_dimmed(screen, cx, cy):
+                            self.wait_check(0.25)
+                            continue
+                        self.adb.tap(cx, cy, delay_after=0.5)
+                        self._last_team_confirm_tap_ts = time.monotonic()
                     else:
                         self.adb.tap(int(w * 0.88), int(h * 0.88), delay_after=0.5)
+                        self._last_team_confirm_tap_ts = time.monotonic()
                     continue
 
                 # 5. Map Screen

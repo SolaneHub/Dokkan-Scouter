@@ -11,6 +11,17 @@ if TYPE_CHECKING:
     from dokkan_scouter.automation.tasks.stage_farm import StageFarmTask
 
 
+def is_confirm_button_dimmed(screen: np.ndarray, cx: int, cy: int) -> bool:
+    """Returns True when the red Confirm button patch is dimmed during a fade-out transition."""
+    h, w = screen.shape[:2]
+    y1 = max(0, cy - 25)
+    y2 = min(h, cy + 25)
+    x1 = max(0, cx - 65)
+    x2 = min(w, cx + 65)
+    patch = screen[y1:y2, x1:x2]
+    return patch.size > 0 and float(patch.mean()) < 105.0 and int(patch.max()) < 220
+
+
 def _tap_team_formation(
     task: StageFarmTask, screen_w: int, screen_h: int, meta: dict[str, Any]
 ) -> None:
@@ -309,22 +320,7 @@ def rebuild_team_from_box(
         )
 
     task.log("Confirming character selection...")
-    task.adb.tap(cx, cy, delay_after=0.7)
-
-    chk = task.adb.screencap()
-    chk_st, _ = task.detector.detect(
-        chk,
-        expected_states=(GameState.TEAM_EDIT, GameState.TEAM_CONFIRM),
-        only_expected=True,
-    )
-    if chk_st == GameState.TEAM_EDIT:
-        task.log("Confirming new team and returning to mission...")
-        c_match = task.vision.find_template(chk, "button_confirm_formation")
-        if c_match:
-            task.adb.tap(c_match[0], c_match[1], delay_after=0.65)
-        else:
-            task.adb.tap(int(screen_w * 0.88), int(screen_h * 0.88), delay_after=0.65)
-
+    task.adb.tap(cx, cy, delay_after=0.8)
     task.log("✅ Team successfully rebuilt with 'Released' and 'Level Up Possible' cards!")
     return True
 
@@ -384,20 +380,8 @@ def check_and_swap_team_via_filter(
         )
 
     task.log("Confirming character selection...")
-    task.adb.tap(cx, cy, delay_after=0.7)
-
-    chk = task.adb.screencap()
-    chk_st, _ = task.detector.detect(
-        chk,
-        expected_states=(GameState.TEAM_EDIT, GameState.TEAM_CONFIRM),
-        only_expected=True,
-    )
-    if chk_st == GameState.TEAM_EDIT:
-        task.log("Confirming new team and returning to mission...")
-        c_match = task.vision.find_template(chk, "button_confirm_formation")
-        if c_match:
-            task.adb.tap(c_match[0], c_match[1], delay_after=0.7)
-        else:
-            task.adb.tap(int(screen_w * 0.88), int(screen_h * 0.80), delay_after=0.7)
-
+    task.adb.tap(cx, cy, delay_after=0.8)
+    # Never fire a second Confirm tap here: Dokkan takes ~1.5-2.5s to transition
+    # TEAM_EDIT -> TEAM_CONFIRM, and (0.88, 0.80) hits Support Memory once loaded.
+    # If the first tap genuinely dropped, StageFarmTask retries after its cooldown.
     return False

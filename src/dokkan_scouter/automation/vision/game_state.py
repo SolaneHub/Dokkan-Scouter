@@ -190,10 +190,7 @@ class StateDetector:
         cache: dict[str, Any],
     ) -> bool:
         if state == GameState.FILTER_MODAL:
-            filter_modal_match = self.vision.find_template(
-                screen, "button_remove_all"
-            ) or self.vision.find_template(screen, "header_link_skill_level")
-            if filter_modal_match:
+            if screen_finders.is_filter_dialog_open(self.vision, screen):
                 self._populate_common_popup_buttons(screen, meta, cache=cache)
                 if "ok_button" in meta:
                     meta["filter_ok_button"] = meta["ok_button"]
