@@ -74,15 +74,25 @@ jobs:
       - name: Generate SHA-256 Checksum
         run: python3 .github/scripts/release_artifacts.py checksums dokkan-scouter-web.zip --output SHA256SUMS-web.txt
 
+      - name: Extract Web Release Notes
+        env:
+          TAG_NAME: ${{ steps.meta.outputs.tag }}
+        run: |
+          python3 .github/scripts/release_artifacts.py release-notes \
+            --input-tag "$TAG_NAME" \
+            --changelog web/CHANGELOG.md \
+            --checksums SHA256SUMS-web.txt \
+            --output RELEASE_NOTES_WEB.md
+
       - name: Publish Web GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           files: |
             dokkan-scouter-web.zip
             SHA256SUMS-web.txt
+          body_path: RELEASE_NOTES_WEB.md
           tag_name: ${{ steps.meta.outputs.tag }}
           name: "Dokkan Scouter Web (${{ steps.meta.outputs.tag }})"
-          generate_release_notes: true
           draft: false
           prerelease: false
         env:

@@ -45,6 +45,7 @@ cache/
 !assets/**/*.png
 !docs/**/*.*
 !src/dokkan_scouter/assets/**/*.*
+!web/assets/**/*.*
 !tests/fixtures/**/*.png
 # Local User Configurations & Box Caches
 /config/
