@@ -1,0 +1,113 @@
+name: Sync DokkanDB Web Data
+
+on:
+  schedule:
+    # Real DokkanDB release peaks (UTC, +5 min buffer so timestamps are <= now):
+    # 00:00 reset/NY, 01:00 drops, 05:00 #1 peak (~45%), 06:30 EZAs, 08:00/09:00/13:00 events/banners
+    - cron: "5 0,1,5,8,9,13 * * *"
+    - cron: "35 6 * * *"
+  workflow_dispatch:
+    inputs:
+      force_sync:
+        description: "Run full live export even if no new IDs are detected"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-web-data
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Check & Sync DokkanDB Data
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install uv & Python
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install runtime dependencies
+        run: uv sync --frozen --no-dev
+
+      - name: Restore DokkanDB disk cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.dokkan-scouter/cache
+          key: dokkandb-web-cache-${{ github.run_id }}
+          restore-keys: |
+            dokkandb-web-cache-
+
+      - name: Check for newly live cards and events
+        id: check
+        if: ${{ !inputs.force_sync }}
+        run: uv run python tools/export_web_data.py --check-updates
+
+      - name: Export updated cards and events from DokkanDB
+        if: ${{ inputs.force_sync || steps.check.outputs.updates_found == 'true' }}
+        run: uv run python tools/export_web_data.py --source live
+
+      - name: Verify exported JSON bundles
+        if: ${{ inputs.force_sync || steps.check.outputs.updates_found == 'true' }}
+        run: |
+          uv run python - <<'PY'
+          import json
+          from pathlib import Path
+
+          events = json.loads(Path("web/data/events.json").read_text(encoding="utf-8"))["events"]
+          cards = json.loads(Path("web/data/cards.json").read_text(encoding="utf-8"))["cards"]
+          with_stages = sum(1 for e in events if e.get("stages"))
+          if len(events) < 20 or len(cards) < 100 or with_stages < 15:
+              raise SystemExit(
+                  f"Sanity check failed: events={len(events)}, with_stages={with_stages}, cards={len(cards)}"
+              )
+          print(f"Verified: events={len(events)} ({with_stages} with stages), cards={len(cards)}")
+          PY
+
+      - name: Commit & push updated bundles (triggers Render redeploy)
+        if: ${{ inputs.force_sync || steps.check.outputs.updates_found == 'true' }}
+        env:
+          NEW_CARDS: ${{ steps.check.outputs.new_cards || '0' }}
+          NEW_EVENTS: ${{ steps.check.outputs.new_events || '0' }}
+          FORCE_SYNC: ${{ inputs.force_sync }}
+        run: |
+          if git diff --quiet web/data/; then
+            echo "No changes in web/data/ — skipping commit and redeploy."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add web/data/events.json web/data/cards.json web/data/demo_box.json
+          if [ "$FORCE_SYNC" = "true" ]; then
+            MSG="chore(data): refresh DokkanDB catalog & events"
+          else
+            PARTS=""
+            if [ "${NEW_CARDS:-0}" -gt 0 ]; then
+              LABEL="cards"
+              [ "$NEW_CARDS" -eq 1 ] && LABEL="card"
+              PARTS="+${NEW_CARDS} ${LABEL}"
+            fi
+            if [ "${NEW_EVENTS:-0}" -gt 0 ]; then
+              LABEL="events"
+              [ "$NEW_EVENTS" -eq 1 ] && LABEL="event"
+              [ -n "$PARTS" ] && PARTS="${PARTS}, "
+              PARTS="${PARTS}+${NEW_EVENTS} ${LABEL}"
+            fi
+            if [ -n "$PARTS" ]; then
+              MSG="chore(data): sync DokkanDB (${PARTS})"
+            else
+              MSG="chore(data): sync DokkanDB catalog & events"
+            fi
+          fi
+          git commit -m "$MSG"
+          git push origin HEAD:main

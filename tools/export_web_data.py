@@ -60,7 +60,7 @@ _SUPABASE_THUMB_TMPL = (
 )
 _CANONICAL_FEATURED_EVENT_ID = "smb_beast_gohan"
 _MIN_REAL_CARD_ID, _MAX_REAL_CARD_ID = 1_000_000, 9_999_999
-_MAX_LIVE_EVENT_DETAILS, _MAX_LIVE_STAGE_STATS = 40, 40
+_MAX_LIVE_EVENT_DETAILS, _MAX_LIVE_STAGE_STATS = 80, 60
 _MAX_MISSIONS_PER_EVENT, _MAX_STAGES_PER_EVENT = 500, 120
 
 _DEMO_CARD_ID_MAP: dict[int, int] = {
@@ -1356,6 +1356,111 @@ def export_cards(
     return cards, demo_box
 
 
+def merge_events_preserving_existing(
+    new_events: list[WebEvent],
+    existing_events: list[WebEvent],
+) -> list[WebEvent]:
+    """Preserves previously exported stages, missions, and bundles when live sync misses details."""
+    if not new_events:
+        return list(existing_events)
+    old_by_id = {str(ev["id"]): ev for ev in existing_events if ev.get("id")}
+    merged: list[WebEvent] = []
+    for ev in new_events:
+        old = old_by_id.get(str(ev["id"]))
+        if old is None:
+            merged.append(ev)
+            continue
+        item: dict[str, Any] = dict(ev)
+        old_stages = old.get("stages")
+        if not item.get("stages") and isinstance(old_stages, list) and old_stages:
+            item["stages"] = old_stages
+            if old.get("stage"):
+                item["stage"] = old["stage"]
+            if not item.get("phases") and old.get("phases"):
+                item["phases"] = old["phases"]
+            if not item.get("gimmicks") and old.get("gimmicks"):
+                item["gimmicks"] = old["gimmicks"]
+            if not item.get("stamina") and old.get("stamina"):
+                item["stamina"] = old["stamina"]
+        raw_new_m = item.get("missions")
+        new_missions = cast("list[Any]", raw_new_m) if isinstance(raw_new_m, list) else []
+        old_missions = old["missions"]
+        if len(new_missions) <= 4 and len(old_missions) > len(new_missions):
+            item["missions"] = old_missions
+            if old.get("bundles"):
+                item["bundles"] = old["bundles"]
+        merged.append(cast("WebEvent", item))
+    return merged
+
+
+def _load_existing_bundle_list(path: Path, key: str) -> list[dict[str, Any]]:
+    raw = _load_json(path)
+    if not isinstance(raw, dict):
+        return []
+    items = cast("dict[str, Any]", raw).get(key)
+    if not isinstance(items, list):
+        return []
+    return [cast("dict[str, Any]", x) for x in cast("list[Any]", items) if isinstance(x, dict)]
+
+
+def _write_github_output(key: str, value: str) -> None:
+    import os
+
+    out_path = os.environ.get("GITHUB_OUTPUT", "").strip()
+    if not out_path:
+        return
+    with Path(out_path).open("a", encoding="utf-8") as fh:
+        fh.write(f"{key}={value}\n")
+
+
+def check_live_updates(
+    *,
+    cache_dir: Path,
+    web_data_dir: Path = WEB_DATA_DIR,
+    client: DokkanDBClient | None = None,
+) -> tuple[bool, int, int]:
+    """Checks DokkanDB with lightweight calls for newly live cards or challenge events."""
+    active_client = client if client is not None else DokkanDBClient(cache_dir=str(cache_dir))
+    now_iso = _current_utc_iso()
+    existing_events = _load_existing_bundle_list(web_data_dir / "events.json", "events")
+    existing_cards = _load_existing_bundle_list(web_data_dir / "cards.json", "cards")
+    existing_event_ids = {str(e.get("id") or "") for e in existing_events if e.get("id")}
+    existing_card_ids = {
+        int(c["id"]) for c in existing_cards if isinstance(c.get("id"), int) and int(c["id"]) > 0
+    }
+
+    try:
+        raw_catalog = active_client.get_cards_catalog(force_refresh=True)
+        raw_events = active_client.get_events(force_refresh=True)
+        active_client.get_area_tabs(force_refresh=True)
+    except (OSError, ValueError, TypeError, RuntimeError) as exc:
+        sys.stderr.write(f"[warn] Live update check failed: {exc}\n")
+        return False, 0, 0
+
+    live_cards = active_client.cache.build_playable_index(raw_catalog)
+    new_card_ids = {
+        cid
+        for raw in live_cards
+        if _is_live_card(raw, now_iso)
+        and (cid := int(raw.get("id") or raw.get("card_id") or 0)) > 0
+        and cid not in existing_card_ids
+    }
+
+    challenge_cats = _load_challenge_category_ids(cache_dir)
+    new_event_ids = {
+        f"ev_{int(raw['id'])}"
+        for raw in raw_events
+        if raw.get("category") in challenge_cats
+        and _is_active_challenge_event(raw, now_iso)
+        and "dummy_image.png" not in str(raw.get("banner_image_path") or "")
+        and raw.get("id") is not None
+        and f"ev_{int(raw['id'])}" not in existing_event_ids
+    }
+
+    has_updates = bool(new_card_ids or new_event_ids)
+    return has_updates, len(new_card_ids), len(new_event_ids)
+
+
 def _sync_live_data(cache_dir: Path) -> None:
     """Best-effort live sync via DokkanDBClient + DokkanSyncer with rate-limit fallback."""
     client = DokkanDBClient(cache_dir=str(cache_dir))
@@ -1433,6 +1538,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=False,
         help="Deprecated alias for --source cache.",
     )
+    parser.add_argument(
+        "--check-updates",
+        action="store_true",
+        default=False,
+        help="Check DokkanDB for newly live cards or events without exporting.",
+    )
     return parser.parse_args(argv)
 
 
@@ -1440,6 +1551,17 @@ def main(argv: list[str] | None = None) -> int:
     """Runs the static web data export and writes compact JSON bundles."""
     args = _parse_args([] if argv is None else argv)
     cache_dir = Path(AppPaths.get_cache_dir())
+    if args.check_updates:
+        has_updates, new_cards, new_events = check_live_updates(
+            cache_dir=cache_dir, web_data_dir=WEB_DATA_DIR
+        )
+        flag = "true" if has_updates else "false"
+        _write_github_output("updates_found", flag)
+        _write_github_output("new_cards", str(new_cards))
+        _write_github_output("new_events", str(new_events))
+        sys.stdout.write(f"UPDATES_FOUND={flag} new_cards={new_cards} new_events={new_events}\n")
+        return 0
+
     source = _resolve_source(
         cast("ExportSource", args.source),
         bool(args.include_local_cache or args.from_cache),
@@ -1451,6 +1573,22 @@ def main(argv: list[str] | None = None) -> int:
     WEB_DATA_DIR.mkdir(parents=True, exist_ok=True)
     events = export_events(source=source, cache_dir=cache_dir)
     cards, demo_box = export_cards(source=source, cache_dir=cache_dir)
+    if source in ("live", "cache"):
+        existing_events = cast(
+            "list[WebEvent]", _load_existing_bundle_list(WEB_DATA_DIR / "events.json", "events")
+        )
+        if existing_events:
+            events = merge_events_preserving_existing(events, existing_events)
+        existing_cards = _load_existing_bundle_list(WEB_DATA_DIR / "cards.json", "cards")
+        if (
+            source == "live"
+            and len(existing_cards) >= 100
+            and len(cards) < len(existing_cards) // 2
+        ):
+            sys.stderr.write(
+                f"[error] Refusing to shrink cards.json from {len(existing_cards)} to {len(cards)} cards.\n"
+            )
+            return 1
     _write_compact_json(WEB_DATA_DIR / "events.json", {"events": events})
     _write_compact_json(WEB_DATA_DIR / "cards.json", {"cards": cards})
     _write_compact_json(WEB_DATA_DIR / "demo_box.json", demo_box)

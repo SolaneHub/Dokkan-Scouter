@@ -399,3 +399,122 @@ def test_export_web_data_from_cache_missing_dir_fallback(
     )
     assert len(cast("list[dict[str, Any]]", events_data["events"])) >= 26
     assert len(cast("list[dict[str, Any]]", cards_data["cards"])) >= 20
+
+
+@pytest.mark.fast
+def test_merge_events_preserving_existing_keeps_stages_and_missions() -> None:
+    existing = cast(
+        "list[export_web_data.WebEvent]",
+        [
+            {
+                "id": "ev_1737",
+                "name": "Ultimate Red Zone",
+                "category": "Red Zone",
+                "stage": "Stage 40",
+                "stamina": 0,
+                "banner_accent": "#f87171",
+                "banner_url": None,
+                "featured": False,
+                "phases": [{"phase_index": 1}],
+                "gimmicks": ["Lock"],
+                "missions": [{"id": f"m{i}"} for i in range(10)],
+                "bundles": [{"id": "b1"}],
+                "stages": [{"stage_id": 173701}],
+            }
+        ],
+    )
+    degraded_new = cast(
+        "list[export_web_data.WebEvent]",
+        [
+            {
+                "id": "ev_1737",
+                "name": "Ultimate Red Zone",
+                "category": "Red Zone",
+                "stage": "Stage 1",
+                "stamina": 0,
+                "banner_accent": "#f87171",
+                "banner_url": None,
+                "featured": False,
+                "phases": [],
+                "gimmicks": [],
+                "missions": [{"id": f"fb{i}"} for i in range(4)],
+                "bundles": [],
+            }
+        ],
+    )
+
+    merged = export_web_data.merge_events_preserving_existing(degraded_new, existing)
+    assert len(merged) == 1
+    assert merged[0].get("stages") == [{"stage_id": 173701}]
+    assert merged[0]["stage"] == "Stage 40"
+    assert len(merged[0]["missions"]) == 10
+    assert merged[0]["bundles"] == [{"id": "b1"}]
+
+
+@pytest.mark.fast
+def test_check_live_updates_detects_new_cards_and_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
+
+    data_dir = tmp_path / "web_data"
+    cache_dir = tmp_path / "cache"
+    data_dir.mkdir()
+    cache_dir.mkdir()
+    (data_dir / "events.json").write_text(
+        json.dumps({"events": [{"id": "ev_100"}]}), encoding="utf-8"
+    )
+    (data_dir / "cards.json").write_text(json.dumps({"cards": [{"id": 1000001}]}), encoding="utf-8")
+
+    def _fake_catalog(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        return [
+            {"id": 1000001, "name": "Old", "rarity": "LR", "open_at_card": "2020-01-01T00:00:00"},
+            {"id": 1000002, "name": "New", "rarity": "LR", "open_at_card": "2020-01-01T00:00:00"},
+            {
+                "id": 1000003,
+                "name": "Future",
+                "rarity": "LR",
+                "open_at_card": "2099-01-01T00:00:00",
+            },
+        ]
+
+    def _fake_events(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": 100,
+                "category": 9,
+                "active": "normal",
+                "start_at": "2020-01-01T00:00:00",
+            },
+            {
+                "id": 200,
+                "category": 9,
+                "active": "normal",
+                "start_at": "2020-01-01T00:00:00",
+            },
+            {
+                "id": 300,
+                "category": 9,
+                "active": "normal",
+                "start_at": "2099-01-01T00:00:00",
+            },
+        ]
+
+    def _fake_tabs(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        return []
+
+    def _fake_cats(_cache_dir: Path) -> set[int]:
+        return {9}
+
+    client = DokkanDBClient(cache_dir=str(cache_dir))
+    monkeypatch.setattr(client, "get_cards_catalog", _fake_catalog)
+    monkeypatch.setattr(client, "get_events", _fake_events)
+    monkeypatch.setattr(client, "get_area_tabs", _fake_tabs)
+    monkeypatch.setattr(export_web_data, "_load_challenge_category_ids", _fake_cats)
+
+    has_updates, new_cards, new_events = export_web_data.check_live_updates(
+        cache_dir=cache_dir, web_data_dir=data_dir, client=client
+    )
+    assert has_updates is True
+    assert new_cards == 1
+    assert new_events == 1
