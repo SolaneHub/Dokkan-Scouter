@@ -26,7 +26,7 @@
 
 <p align="center">
   <a href="#quick-start">Quick Start</a> •
-  <a href="#cli-controls">CLI Controls</a> •
+  <a href="#launcher-options">Launcher Options</a> •
   <a href="#automation-matrix">Automation Matrix</a> •
   <a href="#development">Development</a> •
   <a href="#security">Security</a> •
@@ -39,30 +39,24 @@
 
 1. **Download**: Grab the latest release archive (`dokkan-scouter-windows.zip` or `dokkan-scouter-macos.zip`) from [Releases](https://github.com/SolaneHub/Dokkan-Scouter/releases/latest) and extract it.
 2. **Launch**: Run `Dokkan-Scouter` (or `uv run python -m dokkan_scouter` from source).
-3. **Connect & Farm**: Start your Android emulator (BlueStacks, LDPlayer, MuMu 12) or connect a phone via USB/Wireless ADB. The bot auto-detects your device and opens the interactive terminal menu.
+3. **Connect & Farm**: Start your Android emulator (BlueStacks, LDPlayer, MuMu 12) or connect a phone via USB/Wireless ADB. The bot auto-detects your device and opens Desktop Studio.
 
 ---
 
-<h2 id="cli-controls">🎛️ CLI & Interactive Controls</h2>
+<h2 id="launcher-options">🎛️ Launcher Options</h2>
 
-Run interactively with no flags or invoke any mode directly from the command line:
+Launch Desktop Studio with no flags or use the minimal launcher flags:
 
 | Option / Flag | Default / Argument | Functionality & Action |
 | :--- | :--- | :--- |
-| **`--eza [LVL]`** | `999` | Continuously climbs Extreme Z-Battles up to the target level for infinite Platinum Hercule Statues |
-| **`--link [N]`** | Unlimited | Runs Link Level farming for `N` runs (or until stamina is depleted) with automatic deck rotation |
-| **`--ur` / `--lr`** | Both active | Filters box units by UR and/or LR rarity during Link Level deck rotation |
-| **`--stage [N]` / `--farm`** | Unlimited | Repeatedly clears the currently selected stage for `N` runs or until stamina runs out |
-| **`--scan-box [N]`** | Full Box | Scrolls the character box, extracts cards via RapidOCR, and enriches `user_box.json` with DokkanDB metadata |
-| **`--challenge [EVT]`** | Interactive | Synthesizes deterministic endgame teams and solves multi-mission constraints from your scanned box |
-| **`--boost` / `--no-boost`** | Config | Toggles Boost energy multiplier on or off for Link Level runs |
-| **`--scrcpy`** | *(Action)* | Launches a low-latency desktop screen mirroring window for your connected Android device |
-| **`--doctor` / `--devices`** | *(Diagnostics)* | Verifies ADB, `scrcpy`, OS paths, and lists all detected USB/emulator/wireless devices |
-| **`--check-updates`** | *(Action)* | Checks GitHub Releases API for newer verified versions |
-| **`--config`** | `settings.yaml` | Selects a custom YAML configuration file |
+| *(no flags)* | Desktop Studio | Launches the native PyWebView Desktop Studio (`dokkan-scouter`) |
+| **`--web`** | *(Action)* | Starts the local HTTP web server backed by the Python AI solver |
+| **`--config`** | `config/settings.yaml` | Selects a custom YAML configuration file |
+| **`--version`, `-v`** | *(Action)* | Prints the current Dokkan-Scouter version and exits |
+| **`--help`, `-h`** | *(Action)* | Displays launcher usage help and exits |
 
 > [!TIP]
-> For the complete flag reference and workflow examples, see [docs/COMMANDS.md](docs/COMMANDS.md).
+> For full launcher and UI workflow details, see [docs/COMMANDS.md](docs/COMMANDS.md).
 
 ---
 
@@ -79,14 +73,14 @@ Each mode runs stateless per tick over ADB + OpenCV/RapidOCR:
 | **AI Team & Mission Solver** | Red Zone / Supreme Battle Spectacle / EZA | Deterministic team synthesis + optional live `EndgameRunner` | **0 STA** | Slot 1 tank validation, rotation optimization, episodic post-defeat retry |
 
 > [!NOTE]
-> Zero-latency phone mirroring is available via `--scrcpy`.
+> Screen mirroring (`scrcpy`), ADB diagnostics, and all farming/scanning tasks are launched directly from Desktop Studio.
 
 ### Precision Glass v6 UI Split (Desktop + Web)
 
 Dokkan-Scouter ships two complementary interfaces under the Precision Glass v6 design system:
 
-- **Desktop Automation Studio (`--gui`)**: Frameless PyWebView desktop application (`ui/desktop_app.py`, `ui/desktop_api.py`, `assets/ui/`) featuring 5 core views and 4 interactive modals connected directly to `BotEngine`.
-- **Static Web App (`web/`)**: Standalone client-side Event Clearing & Box Solver app deployable on GitHub Pages or Vercel. Regenerate its deterministic JSON bundles (`web/data/events.json`, `cards.json`, `demo_box.json`) with:
+- **Desktop Automation Studio (`dokkan-scouter`)**: Frameless PyWebView desktop application (`ui/desktop_app.py`, `ui/desktop_api.py`, `assets/ui/`) featuring 5 core views and 4 interactive modals connected directly to `BotEngine`.
+- **Local / Static Web App (`--web` / `web/`)**: Client-side Event Clearing & Box Solver app deployable on GitHub Pages or Vercel, or served locally with `dokkan-scouter --web`. Regenerate its deterministic JSON bundles (`web/data/events.json`, `cards.json`, `demo_box.json`) with:
   ```bash
   uv run python tools/export_web_data.py
   # Optionally merge real cards from your local DokkanDB cache / user_box.json:

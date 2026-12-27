@@ -67,16 +67,16 @@ body:
       label: Steps to Reproduce
       description: How can maintainers reproduce the behavior?
       placeholder: |
-        1. Connect device with 'uv run dokkan-scouter --doctor'
-        2. Launch with 'uv run dokkan-scouter --eza 50'
+        1. Open Desktop Studio and run Telemetry -> Run Self-Check
+        2. Launch the EZA farm task at level 50
         3. Observe freeze at result screen...
     validations:
       required: true
   - type: textarea
     id: logs
     attributes:
-      label: Terminal Logs / Doctor Diagnostics
-      description: Paste the output of `uv run dokkan-scouter --doctor` or error tracebacks here.
+      label: Terminal Logs / Diagnostics Bundle
+      description: Paste the output from Desktop Studio (Telemetry tab -> Run Self-Check / Export Diagnostics Bundle) or error tracebacks here.
       render: shell
     validations:
       required: false
