@@ -17,6 +17,7 @@ const POOLS = [
 const MAX_RANKED_CANDIDATES = 60;
 const MAX_SLOT1_CANDIDATES = 24;
 const BENCH_RENDER_LIMIT = 40;
+const SOLVE_TIMEOUT_MS = 15_000;
 
 const SLOT_LABELS = [
   "R1 · Slot 1",
@@ -309,10 +310,21 @@ export function initSolverView(container, store) {
   let pythonSolveResult = null;
   let pythonSolveSeq = 0;
   let pythonBackendAvailable = true;
+  /** @type {AbortController | null} */
+  let activeSolveController = null;
+
+  function abortInFlightSolve() {
+    if (activeSolveController) {
+      activeSolveController.abort(new DOMException("Superseded by newer solve request", "AbortError"));
+      activeSolveController = null;
+    }
+  }
 
   subscribeMissions(() => {
+    abortInFlightSolve();
     lastPythonKey = null;
     manualSquad = null;
+    isComputing = false;
     if (selectedEventId && store.route.route === "solver") {
       render(selectedEventId);
     }
@@ -385,7 +397,8 @@ export function initSolverView(container, store) {
 
   /**
    * Calls the real Python `DokkanConstraintSolver` via POST /api/solve.
-   * Falls back silently to the local JS solver when served statically without Python.
+   * Uses AbortController for in-flight cancellation + explicit timeout, and
+   * falls back silently to the local JS solver when served statically without Python.
    * @param {Record<string, unknown>} event
    * @param {string} effectiveStageId
    * @param {string} key
@@ -393,17 +406,34 @@ export function initSolverView(container, store) {
    */
   async function fetchPythonSolve(event, effectiveStageId, key, stageNum) {
     if (!pythonBackendAvailable) return;
+    abortInFlightSolve();
+    const controller = new AbortController();
+    activeSolveController = controller;
     const seq = ++pythonSolveSeq;
     isComputing = true;
     solverError = null;
     render(selectedEventId);
 
     const activeMissionList = [...getActiveMissionIds(event)];
+    let didTimeout = false;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let fallbackTimer = null;
+    /** @type {AbortSignal} */
+    let requestSignal = controller.signal;
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" && typeof AbortSignal.any === "function") {
+      requestSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(SOLVE_TIMEOUT_MS)]);
+    } else {
+      fallbackTimer = globalThis.setTimeout(() => {
+        didTimeout = true;
+        controller.abort(new DOMException("Solver request timed out", "TimeoutError"));
+      }, SOLVE_TIMEOUT_MS);
+    }
 
     try {
       const res = await fetch("/api/solve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: requestSignal,
         body: JSON.stringify({
           eventId: event.id,
           stageId: selectedDiffStageId || effectiveStageId || 0,
@@ -426,6 +456,12 @@ export function initSolverView(container, store) {
         render(selectedEventId);
         return;
       }
+      if (res.status >= 500) {
+        lastPythonKey = key;
+        pythonSolveResult = null;
+        solverError = `Python solver returned HTTP ${res.status}. Click Retry Solve to try again.`;
+        return;
+      }
       const data = await res.json();
       if (seq !== pythonSolveSeq) return;
       if (data && data.ok === true && Array.isArray(data.rot1) && Array.isArray(data.rot2)) {
@@ -440,11 +476,28 @@ export function initSolverView(container, store) {
             ? data.error.trim()
             : "No valid team could satisfy the active stage and mission constraints.";
       }
-    } catch {
+    } catch (err) {
       if (seq !== pythonSolveSeq) return;
+      const errName = err && typeof err === "object" && "name" in err ? String(err.name) : "";
+      if (didTimeout || errName === "TimeoutError") {
+        lastPythonKey = key;
+        pythonSolveResult = null;
+        solverError = `Solver request timed out after ${Math.round(SOLVE_TIMEOUT_MS / 1000)}s. Click Retry Solve to try again.`;
+        return;
+      }
+      if (controller.signal.aborted || errName === "AbortError") {
+        // Navigation or newer request superseded this call — keep Python backend active.
+        return;
+      }
       pythonBackendAvailable = false;
       pythonSolveResult = null;
     } finally {
+      if (fallbackTimer !== null) {
+        globalThis.clearTimeout(fallbackTimer);
+      }
+      if (activeSolveController === controller) {
+        activeSolveController = null;
+      }
       if (seq === pythonSolveSeq) {
         isComputing = false;
         render(selectedEventId);
@@ -800,8 +853,14 @@ export function initSolverView(container, store) {
         </div>
       `;
       container.querySelector("#btn-solver-retry")?.addEventListener("click", () => {
+        abortInFlightSolve();
+        lastPythonKey = null;
+        pythonBackendAvailable = true;
+        pythonSolveResult = null;
+        manualSquad = null;
         solverError = null;
-        render(routeEventId);
+        isComputing = false;
+        render(selectedEventId ?? routeEventId);
       });
       return;
     }
@@ -819,6 +878,8 @@ export function initSolverView(container, store) {
     }
 
     if (selectedEventId !== String(rawEvent.id)) {
+      abortInFlightSolve();
+      isComputing = false;
       selectedEventId = String(rawEvent.id);
       const rawStages = Array.isArray(rawEvent.stages) ? rawEvent.stages : [];
       selectedStageId = rawStages.length > 0 ? String(rawStages[0]?.stage_id ?? "") : null;
@@ -1006,7 +1067,7 @@ export function initSolverView(container, store) {
 
     const missionKey = [...missionNumSet].sort().join(",");
     const solveKey = `${selectedEventId}:${effectiveStageId}:${selectedDiffStageId ?? ""}:${activePool}:${store.box.ownedIds.length}:${currentExcludedKey}:${missionKey}`;
-    if (pythonBackendAvailable && !isComputing && lastPythonKey !== solveKey && !manualSquad) {
+    if (pythonBackendAvailable && lastPythonKey !== solveKey && !manualSquad) {
       lastPythonKey = solveKey;
       pythonSolveResult = null;
       void fetchPythonSolve(event, effectiveStageId, solveKey, stageNumFromStage);
@@ -1225,13 +1286,26 @@ export function initSolverView(container, store) {
               const id = Number(card.id);
               const roleHint = idx === 0 ? "Slot 1" : "Floater";
               const scoreVal = Number(card.score ?? 0).toFixed(1);
+              const slotOptions = SLOT_LABELS.slice(0, 6)
+                .map(
+                  (lbl, sIdx) =>
+                    `<option value="${sIdx}" ${sIdx === 4 ? "selected" : ""}>${escapeHtml(lbl)}</option>`,
+                )
+                .join("");
               return `
-                <li class="v6-bench-row" data-bench-id="${id}">
+                <li class="v6-bench-row bench-item" data-bench-id="${id}">
                   <button type="button" class="v6-bench-btn" data-inspect-id="${id}" aria-label="Inspect ${escapeHtml(card.name)}">
                     ${benchThumbHtml(card)}
                     <span class="v6-bench-name">${escapeHtml(card.name)}</span>
                     <span class="v6-bench-meta">${roleHint} · ${scoreVal}</span>
                   </button>
+                  <div class="bench-actions">
+                    <select class="bench-swap-select" data-swap-slot="${id}" aria-label="Target slot for ${escapeHtml(card.name)}">
+                      ${slotOptions}
+                    </select>
+                    <button type="button" class="btn-bench is-swap" data-swap-id="${id}">Swap</button>
+                    <button type="button" class="btn-bench is-exclude" data-exclude-id="${id}">Don't Own</button>
+                  </div>
                 </li>
               `;
             })
@@ -1317,6 +1391,20 @@ export function initSolverView(container, store) {
               ${railLoadoutHtml}
 
               <button type="button" class="v6-playbook-link" id="btn-boss-playbook">Full Playbook &amp; Phases →</button>
+
+              <section class="v6-bench-section" aria-label="Bench shortlist">
+                <div class="v6-bench-head">
+                  <span class="rail-eyebrow">BENCH SHORTLIST (${currentBench.length})</span>
+                  ${
+                    currentBench.length > 3
+                      ? `<button type="button" class="v6-bench-toggle" id="btn-bench-toggle">${showAllBench ? "Show less" : `Show all (${Math.min(currentBench.length, BENCH_RENDER_LIMIT)})`}</button>`
+                      : ""
+                  }
+                </div>
+                <ul class="v6-bench-list">
+                  ${benchHtml}
+                </ul>
+              </section>
             </aside>
           </div>
         </div>
@@ -1389,6 +1477,8 @@ export function initSolverView(container, store) {
     const evSelect = container.querySelector("#solver-event-select");
     evSelect?.addEventListener("change", () => {
       if (evSelect instanceof HTMLSelectElement) {
+        abortInFlightSolve();
+        isComputing = false;
         selectedEventId = evSelect.value;
         selectedStageId = null;
         selectedDiffStageId = null;
@@ -1403,6 +1493,8 @@ export function initSolverView(container, store) {
     const stageSelect = container.querySelector("#solver-stage-select");
     stageSelect?.addEventListener("change", () => {
       if (stageSelect instanceof HTMLSelectElement) {
+        abortInFlightSolve();
+        isComputing = false;
         selectedStageId = stageSelect.value;
         selectedDiffStageId = null;
         activeBundleId = null;
@@ -1416,6 +1508,8 @@ export function initSolverView(container, store) {
     const diffSelect = container.querySelector("#solver-diff-select");
     diffSelect?.addEventListener("change", () => {
       if (diffSelect instanceof HTMLSelectElement) {
+        abortInFlightSolve();
+        isComputing = false;
         selectedDiffStageId = diffSelect.value;
         const opt = diffSelect.selectedOptions[0];
         selectedDifficulty = Number(opt?.dataset?.diff ?? 5) || 5;
@@ -1432,6 +1526,8 @@ export function initSolverView(container, store) {
       tab.addEventListener("click", () => {
         const pool = tab.getAttribute("data-pool-tab");
         if (pool === "lazy" || pool === "bis" || pool === "box") {
+          abortInFlightSolve();
+          isComputing = false;
           activePool = pool;
           manualSquad = null;
           render(selectedEventId);

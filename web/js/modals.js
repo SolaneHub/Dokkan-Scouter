@@ -368,44 +368,6 @@ export function initModals(store) {
 
     draw();
     openDialogWithSize("620");
-
-    // Upgrade to live Python MissionBundler batches when Python web server is running
-    const q = new URLSearchParams({
-      eventId: evId,
-      eventName: String(event.name ?? ""),
-      stageNum: String(stageNum || 0),
-    });
-    fetch(`/api/missions?${q.toString()}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!data || data.ok !== true || !Array.isArray(data.missions)) {
-          return;
-        }
-        if (data.missions.length === 0 && stageNum > 0) {
-          pyMissions = [];
-          pyBundles = [];
-          if (dialog.open) draw();
-          return;
-        }
-        if (data.missions.length === 0) return;
-        pyMissions = data.missions.map((m) => ({
-          id: String(m.id),
-          label: String(m.name || m.description || `Mission ${m.id}`),
-          requirement: String(m.description || ""),
-          reward: "",
-        }));
-        pyBundles = Array.isArray(data.batches)
-          ? data.batches.map((b) => ({
-              id: `py_batch_${b.index}`,
-              label: String(b.summary || `Bundle ${b.index}`),
-              mission_ids: Array.isArray(b.mission_ids) ? b.mission_ids.map(String) : [],
-            }))
-          : [];
-        if (dialog.open) draw();
-      })
-      .catch(() => {
-        // Static mode without Python server — keep static exporter bundles.
-      });
   }
 
   /** @param {Record<string, unknown>} event */

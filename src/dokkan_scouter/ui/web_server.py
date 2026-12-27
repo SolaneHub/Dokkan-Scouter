@@ -6,7 +6,6 @@ import argparse
 import functools
 import json
 import re
-import threading
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -22,7 +21,6 @@ if TYPE_CHECKING:
 
 _DEFAULT_WEB_DIR = Path(__file__).resolve().parents[3] / "web"
 _EVENT_ID_RE = re.compile(r"(\d+)")
-_SOLVE_LOCK = threading.Lock()
 
 
 def parse_numeric_id(value: Any, default: int = 0) -> int:
@@ -57,6 +55,14 @@ def handle_solve_request(api: DesktopScouterApi, payload: dict[str, Any]) -> dic
     forced_leader_raw = payload.get("forcedLeaderId") or payload.get("forced_leader_id")
     forced_leader_id = parse_numeric_id(forced_leader_raw) or None
     stage_num = int(payload.get("stageNum") or payload.get("stage_num") or 0)
+    raw_owned = payload.get("ownedIds")
+    if raw_owned is None:
+        raw_owned = payload.get("owned_ids")
+    owned_ids_override: set[int] | None = None
+    if isinstance(raw_owned, list):
+        owned_ids_override = {
+            oid for item in cast("list[Any]", raw_owned) if (oid := parse_numeric_id(item)) > 0
+        }
     raw_excluded = payload.get("excludedIds")
     if raw_excluded is None:
         raw_excluded = payload.get("excluded_ids")
@@ -74,20 +80,20 @@ def handle_solve_request(api: DesktopScouterApi, payload: dict[str, Any]) -> dic
             if cid > 0 and isinstance(v, (int, float)):
                 potential_map_override[cid] = max(0, min(100, round(float(v))))
 
-    with _SOLVE_LOCK:
-        result = api.solve_stage(
-            event_id=event_id,
-            stage_id=stage_id,
-            difficulty=difficulty,
-            stage_name=stage_name,
-            event_name=event_name,
-            mode=mode,
-            mission_ids=mission_ids,
-            forced_leader_id=forced_leader_id,
-            stage_num=stage_num,
-            excluded_ids_override=excluded_ids_override,
-            potential_map_override=potential_map_override,
-        )
+    result = api.solve_stage(
+        event_id=event_id,
+        stage_id=stage_id,
+        difficulty=difficulty,
+        stage_name=stage_name,
+        event_name=event_name,
+        mode=mode,
+        mission_ids=mission_ids,
+        forced_leader_id=forced_leader_id,
+        stage_num=stage_num,
+        owned_ids_override=owned_ids_override,
+        excluded_ids_override=excluded_ids_override,
+        potential_map_override=potential_map_override,
+    )
     result["solver_engine"] = "python"
     return result
 
@@ -125,10 +131,9 @@ class ScouterWebHandler(SimpleHTTPRequestHandler):
             event_name = str((qs.get("eventName") or qs.get("event_name") or [""])[0])
             stage_num = parse_numeric_id((qs.get("stageNum") or qs.get("stage_num") or ["0"])[0], 0)
             try:
-                with _SOLVE_LOCK:
-                    data = self.api.get_stage_missions(
-                        event_id=event_id, event_name=event_name, stage_num=stage_num
-                    )
+                data = self.api.get_stage_missions(
+                    event_id=event_id, event_name=event_name, stage_num=stage_num
+                )
                 self._send_json(HTTPStatus.OK, {"ok": True, **data})
             except Exception as exc:
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": str(exc)})

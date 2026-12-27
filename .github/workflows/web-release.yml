@@ -39,6 +39,9 @@ jobs:
             node --check "$f"
           done
 
+      - name: Run Web JS Flow Tests
+        run: node --test tests/js_harness/test_web_flows.mjs
+
       - name: Verify Version Parity & Web Server Tests
         run: uv run pytest tests/ci/test_version_parity.py tests/ui/test_web_server.py -q
 

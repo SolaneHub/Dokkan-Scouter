@@ -522,6 +522,7 @@
 
 .events-table {
   inline-size: 100%;
+  table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
   text-align: start;
@@ -758,6 +759,39 @@
    MD <= 900px (768px) | SM <= 639px (390px)
    ===================================================================== */
 
+@container (max-width: 1040px) {
+  .events-table th,
+  .events-row td,
+  .events-row th[scope="row"] {
+    padding-inline: 12px;
+  }
+
+  .event-thumb-wrap {
+    inline-size: 120px;
+    block-size: 36px;
+  }
+
+  .events-table th.col-category,
+  .events-row td.col-category {
+    inline-size: 146px;
+  }
+
+  .events-table th.col-stages,
+  .events-row td.col-stages {
+    inline-size: 76px;
+  }
+
+  .events-table th.col-missions,
+  .events-row td.col-missions {
+    inline-size: 86px;
+  }
+
+  .events-table th.col-action,
+  .events-row td.col-action {
+    inline-size: 98px;
+  }
+}
+
 @media (max-width: 1120px) {
   .events-header-right {
     inline-size: 100%;
@@ -856,6 +890,7 @@
   .events-row th[scope="row"],
   .events-row td {
     display: block;
+    inline-size: auto;
     padding: 0;
     border: 0;
     min-inline-size: 0;
