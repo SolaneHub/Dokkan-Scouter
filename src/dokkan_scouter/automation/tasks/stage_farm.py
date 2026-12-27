@@ -355,9 +355,9 @@ class StageFarmTask(BaseTask):
                         not self.box_filter_initialized or self._needs_team_link_check
                     ):
                         self.check_and_swap_team_via_filter(w, h, meta, screen=screen)
-                        self.box_filter_initialized = True
-                        self._needs_team_link_check = False
-                        self._team_prepared_for_run = True
+                        if self.box_filter_initialized:
+                            self._needs_team_link_check = False
+                            self._team_prepared_for_run = True
                         self.wait_check(0.25)
                         continue
                     self.handle_team_confirm_friend_reset(w, h, meta, screen=screen)
@@ -471,7 +471,7 @@ class StageFarmTask(BaseTask):
                     "ok_button" in meta
                     or "close_button" in meta
                     or "cancel_button" in meta
-                    or not in_run
+                    or post_results
                 ):
                     self.advance_post_results_popup(
                         w, h, meta, unknown_counter, post_results=post_results

@@ -282,6 +282,19 @@ class TestPostStageRankUpRecovery:
         coords = [(t["x"], t["y"]) for t in adb.tap_history]
         assert coords == [(540, 1200), (540, 1850)]
 
+    def test_unknown_screen_without_post_results_never_blind_taps(self) -> None:
+        from dokkan_scouter.automation.tasks.stage_farm import StageFarmTask
+
+        adb = FakeADBClient()
+        vision = MagicMock()
+        task = StageFarmTask(adb=adb, vision=vision, config={"bot": {"loop_delay": 0.0}})
+
+        for cycle in (1, 2, 3, 6, 9):
+            assert (
+                task.advance_post_results_popup(1080, 2400, {}, cycle, post_results=False) is False
+            )
+        assert adb.tap_history == []
+
     def test_stop_interrupts_wait_check_and_adb_delay_immediately(self) -> None:
         import threading
 

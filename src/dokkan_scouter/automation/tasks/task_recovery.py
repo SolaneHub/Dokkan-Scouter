@@ -41,10 +41,7 @@ def advance_post_results_popup(
     if "cancel_button" in meta:
         adb.tap(*meta["cancel_button"], delay_after=1.2)
         return True
-    should_tap = (post_results and unknown_counter >= 2) or (
-        not post_results and unknown_counter % 3 == 0
-    )
-    if should_tap:
+    if post_results and unknown_counter >= 2:
         log(f"Advancing post-stage / rank-up screen (cycle {unknown_counter})...")
         adb.tap_burst(
             [
