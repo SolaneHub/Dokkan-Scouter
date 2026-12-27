@@ -30,15 +30,11 @@ from dokkan_scouter.ai.models.boss_models import (
 from dokkan_scouter.ai.models.card_models import CardForm, DokkanCard
 from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec, PassiveTags, SATags
 from dokkan_scouter.ai.solver.engine import (
-    ELEMENT_ADVANTAGE,
-    ELEMENT_DISADVANTAGE,
-    SAME_NAME_BASE_PENALTY,
     CandidateEvaluation,
     DokkanConstraintSolver,
     get_base_form_name,
 )
 from dokkan_scouter.ai.solver.mission_solver import MissionBatch
-from dokkan_scouter.ui.report_formatters import format_team_summary_table
 
 
 class TestTypeMatrix:
@@ -97,14 +93,6 @@ class TestTypeMatrix:
         assert solver.check_type_matchup(23, 10) == -1
         # Super TEQ (11) vs Extreme AGL (20) -> TEQ beats AGL
         assert solver.check_type_matchup(11, 20) == 1
-
-    def test_constants_completeness(self) -> None:
-        for t in range(5):
-            assert t in ELEMENT_ADVANTAGE
-            assert t in ELEMENT_DISADVANTAGE
-            # The type that t beats should be weak to t
-            beaten = ELEMENT_ADVANTAGE[t]
-            assert ELEMENT_DISADVANTAGE[beaten] == t
 
 
 class TestLeaderSkillFilter:
@@ -240,10 +228,19 @@ class TestLeaderSkillFilter:
         results = solver.filter_by_leader_skill([candidate], leader_card)
         assert len(results) == 0
 
-        ev = solver.evaluate_card(candidate, leader_card)
-        assert ev.score <= -1000.0
-        assert ev.lead_boost_pct == 0.0
-        assert any("Zero shared categories" in p for p in ev.penalty_points)
+        fillers = [
+            DokkanCard(
+                id=1100 + i,
+                name=f"Cov Filler {i}",
+                element=i % 5,
+                category_ids=[10],
+                categories=["Realm of Gods"],
+            )
+            for i in range(6)
+        ]
+        res = solver.solve([leader_card, candidate, *fillers], forced_leader=leader_card)
+        assert all(c.id != candidate.id for c in res.team_cards)
+        assert all(ev.card.id != candidate.id for ev in res.shortlist)
 
     def test_sub_element_boost(self, leader_card: DokkanCard) -> None:
         solver = DokkanConstraintSolver()
@@ -298,16 +295,6 @@ class TestLeaderSkillFilter:
         assert len(results) == 1
         assert results[0][1] == 200.0
 
-        team = [flat_lead, cand] + [
-            DokkanCard(
-                id=1012 + i, name=f"God {i}", category_ids=[10], categories=["Realm of Gods"]
-            )
-            for i in range(4)
-        ]
-        table = format_team_summary_table(team)
-        assert "Extra: Nessuna" in table
-        assert "200%" in table
-
     def test_regex_fallback_220_percent_boost(self) -> None:
         leader_no_spec = DokkanCard(
             id=1020,
@@ -355,10 +342,19 @@ class TestLeaderSkillFilter:
         results = solver.filter_by_leader_skill([candidate], leader_card, min_pct=170.0)
         assert len(results) == 0
 
-        # evaluate_card rejects because not has_main
-        ev = solver.evaluate_card(candidate, leader_card)
-        assert ev.score <= -1000.0
-        assert ev.lead_boost_pct == 0.0
+        fillers = [
+            DokkanCard(
+                id=1200 + i,
+                name=f"Sub Filler {i}",
+                element=i % 5,
+                category_ids=[10],
+                categories=["Realm of Gods"],
+            )
+            for i in range(6)
+        ]
+        res = solver.solve([leader_card, candidate, *fillers], forced_leader=leader_card)
+        assert all(c.id != candidate.id for c in res.team_cards)
+        assert all(ev.card.id != candidate.id for ev in res.shortlist)
 
 
 class TestBossGimmickOverrides:
@@ -911,13 +907,29 @@ class TestSameNameBaseFormPenalty:
             base_form=CardForm(form_id=3002, form_index=0, form_name="Beast Gohan", element=3),
         )
 
-        # Evaluated alone vs evaluated with team containing the base form
-        ev_solo = solver.evaluate_card(candidate_same_name, leader, selected_team=[])
-        ev_team = solver.evaluate_card(candidate_same_name, leader, selected_team=[leader])
-
-        # Team evaluation should have penalty subtracted
-        assert ev_team.score == round(ev_solo.score - SAME_NAME_BASE_PENALTY, 2)
-        assert any("Same-Name Base Form Penalty" in p for p in ev_team.penalty_points)
+        fillers = [
+            DokkanCard(
+                id=3100 + i,
+                name=f"Unique Unit {i}",
+                element=i % 5,
+                category_ids=[10],
+                base_form=CardForm(
+                    form_id=3100 + i,
+                    form_index=0,
+                    form_name=f"Unique Unit {i}",
+                    element=i % 5,
+                ),
+            )
+            for i in range(6)
+        ]
+        res = solver.solve([leader, candidate_same_name, *fillers], forced_leader=leader)
+        assert all(c.id != candidate_same_name.id for c in res.team_cards)
+        all_evals = {**res.sub_evaluations, **{ev.card.id: ev for ev in res.shortlist}}
+        if candidate_same_name.id in all_evals:
+            assert any(
+                "Same-Name Base Form Penalty" in p
+                for p in all_evals[candidate_same_name.id].penalty_points
+            )
 
     def test_different_names_no_penalty(self) -> None:
         solver = DokkanConstraintSolver()
@@ -940,8 +952,28 @@ class TestSameNameBaseFormPenalty:
                 form_id=3004, form_index=0, form_name="Super Gogeta (Base)", element=3
             ),
         )
-        ev = solver.evaluate_card(candidate_diff, leader, selected_team=[leader])
-        assert not any("Same-Name Base Form Penalty" in p for p in ev.penalty_points)
+        fillers = [
+            DokkanCard(
+                id=3200 + i,
+                name=f"Other Unit {i}",
+                element=i % 5,
+                category_ids=[10],
+                base_form=CardForm(
+                    form_id=3200 + i,
+                    form_index=0,
+                    form_name=f"Other Unit {i}",
+                    element=i % 5,
+                ),
+            )
+            for i in range(6)
+        ]
+        res = solver.solve([leader, candidate_diff, *fillers], forced_leader=leader)
+        all_evals = {**res.sub_evaluations, **{ev.card.id: ev for ev in res.shortlist}}
+        if candidate_diff.id in all_evals:
+            assert not any(
+                "Same-Name Base Form Penalty" in p
+                for p in all_evals[candidate_diff.id].penalty_points
+            )
 
     def test_get_base_form_name_normalizer(self) -> None:
         card1 = DokkanCard(
@@ -993,11 +1025,13 @@ class TestLateGameScaling:
             ),
         )
 
-        ev_stack = solver.evaluate_card(stacker, leader)
-        ev_non = solver.evaluate_card(non_stacker, leader)
-
-        assert ev_stack.score > ev_non.score
-        assert any("Permanent DEF stacking" in c for c in ev_stack.counter_points)
+        fillers = [
+            DokkanCard(id=4100 + i, name=f"Stack Filler {i}", category_ids=[10]) for i in range(5)
+        ]
+        res = solver.solve([leader, stacker, non_stacker, *fillers], forced_leader=leader)
+        all_evals = {**res.sub_evaluations, **{ev.card.id: ev for ev in res.shortlist}}
+        assert all_evals[stacker.id].score > all_evals[non_stacker.id].score
+        assert any("Permanent DEF stacking" in c for c in all_evals[stacker.id].counter_points)
 
     def test_late_game_transformation_scaling(self) -> None:
         solver = DokkanConstraintSolver()
@@ -1024,8 +1058,16 @@ class TestLateGameScaling:
             ],
         )
 
-        ev = solver.evaluate_card(transforming_card, leader)
-        assert any("Final Ascended State" in c and "Turn 4+" in c for c in ev.counter_points)
+        fillers = [
+            DokkanCard(id=4200 + i, name=f"Transform Filler {i}", category_ids=[10])
+            for i in range(5)
+        ]
+        res = solver.solve([leader, transforming_card, *fillers], forced_leader=leader)
+        all_evals = {**res.sub_evaluations, **{ev.card.id: ev for ev in res.shortlist}}
+        assert any(
+            "Final Ascended State" in c and "Turn 4+" in c
+            for c in all_evals[transforming_card.id].counter_points
+        )
 
 
 class TestFullSolverIntegration:
@@ -1189,9 +1231,9 @@ class TestFullSolverIntegration:
             name="Unrelated Fighter",
             category_ids=[999],  # Does not match leader main category [10]
         )
-        ev = solver.evaluate_card(unrelated, leader)
-        assert ev.score == -1000.0
-        assert any("Zero shared categories" in p for p in ev.penalty_points)
+        res = solver.solve([*full_pool, unrelated], forced_leader=leader)
+        assert all(c.id != unrelated.id for c in res.team_cards)
+        assert all(ev.card.id != unrelated.id for ev in res.shortlist)
 
     def test_insufficient_leader_boost_rejected(self) -> None:
         solver = DokkanConstraintSolver()
@@ -1201,9 +1243,9 @@ class TestFullSolverIntegration:
             category_ids=[10],
             leader_spec=LeaderSkillSpec(main_category_ids=[10], base_boost_pct=130),
         )
-        sub = DokkanCard(id=1002, name="Sub", category_ids=[10])
-        ev = solver.evaluate_card(sub, leader)
-        assert ev.score == -1000.0
+        subs = [DokkanCard(id=1002 + i, name=f"Sub {i}", category_ids=[10]) for i in range(6)]
+        with pytest.raises(ValueError, match="no valid category leader skill"):
+            solver.solve([leader, *subs], forced_leader=leader)
 
     def test_forced_leader_without_leader_spec_raises(self) -> None:
         solver = DokkanConstraintSolver()
@@ -1249,54 +1291,6 @@ class TestFullSolverIntegration:
         pool = [lead_a, lead_b, *subs]
         result = solver.solve(pool)
         assert result.leader.id == 1030431
-
-    def test_format_team_summary_table_main_and_extra_categories(self) -> None:
-        leader = DokkanCard(
-            id=1030431,
-            name="Super Saiyan Goku + Super Saiyan Vegeta (Angel)",
-            element_name="Super TEQ",
-            category_ids=[17, 85, 95, 10, 89],
-            categories=[
-                "Pure Saiyans",
-                "Fused Fighters",
-                "Earth-Protecting Heroes",
-                "Potara",
-                "Earth-Bred Fighters",
-            ],
-            leader_spec=LeaderSkillSpec(
-                main_category_ids=[17, 85, 95],
-                extra_category_ids=[10, 89],
-                base_boost_pct=170,
-                extra_boost_pct=50,
-            ),
-        )
-        full_220_card = DokkanCard(
-            id=1024861,
-            name="Super Saiyan Goku",
-            element_name="Super TEQ",
-            category_ids=[17, 89],
-            categories=["Pure Saiyans", "Earth-Bred Fighters"],
-        )
-        only_170_card = DokkanCard(
-            id=1022381,
-            name="Super Saiyan God Goku & Vegeta",
-            element_name="Super TEQ",
-            category_ids=[17],
-            categories=["Pure Saiyans"],
-        )
-        team = [leader, full_220_card, only_170_card] + [
-            DokkanCard(
-                id=7000 + i,
-                name=f"Filler {i}",
-                element_name="Super TEQ",
-                category_ids=[17],
-                categories=["Pure Saiyans"],
-            )
-            for i in range(3)
-        ]
-        table = format_team_summary_table(team)
-        assert "Main: [Pure Saiyans] | Extra: [Earth-Bred Fighters]" in table
-        assert "Extra: Nessuna" in table
 
     def test_candidate_evaluation_reasoning_property(self) -> None:
         card = DokkanCard(

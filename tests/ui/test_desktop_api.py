@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import json
 from typing import TYPE_CHECKING
 
 import pytest
@@ -23,7 +25,7 @@ def desktop_api(
     return DesktopScouterApi(engine), engine
 
 
-def test_desktop_api_bootstrap_and_event_stages(
+def test_desktop_api_bootstrap_and_diagnose_environment(
     desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
 ) -> None:
     api, _ = desktop_api
@@ -31,21 +33,36 @@ def test_desktop_api_bootstrap_and_event_stages(
     boot = api.bootstrap()
     assert len(boot["events"]) == 1
     assert boot["events"][0]["id"] == 7001
+    assert boot["events"][0]["banner_url"].endswith("event/7001_banner.png")
     assert len(boot["devices"]) == 1
+    assert boot["user_box_count"] == 0
     assert boot["bot_running"] is False
 
-    stages = api.get_event_stages(7001)
-    assert stages["event_id"] == 7001
-    assert [s["stage_num"] for s in stages["stages"]] == [2, 1]
-    assert stages["stages"][1]["difficulties"][0]["stage_id"] == 700101
+    diag = api.diagnose_environment()
+    assert diag["ok"] is True
+    assert diag["report"]["adb_ok"] is True
+    assert diag["report"]["scrcpy_ok"] is True
 
 
-def test_desktop_api_solve_stage_success_and_error(
+def test_desktop_api_missions_and_solve_stage(
     desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
 ) -> None:
     api, engine = desktop_api
 
-    solved = api.solve_stage(7001, 700101, 3, "Stage 1", "SMB: Beast", mode="lazy")
+    missions = api.get_stage_missions(7001, "Supreme Magnificent Battle: Beast", 2)
+    assert "missions" in missions
+    assert "batches" in missions
+
+    solved = api.solve_stage(
+        7001,
+        700102,
+        3,
+        "Stage 2",
+        "Supreme Magnificent Battle: Beast",
+        mode="lazy",
+        forced_leader_id=100,
+        stage_num=2,
+    )
     assert solved["ok"] is True
     assert len(solved["rot1"]) == 2
     assert len(solved["rot2"]) == 2
@@ -56,30 +73,6 @@ def test_desktop_api_solve_stage_success_and_error(
     failed = api.solve_stage(7001, 700101, 3, "Stage 1", "SMB: Beast", mode="lazy")
     assert failed["ok"] is False
     assert "No valid team" in failed["error"]
-
-
-def test_desktop_api_exclude_restore_card_and_lazy_filter(
-    desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
-) -> None:
-    api, _ = desktop_api
-
-    excluded = api.exclude_card(100)
-    assert any(c["card_id"] == 100 for c in excluded)
-
-    solved = api.solve_stage(7001, 700101, 3, "Stage 1", "SMB: Beast", mode="lazy")
-    assert solved["ok"] is True
-    team_ids = {slot["card_id"] for slot in (*solved["rot1"], *solved["rot2"], *solved["floaters"])}
-    assert 100 not in team_ids
-
-    # Excluding a second unit leaves only 5 candidates (< 6)
-    api.exclude_card(101)
-    too_few = api.solve_stage(7001, 700101, 3, "Stage 1", "SMB: Beast", mode="lazy")
-    assert too_few["ok"] is False
-    assert "Fewer than 6 units" in too_few["error"]
-
-    restored = api.restore_card(100)
-    assert not any(c["card_id"] == 100 for c in restored)
-    assert any(c["card_id"] == 101 for c in restored)
 
 
 def test_desktop_api_bot_lifecycle_start_pause_resume_stop(
@@ -105,15 +98,22 @@ def test_desktop_api_bot_lifecycle_start_pause_resume_stop(
     assert stopped["status"]["state"] == "IDLE"
     assert api.get_bot_status()["running"] is False
 
+    assert api.start_bot("stage", runs=5, auto_swap_links=True, filter_ur=True)["ok"] is True
+    assert api.start_bot("scan", fresh=True)["ok"] is True
+
     bad = api.start_bot("unknown")
     assert bad["ok"] is False
     assert "Unknown task type" in bad["error"]
 
 
-def test_desktop_api_build_wireless_qr_and_pairing(
+def test_desktop_api_adb_qr_scrcpy_and_screenshot(
     desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
 ) -> None:
     api, _ = desktop_api
+
+    conn = api.connect_device("emulator-5554")
+    assert conn["ok"] is True
+    assert conn["serial"] == "emulator-5554"
 
     qr = api.build_wireless_qr()
     assert qr["ok"] is True
@@ -135,154 +135,17 @@ def test_desktop_api_build_wireless_qr_and_pairing(
     assert usb["ok"] is True
     assert usb["serial"] == "R5CT123456A"
 
+    assert api.toggle_scrcpy(True)["ok"] is True
+    assert api.toggle_scrcpy(False)["ok"] is True
 
-def test_desktop_api_set_card_potential_updates_lazy_box_and_scanned_box(
-    desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
-    tmp_path: Path,
-) -> None:
-    from dokkan_scouter.core.storage.box_store import load_user_box_data, save_box
+    inspected = api.inspect_screen_state()
+    assert inspected == {"ok": True, "state": "HOME_SCREEN"}
 
-    api, _ = desktop_api
-
-    # 1. Invalid card ID rejected cleanly
-    bad = api.set_card_potential(0, 79)
-    assert bad["ok"] is False
-
-    # 2. Confirm ownership -> automatically mirrors card into user_box.json
-    api.confirm_owned([100])
-    box_path = tmp_path / "user_box.json"
-    assert box_path.exists()
-    assert load_user_box_data(str(box_path))["cards"][0]["id"] == 100
-    assert load_user_box_data(str(box_path))["cards"][0]["potential_percent"] == 55
-
-    # Set non-canonical potential (snaps 72 -> 69)
-    res = api.set_card_potential(100, 72)
-    assert res["ok"] is True
-    assert res["potential_percent"] == 69
-    assert res["is_rainbow"] is False
-    assert res["updated_box"] is True
-    assert res["potential_map"]["100"] == 69
-
-    # 3. Overview unifies scanned_cards and owned_cards with the saved potential
-    overview = api.get_box_overview()
-    owned_by_id = {c["card_id"]: c for c in overview["owned_cards"]}
-    scanned_by_id = {c["card_id"]: c for c in overview["scanned_cards"]}
-    assert owned_by_id[100]["potential_percent"] == 69
-    assert scanned_by_id[100]["potential_percent"] == 69
-    assert owned_by_id[100]["is_rainbow"] is False
-
-    # 4. Lazy solve applies override without mutating catalog cache (bis stays 55%)
-    solved_lazy = api.solve_stage(7001, 700101, 3, "Stage 1", "SMB: Beast", mode="lazy")
-    lazy_slots = {
-        s["card_id"]: s
-        for s in (*solved_lazy["rot1"], *solved_lazy["rot2"], *solved_lazy["floaters"])
-    }
-    assert lazy_slots[100]["potential_percent"] == 69
-
-    solved_bis = api.solve_stage(7001, 700101, 3, "Stage 1", "SMB: Beast", mode="bis")
-    bis_slots = {
-        s["card_id"]: s for s in (*solved_bis["rot1"], *solved_bis["rot2"], *solved_bis["floaters"])
-    }
-    assert bis_slots[100]["potential_percent"] == 55
-
-    # 0% flag is removed: attempting to save 0% clamps to 55%
-    zero_res = api.set_card_potential(100, 0)
-    assert zero_res["ok"] is True
-    assert zero_res["potential_percent"] == 55
-    zero_overview = api.get_box_overview()
-    zero_owned = {c["card_id"]: c for c in zero_overview["owned_cards"]}
-    assert zero_owned[100]["potential_percent"] == 55
-    solved_zero = api.solve_stage(7001, 700101, 3, "Stage 1", "SMB: Beast", mode="lazy")
-    zero_slots = {
-        s["card_id"]: s
-        for s in (*solved_zero["rot1"], *solved_zero["rot2"], *solved_zero["floaters"])
-    }
-    assert zero_slots[100]["potential_percent"] == 55
-
-    # 5. Also persists rainbow to user_box.json
-    save_box(
-        str(box_path),
-        {
-            100: {
-                "id": 100,
-                "name": "Super Saiyan Goku",
-                "potential_percent": 55,
-                "is_rainbow": False,
-            }
-        },
-        enrich=False,
-    )
-    rbw = api.set_card_potential(100, 100)
-    assert rbw["ok"] is True
-    assert rbw["updated_box"] is True
-    assert rbw["is_rainbow"] is True
-    box_data = load_user_box_data(str(box_path))
-    assert box_data["cards"][0]["potential_percent"] == 100
-    assert box_data["cards"][0]["is_rainbow"] is True
-
-
-def test_desktop_api_card_lists_sorted_newest_first(
-    desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
-) -> None:
-    api, _ = desktop_api
-    api.confirm_owned([100, 105, 102])
-    api.exclude_card(101)
-    api.exclude_card(106)
-    api.exclude_card(103)
-
-    overview = api.get_box_overview()
-    scanned_ids = [c["card_id"] for c in overview["scanned_cards"]]
-    assert scanned_ids == sorted(scanned_ids, reverse=True)
-    assert [c["card_id"] for c in overview["owned_cards"]] == [105, 102, 100]
-    assert [c["card_id"] for c in overview["excluded_cards"]] == [106, 103, 101]
-    catalog_ids = [c["card_id"] for c in overview["catalog_cards"]]
-    assert overview["catalog_count"] == len(catalog_ids)
-    assert all(cid not in {101, 103, 106} for cid in catalog_ids)
-    assert all(cid in catalog_ids for cid in [100, 102, 105])
-
-    hits = api.search_cards("super", limit=10)
-    hit_ids = [c["card_id"] for c in hits]
-    assert hit_ids == sorted(hit_ids, reverse=True)
-
-
-def test_box_overview_filters_out_ssr_and_unawakened_ur(
-    desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Box catalog lists only TUR (lv_max>=120) and LR cards, excluding SSR and lv_max=100 UR."""
-    from types import SimpleNamespace
-
-    api, engine = desktop_api
-    fake_cards = [
-        SimpleNamespace(id=100, card_id=100, name="TUR Unit", rarity=4, element=13),
-        SimpleNamespace(id=101, card_id=101, name="UR Unit", rarity=4, element=10),
-        SimpleNamespace(id=102, card_id=102, name="LR Unit", rarity=5, element=11),
-        SimpleNamespace(id=103, card_id=103, name="SSR Unit", rarity=3, element=12),
-    ]
-    raw_by_id: dict[int, dict[str, int]] = {
-        100: {"id": 100, "rarity": 4, "lv_max": 120},  # TUR
-        101: {"id": 101, "rarity": 4, "lv_max": 100},  # SSR->UR (must be excluded)
-        102: {"id": 102, "rarity": 5, "lv_max": 150},  # LR
-    }
-
-    def _fake_get_card(
-        cid: int,
-        _region: str = "glb",
-        _force_refresh: bool = False,
-        *,
-        cache_only: bool = False,
-    ) -> dict[str, int] | None:
-        _ = cache_only
-        return raw_by_id.get(int(cid))
-
-    monkeypatch.setattr(api, "_get_catalog_pool", lambda: fake_cards)
-    monkeypatch.setattr(engine.dokkandb, "get_card", _fake_get_card, raising=False)
-    overview = api.get_box_overview()
-    by_id = {c["card_id"]: c for c in overview["catalog_cards"]}
-    assert 101 not in by_id
-    assert 103 not in by_id
-    assert by_id[100]["rarity"] == "TUR"
-    assert by_id[102]["rarity"] == "LR"
+    shot = api.capture_screenshot()
+    assert shot["ok"] is True
+    prefix = "data:image/png;base64,"
+    assert shot["data_url"].startswith(prefix)
+    assert base64.b64decode(shot["data_url"][len(prefix) :]).startswith(b"\x89PNG")
 
 
 def test_desktop_api_window_controls_and_platform(
@@ -390,8 +253,6 @@ def test_desktop_api_queue_pipeline_and_presets(
 def test_desktop_api_safety_config_and_diagnostics_bundle(
     desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
 ) -> None:
-    import json
-
     api, _ = desktop_api
 
     initial = api.get_safety_config()

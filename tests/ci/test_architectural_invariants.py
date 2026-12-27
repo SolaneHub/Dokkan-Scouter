@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import os
 import re
 import shutil
 import subprocess
@@ -215,6 +216,40 @@ def test_no_i18n_layer_or_locales() -> None:
         ]
         rel = py_file.relative_to(SRC_DIR)
         assert not forbidden, f"{rel} imports forbidden i18n module: {forbidden}"
+
+
+def test_no_cli_or_wizards_layer() -> None:
+    """Verify legacy CLI/wizard/TUI modules and any imports of them are permanently removed."""
+    removed_paths = (
+        ("ui/cli.py", SRC_DIR / "ui" / "cli.py"),
+        ("ui/wizards/", SRC_DIR / "ui" / "wizards"),
+        ("ui/panels.py", SRC_DIR / "ui" / "panels.py"),
+        ("ui/briefing.py", SRC_DIR / "ui" / "briefing.py"),
+        ("ui/formatters.py", SRC_DIR / "ui" / "formatters.py"),
+        ("ui/report_formatters.py", SRC_DIR / "ui" / "report_formatters.py"),
+        ("ui/team_presentation.py", SRC_DIR / "ui" / "team_presentation.py"),
+    )
+    for label, path in removed_paths:
+        assert not path.exists(), f"{label} must not be reintroduced"
+    forbidden_modules = (
+        "dokkan_scouter.ui.cli",
+        "dokkan_scouter.ui.wizards",
+        "dokkan_scouter.ui.panels",
+        "dokkan_scouter.ui.briefing",
+        "dokkan_scouter.ui.formatters",
+        "dokkan_scouter.ui.report_formatters",
+        "dokkan_scouter.ui.team_presentation",
+    )
+    forbidden_prefixes = tuple(f"{m}." for m in forbidden_modules)
+    for py_file in SRC_DIR.rglob("*.py"):
+        imported = _extract_imported_modules(py_file)
+        forbidden = [
+            mod
+            for mod in imported
+            if mod in forbidden_modules or mod.startswith(forbidden_prefixes)
+        ]
+        rel = py_file.relative_to(SRC_DIR)
+        assert not forbidden, f"{rel} imports forbidden legacy CLI/wizard/TUI module: {forbidden}"
 
 
 def test_automation_layer_isolation() -> None:
@@ -680,13 +715,17 @@ def test_desktop_js_bridge_methods_match_api() -> None:
     js_files = sorted(js_dir.glob("*.js"))
     assert js_files, f"No JS files found in {js_dir}"
 
-    pattern = re.compile(r"pywebview\.api\.([a-zA-Z_][a-zA-Z0-9_]*)")
+    direct_pattern = re.compile(r"pywebview\.api\.([a-zA-Z_][a-zA-Z0-9_]*)")
+    helper_pattern = re.compile(r"_studioApiCall\(\s*['\"]([a-zA-Z_][a-zA-Z0-9_]*)['\"]")
     missing: list[str] = []
     for js_file in js_files:
         content = js_file.read_text(encoding="utf-8")
+        called_methods = sorted(
+            set(direct_pattern.findall(content)) | set(helper_pattern.findall(content))
+        )
         missing.extend(
             f"{js_file.name}: pywebview.api.{method_name}"
-            for method_name in sorted(set(pattern.findall(content)))
+            for method_name in called_methods
             if method_name not in api_methods
         )
 
@@ -697,6 +736,8 @@ def test_desktop_js_syntax_if_node_available() -> None:
     """Run `node --check` on desktop UI JS files when node is available."""
     node_bin = shutil.which("node")
     if node_bin is None:
+        if os.environ.get("CI"):
+            pytest.fail("node is required in CI to validate desktop UI JS syntax")
         pytest.skip("node not available")
 
     js_files = sorted((SRC_DIR / "assets" / "ui" / "js").glob("*.js"))

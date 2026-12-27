@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Self
-from unittest.mock import MagicMock, patch
+import subprocess
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from tools.run_matrix import (
@@ -19,6 +19,23 @@ from tools.run_matrix import (
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+def _install_step_runner(
+    monkeypatch: pytest.MonkeyPatch,
+    outcomes: dict[str, tuple[int, str, str]],
+    recorded_cmds: list[str] | None = None,
+) -> None:
+    """Install a single subprocess.run stub driven by a command-token -> (rc, out, err) map."""
+
+    def _fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        token = cmd[-1]
+        if recorded_cmds is not None:
+            recorded_cmds.append(token)
+        rc, out, err = outcomes.get(token, (0, "", ""))
+        return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr=err)
+
+    monkeypatch.setattr("tools.run_matrix.subprocess.run", _fake_run)
 
 
 @pytest.mark.fast
@@ -46,14 +63,18 @@ def test_tier_step_hierarchy_and_commands() -> None:
     soak_steps = get_steps_for_tier("soak")
 
     assert len(fast_steps) == 5
-    assert len(pr_steps) == 8
-    assert len(release_steps) == 10
+    assert len(pr_steps) == 11
+    assert len(release_steps) == 13
     assert len(soak_steps) == 4
 
     fast_names = [step.name for step in fast_steps]
+    pr_names = [step.name for step in pr_steps]
     assert "Architectural & Version Gates" in fast_names
-    assert "Architectural & Version Gates" in [step.name for step in pr_steps]
+    assert "Architectural & Version Gates" in pr_names
     assert "Architectural & Version Gates" in [step.name for step in release_steps]
+    assert "Web JS Syntax" in pr_names
+    assert "JS UI Harness" in pr_names
+    assert "Hot-Path Benchmark" in pr_names
 
     gates_step = next(step for step in fast_steps if step.name == "Architectural & Version Gates")
     gates_cmd = " ".join(gates_step.command)
@@ -92,7 +113,9 @@ def test_tier_slas_defined(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.fast
-def test_resolve_tool_command_venv_posix(tmp_path: Path) -> None:
+def test_resolve_tool_command_venv_and_fallbacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     fake_python = bin_dir / "python"
@@ -100,72 +123,67 @@ def test_resolve_tool_command_venv_posix(tmp_path: Path) -> None:
     fake_ruff = bin_dir / "ruff"
     fake_ruff.write_text("", encoding="utf-8")
 
-    with (
-        patch("tools.run_matrix.sys.executable", str(fake_python)),
-        patch("tools.run_matrix.sys.platform", "darwin"),
-    ):
-        assert resolve_tool_command("python", "-m", "pytest") == [str(fake_python), "-m", "pytest"]
-        assert resolve_tool_command("ruff", "check") == [str(fake_ruff), "check"]
+    monkeypatch.setattr("tools.run_matrix.sys.executable", str(fake_python))
+    monkeypatch.setattr("tools.run_matrix.sys.platform", "darwin")
+    assert resolve_tool_command("python", "-m", "pytest") == [str(fake_python), "-m", "pytest"]
+    assert resolve_tool_command("ruff", "check") == [str(fake_ruff), "check"]
 
-
-@pytest.mark.fast
-def test_resolve_tool_command_venv_windows(tmp_path: Path) -> None:
     scripts_dir = tmp_path / "Scripts"
     scripts_dir.mkdir()
-    fake_python = scripts_dir / "python.exe"
-    fake_python.write_text("", encoding="utf-8")
+    fake_win_python = scripts_dir / "python.exe"
+    fake_win_python.write_text("", encoding="utf-8")
     fake_pytest = scripts_dir / "pytest.exe"
     fake_pytest.write_text("", encoding="utf-8")
 
-    with (
-        patch("tools.run_matrix.sys.executable", str(fake_python)),
-        patch("tools.run_matrix.sys.platform", "win32"),
-    ):
-        assert resolve_tool_command("pytest", "-m", "fast") == [str(fake_pytest), "-m", "fast"]
+    monkeypatch.setattr("tools.run_matrix.sys.executable", str(fake_win_python))
+    monkeypatch.setattr("tools.run_matrix.sys.platform", "win32")
+    assert resolve_tool_command("pytest", "-m", "fast") == [str(fake_pytest), "-m", "fast"]
 
+    def _which_pyright(_name: str) -> str:
+        return "/usr/local/bin/pyright"
 
-@pytest.mark.fast
-def test_resolve_tool_command_fallbacks(tmp_path: Path) -> None:
-    fake_python = tmp_path / "bin" / "python"
-    fake_python.parent.mkdir()
-    fake_python.write_text("", encoding="utf-8")
+    def _which_none(_name: str) -> None:
+        return None
 
-    with (
-        patch("tools.run_matrix.sys.executable", str(fake_python)),
-        patch("tools.run_matrix.shutil.which", return_value="/usr/local/bin/pyright"),
-    ):
-        assert resolve_tool_command("pyright") == ["/usr/local/bin/pyright"]
+    monkeypatch.setattr("tools.run_matrix.sys.executable", str(fake_python))
+    monkeypatch.setattr("tools.run_matrix.shutil.which", _which_pyright)
+    assert resolve_tool_command("pyright") == ["/usr/local/bin/pyright"]
 
-    with (
-        patch("tools.run_matrix.sys.executable", str(fake_python)),
-        patch("tools.run_matrix.shutil.which", return_value=None),
-    ):
-        assert resolve_tool_command("pyright", "--strict") == ["uv", "run", "pyright", "--strict"]
+    monkeypatch.setattr("tools.run_matrix.shutil.which", _which_none)
+    assert resolve_tool_command("pyright", "--strict") == ["uv", "run", "pyright", "--strict"]
 
 
 @pytest.mark.fast
 def test_run_tier_strict_sla_enforced(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CI", raising=False)
     step = MatrixStep("Dummy Step", ["python", "--version"])
-    completed = MagicMock(returncode=0, stdout="", stderr="")
 
-    with (
-        patch("tools.run_matrix.get_steps_for_tier", return_value=[step]),
-        patch("tools.run_matrix.subprocess.run", return_value=completed),
-        patch("tools.run_matrix.time.monotonic", side_effect=[0.0, 1.0, 1.5, 25.0]),
-    ):
-        assert run_tier("fast", strict_sla=True) == 1
+    def _single_step(_tier: str) -> list[MatrixStep]:
+        return [step]
 
-    with (
-        patch("tools.run_matrix.get_steps_for_tier", return_value=[step]),
-        patch("tools.run_matrix.subprocess.run", return_value=completed),
-        patch("tools.run_matrix.time.monotonic", side_effect=[0.0, 1.0, 1.5, 2.0]),
-    ):
-        assert run_tier("fast", strict_sla=True) == 0
+    monkeypatch.setattr("tools.run_matrix.get_steps_for_tier", _single_step)
+    _install_step_runner(monkeypatch, {"--version": (0, "", "")})
+
+    slow_ticks = iter([0.0, 1.0, 1.5, 25.0])
+
+    def _next_slow() -> float:
+        return next(slow_ticks)
+
+    monkeypatch.setattr("tools.run_matrix.time.monotonic", _next_slow)
+    assert run_tier("fast", strict_sla=True) == 1
+
+    fast_ticks = iter([0.0, 1.0, 1.5, 2.0])
+
+    def _next_fast() -> float:
+        return next(fast_ticks)
+
+    monkeypatch.setattr("tools.run_matrix.time.monotonic", _next_fast)
+    assert run_tier("fast", strict_sla=True) == 0
 
 
 @pytest.mark.fast
 def test_run_tier_parallel_preserves_order_and_propagates_first_failure(
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     steps = [
@@ -174,67 +192,69 @@ def test_run_tier_parallel_preserves_order_and_propagates_first_failure(
         MatrixStep("Step C", ["python", "-c", "c"]),
     ]
 
-    def fake_run(cmd: list[str], **_kwargs: object) -> MagicMock:
-        if cmd[-1] == "b":
-            return MagicMock(returncode=2, stdout="out-b\n", stderr="err-b\n")
-        if cmd[-1] == "c":
-            return MagicMock(returncode=3, stdout="out-c\n", stderr="")
-        return MagicMock(returncode=0, stdout="out-a\n", stderr="")
+    def _get_steps(_tier: str) -> list[MatrixStep]:
+        return steps
 
-    with (
-        patch("tools.run_matrix.get_steps_for_tier", return_value=steps),
-        patch("tools.run_matrix.subprocess.run", side_effect=fake_run),
-    ):
-        rc = run_tier("fast", strict_sla=False)
+    monkeypatch.setattr("tools.run_matrix.get_steps_for_tier", _get_steps)
+    _install_step_runner(
+        monkeypatch,
+        {
+            "a": (0, "out-a\n", ""),
+            "b": (2, "out-b\n", "err-b\n"),
+            "c": (3, "out-c\n", ""),
+        },
+    )
 
+    rc = run_tier("fast", strict_sla=False)
     assert rc == 2
     captured = capsys.readouterr()
-    pos_a = captured.out.index("Step A")
-    pos_b = captured.out.index("Step B")
-    pos_c = captured.out.index("Step C")
-    assert pos_a < pos_b < pos_c
+    assert (
+        captured.out.index("Step A") < captured.out.index("Step B") < captured.out.index("Step C")
+    )
     assert "err-b" in captured.err
 
 
 @pytest.mark.fast
-def test_run_tier_isolates_benchmarks_sequentially() -> None:
+def test_run_tier_isolates_benchmarks_sequentially(monkeypatch: pytest.MonkeyPatch) -> None:
     steps = [
         MatrixStep("Step A", ["python", "-c", "a"]),
         MatrixStep("Solver Benchmark", ["python", "-c", "solver"]),
         MatrixStep("Step B", ["python", "-c", "b"]),
         MatrixStep("Vision Benchmark", ["python", "-c", "vision"]),
+        MatrixStep("Hot-Path Benchmark", ["python", "-c", "hotpaths"]),
     ]
-    submitted_to_pool: list[str] = []
     execution_order: list[str] = []
 
-    class FakeExecutor:
-        def __init__(self, max_workers: int) -> None:
-            self.max_workers = max_workers
+    def _get_steps(_tier: str) -> list[MatrixStep]:
+        return steps
 
-        def __enter__(self) -> Self:
-            return self
+    monkeypatch.setattr("tools.run_matrix.get_steps_for_tier", _get_steps)
+    _install_step_runner(monkeypatch, {}, recorded_cmds=execution_order)
 
-        def __exit__(self, *_args: object) -> None:
-            return None
-
-        def submit(self, fn: object, step: MatrixStep) -> MagicMock:
-            submitted_to_pool.append(step.name)
-            fut = MagicMock()
-            assert callable(fn)
-            fut.result.return_value = fn(step)
-            return fut
-
-    def fake_run(cmd: list[str], **_kwargs: object) -> MagicMock:
-        execution_order.append(cmd[-1])
-        return MagicMock(returncode=0, stdout="", stderr="")
-
-    with (
-        patch("tools.run_matrix.get_steps_for_tier", return_value=steps),
-        patch("tools.run_matrix.ThreadPoolExecutor", FakeExecutor),
-        patch("tools.run_matrix.subprocess.run", side_effect=fake_run),
-    ):
-        rc = run_tier("pr", strict_sla=False)
-
+    rc = run_tier("pr", strict_sla=False)
     assert rc == 0
-    assert submitted_to_pool == ["Step A", "Step B"]
-    assert execution_order == ["a", "b", "solver", "vision"]
+    # Benchmarks always run after parallel non-benchmark steps and in order
+    assert set(execution_order[:2]) == {"a", "b"}
+    assert execution_order[2:] == ["solver", "vision", "hotpaths"]
+
+
+@pytest.mark.fast
+def test_run_tier_requires_node_skips_locally_and_fails_in_ci(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    node_step = MatrixStep("Node Check", ["node", "--version"], requires_node=True)
+
+    def _get_steps(_tier: str) -> list[MatrixStep]:
+        return [node_step]
+
+    def _which_none(_name: str) -> None:
+        return None
+
+    monkeypatch.setattr("tools.run_matrix.get_steps_for_tier", _get_steps)
+    monkeypatch.setattr("tools.run_matrix.shutil.which", _which_none)
+
+    monkeypatch.delenv("CI", raising=False)
+    assert run_tier("pr", strict_sla=False) == 0
+
+    monkeypatch.setenv("CI", "true")
+    assert run_tier("pr", strict_sla=False) == 1

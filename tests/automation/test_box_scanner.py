@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import patch
 
@@ -619,32 +618,6 @@ class TestFreshScanFlag:
         finally:
             if os.path.exists(tf_path):
                 os.remove(tf_path)
-
-    def test_wizards_parses_fresh_flags(self) -> None:
-        from io import StringIO
-
-        from rich.console import Console
-
-        from dokkan_scouter.ui.wizards import handle_box_scan_interactive
-
-        for flag in ("--fresh", "--clean", "--reset", "-f", "--from-scratch"):
-            recorded: list[dict[str, Any]] = []
-
-            def _record_scan(rec: list[dict[str, Any]] = recorded, **kw: Any) -> bool:
-                rec.append(kw)
-                return True
-
-            engine = SimpleNamespace(
-                adb=SimpleNamespace(is_connected=lambda: True),
-                dokkandb=SimpleNamespace(),
-                start_box_scanner=_record_scan,
-            )
-            console = Console(file=StringIO())
-
-            handle_box_scan_interactive(cast("Any", engine), console, args=["scan-box", flag, "20"])
-            assert len(recorded) == 1
-            assert recorded[0].get("fresh_scan") is True
-            assert recorded[0].get("max_cards_to_scan") == 20
 
 
 class TestDynamicResolutionScaling:

@@ -1,18 +1,14 @@
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 import pytest
-from rich.console import Console
 
-from dokkan_scouter.ai.models.card_models import DokkanCard
 from dokkan_scouter.core.storage.box_store import load_user_box_data
-from dokkan_scouter.ui.team_presentation import render_team_presentation
 
 
 def test_load_user_box_data_accepts_valid_payload(tmp_path: Path) -> None:
@@ -65,48 +61,3 @@ def test_team_builder_load_user_box_fails_fast_on_empty_box(tmp_path: Path) -> N
 
     with pytest.raises(ValueError, match="0 valid cards"):
         load_user_box(str(box_file))
-
-
-def test_render_team_presentation_slot1_fragile_label() -> None:
-    fragile_card = DokkanCard(
-        id=1001,
-        name="Glass Cannon",
-        subname="No Defense",
-        rarity=5,
-        element=10,
-        is_rainbow=True,
-        potential_percent=100,
-    )
-    rec: Any = SimpleNamespace(
-        leader=fragile_card,
-        all_cards=[fragile_card],
-        sub_units=[fragile_card],
-        rotation_a=SimpleNamespace(
-            slot1=fragile_card,
-            slot2=fragile_card,
-            shared_ki_links=[],
-            shared_links=[],
-            synergy_score=0.0,
-        ),
-        rotation_b=SimpleNamespace(
-            slot1=fragile_card,
-            slot2=fragile_card,
-            shared_ki_links=[],
-            shared_links=[],
-            synergy_score=0.0,
-        ),
-        floaters=[fragile_card],
-        friend_leader=fragile_card,
-        tactical_summary="",
-        ai_reasoning="",
-        tactical_analysis="",
-        leader_skill_coverage_pct=200.0,
-        avg_links_per_rotation=3.0,
-        synergy_score=0.0,
-    )
-    console = Console(record=True, width=120)
-    render_team_presentation(rec, console=console)
-    output = console.export_text()
-    assert "A · 1 !" in output
-    assert "✗" in output
-    assert "Solid Defense" not in output

@@ -2,7 +2,7 @@
 
 Supports four execution granularities:
 - fast:    Ruff lint/format, Pyright, fast in-memory tests (SLA < 20.0s)
-- pr:      fast + solver benchmark + packaging smoke check (SLA < 25.0s)
+- pr:      fast + Web JS Syntax + JS UI Harness + bench_solver.py + bench_vision.py + bench_hotpaths.py + build_exe.py --help (SLA < 25.0s)
 - release: pr + CI invariant tests + slow E2E tests (SLA < 60.0s)
 - soak:    slow E2E & fuzz/soak tests (no strict SLA)
 """
@@ -29,6 +29,7 @@ class MatrixStep:
     name: str
     command: list[str]
     env_overrides: dict[str, str] | None = None
+    requires_node: bool = False
 
 
 @dataclass(frozen=True)
@@ -108,7 +109,47 @@ _COMMON_CHECKS: list[MatrixStep] = [
     ),
 ]
 
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _web_js_syntax_command() -> list[str]:
+    """Build cross-OS command running `node --check` on every `web/js/*.js` file."""
+    node_exe = shutil.which("node") or "node"
+    js_dir = _REPO_ROOT / "web" / "js"
+    script = (
+        "import pathlib, subprocess, sys\n"
+        "files = sorted(pathlib.Path(sys.argv[2]).glob('*.js'))\n"
+        "if not files:\n"
+        "    print(f'No *.js files found in {sys.argv[2]}', file=sys.stderr)\n"
+        "    sys.exit(1)\n"
+        "rc = 0\n"
+        "for f in files:\n"
+        "    r = subprocess.run([sys.argv[1], '--check', str(f)], check=False)\n"
+        "    if r.returncode != 0:\n"
+        "        rc = r.returncode\n"
+        "sys.exit(rc)"
+    )
+    return resolve_tool_command("python", "-c", script, node_exe, str(js_dir))
+
+
+def _js_ui_harness_command() -> list[str]:
+    """Build cross-OS command running `node --test` on `tests/js_harness/test_*.mjs`."""
+    node_exe = shutil.which("node") or "node"
+    harness_files = sorted((_REPO_ROOT / "tests" / "js_harness").glob("test_*.mjs"))
+    return [node_exe, "--test", *[str(p) for p in harness_files]]
+
+
 _PR_EXTRA_STEPS: list[MatrixStep] = [
+    MatrixStep(
+        "Web JS Syntax",
+        _web_js_syntax_command(),
+        requires_node=True,
+    ),
+    MatrixStep(
+        "JS UI Harness",
+        _js_ui_harness_command(),
+        requires_node=True,
+    ),
     MatrixStep(
         "Solver Benchmark",
         resolve_tool_command("python", "tools/bench_solver.py"),
@@ -117,6 +158,11 @@ _PR_EXTRA_STEPS: list[MatrixStep] = [
     MatrixStep(
         "Vision Benchmark",
         resolve_tool_command("python", "tools/bench_vision.py"),
+        env_overrides=_THREAD_GUARDS,
+    ),
+    MatrixStep(
+        "Hot-Path Benchmark",
+        resolve_tool_command("python", "tools/bench_hotpaths.py"),
         env_overrides=_THREAD_GUARDS,
     ),
     MatrixStep(
@@ -250,6 +296,19 @@ def _print_summary(
 
 def _run_step(step: MatrixStep) -> tuple[StepResult, str, str]:
     """Execute a single MatrixStep and capture its output and duration."""
+    if step.requires_node and shutil.which("node") is None:
+        if os.environ.get("CI"):
+            return (
+                StepResult(name=step.name, passed=False, duration_s=0.0, returncode=1),
+                "",
+                "node executable not found in PATH (required when CI is set).\n",
+            )
+        return (
+            StepResult(name=step.name, passed=True, duration_s=0.0, returncode=0),
+            "SKIP: node executable not found in PATH (local run).\n",
+            "",
+        )
+
     env = os.environ.copy()
     if step.env_overrides:
         env.update(step.env_overrides)
@@ -274,7 +333,9 @@ def _run_step(step: MatrixStep) -> tuple[StepResult, str, str]:
     return result, proc.stdout or "", proc.stderr or ""
 
 
-BENCHMARK_STEP_NAMES: frozenset[str] = frozenset({"Solver Benchmark", "Vision Benchmark"})
+BENCHMARK_STEP_NAMES: frozenset[str] = frozenset(
+    {"Solver Benchmark", "Vision Benchmark", "Hot-Path Benchmark"}
+)
 
 
 def run_tier(tier: TierName, *, strict_sla: bool = False) -> int:

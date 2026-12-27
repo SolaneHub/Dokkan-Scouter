@@ -800,3 +800,68 @@ class TestSchemaSerializationImmutability:
         assert rot_pair.slot1.name == "Partner A"
         assert rot_pair.slot2.name == "Partner B"
         assert rot_pair.synergy_score == 14.5
+
+
+class TestDifficultyParsingAndDomain:
+    """Tests domain model parsing and difficulty inference."""
+
+    def test_parse_difficulty_code(self) -> None:
+        assert boss_models.parse_difficulty_code(0) == 0
+        assert boss_models.parse_difficulty_code(1) == 1
+        assert boss_models.parse_difficulty_code(5) == 5
+        assert boss_models.parse_difficulty_code("hard") == 1
+        assert boss_models.parse_difficulty_code("Super3") == 5
+        assert boss_models.parse_difficulty_code("--super3") == 5
+        assert boss_models.parse_difficulty_code("z-hard") == 2
+        assert boss_models.parse_difficulty_code("zhard") == 2
+        assert boss_models.parse_difficulty_code("normal") == 0
+        assert boss_models.parse_difficulty_code("super2") == 4
+        assert boss_models.parse_difficulty_code(99) is None
+        assert boss_models.parse_difficulty_code("invalid") is None
+        assert boss_models.parse_difficulty_code(None) is None
+
+    def test_infer_difficulty_from_stage_id(self) -> None:
+        assert boss_models.infer_difficulty_from_stage_id(17790021) == 1
+        assert boss_models.infer_difficulty_from_stage_id(17790025) == 5
+        assert boss_models.infer_difficulty_from_stage_id("7950035") == 5
+        assert boss_models.infer_difficulty_from_stage_id(None) is None
+        assert boss_models.infer_difficulty_from_stage_id("") is None
+        assert boss_models.infer_difficulty_from_stage_id("abc") is None
+
+    def test_boss_stage_difficulty_model(self) -> None:
+        stage = boss_models.BossStage(
+            stage_id=17790025,
+            event_id=1779,
+            stage_name="Vs. Super Gogeta",
+            event_name="Alternate Art Clash",
+            difficulty=5,
+            total_battles=1,
+            phases=[],
+        )
+        assert stage.difficulty == 5
+        assert stage.difficulty_name == "Super3"
+
+        stage_explicit = boss_models.BossStage.from_dokkandb(
+            {
+                "stage_id": 17790021,
+                "event_id": 1779,
+                "stage_name": "Vs. Super Gogeta",
+                "event_name": "Alternate Art Clash",
+                "difficulty": 1,
+                "phases": [],
+            }
+        )
+        assert stage_explicit.difficulty == 1
+        assert stage_explicit.difficulty_name == "Hard"
+
+        stage_inferred = boss_models.BossStage.from_dokkandb(
+            {
+                "stage_id": 17790025,
+                "event_id": 1779,
+                "stage_name": "Vs. Super Gogeta",
+                "event_name": "Alternate Art Clash",
+                "phases": [],
+            }
+        )
+        assert stage_inferred.difficulty == 5
+        assert stage_inferred.difficulty_name == "Super3"

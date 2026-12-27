@@ -408,6 +408,7 @@ class TestStageFarmBehavior:
 class TestAutoControlHardening:
     """Regression tests for Auto Map / Auto Battle detection, cooldowns, and filter speed."""
 
+    @pytest.mark.slow
     def test_desaturated_green_auto_battle_on_not_detected_as_off(
         self, shared_vision: Vision
     ) -> None:
@@ -433,6 +434,7 @@ class TestAutoControlHardening:
         canvas_off[2078 : 2078 + off_tmpl.shape[0], 620 : 620 + off_tmpl.shape[1]] = off_tmpl
         assert screen_finders.find_auto_battle_off(vision, canvas_off) is not None
 
+    @pytest.mark.slow
     def test_ensure_stage_auto_controls_cooldown_prevents_double_toggle(
         self, shared_vision: Vision
     ) -> None:

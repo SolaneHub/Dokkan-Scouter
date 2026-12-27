@@ -87,20 +87,6 @@ class FakeDesktopDokkanDB(FakeDokkanDBClient):
                 "is_currently_open": True,
             }
         ]
-        self.event_quests: list[dict[str, Any]] = [
-            {
-                "quest_id": 1,
-                "stage_num": 1,
-                "stage_name": "Stage 1",
-                "stages": [{"stage_id": 700101, "difficulty": 3, "difficulty_name": "Super3"}],
-            },
-            {
-                "quest_id": 2,
-                "stage_num": 2,
-                "stage_name": "Stage 2",
-                "stages": [{"stage_id": 700102, "difficulty": 3, "difficulty_name": "Super3"}],
-            },
-        ]
         self.zbattles: list[dict[str, Any]] = [
             {"id": 9001, "name": "EZA Super Saiyan Goku", "is_currently_open": True}
         ]
@@ -113,15 +99,6 @@ class FakeDesktopDokkanDB(FakeDokkanDBClient):
     ) -> list[dict[str, Any]]:
         _ = (region, active_only, force_refresh)
         return list(self.challenge_events)
-
-    def get_event_details(
-        self,
-        event_id: int,
-        region: str = "glb",
-        force_refresh: bool = False,
-    ) -> dict[str, Any] | None:
-        _ = (region, force_refresh)
-        return {"id": event_id, "quests": list(self.event_quests)}
 
     def get_stage_boss_info(
         self,

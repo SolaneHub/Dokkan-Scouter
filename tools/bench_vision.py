@@ -23,23 +23,17 @@ from rich.panel import Panel
 from rich.table import Table
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
-
-from tests.harness.fake_vision_frames import (  # noqa: E402
-    create_synthetic_battle_frame,
-    create_synthetic_results_frame,
-    create_synthetic_stamina_empty_frame,
-)
-
-from dokkan_scouter.automation.vision import Vision  # noqa: E402
-from dokkan_scouter.automation.vision.game_state import (  # noqa: E402
-    GameState,
-    StateDetector,
-)
+_SRC_DIR = _REPO_ROOT / "src"
+for _path in (_REPO_ROOT, _SRC_DIR):
+    _path_str = str(_path)
+    if _path_str not in sys.path:
+        sys.path.insert(0, _path_str)
 
 if TYPE_CHECKING:
     import numpy as np
+
+    from dokkan_scouter.automation.vision import Vision
+    from dokkan_scouter.automation.vision.game_state import GameState, StateDetector
 
 _IS_CI = bool(os.environ.get("CI"))
 TARGET_CRITICAL_MS = 1200.0 if _IS_CI else 350.0
@@ -55,6 +49,8 @@ def _measure_detect(
     iterations: int = 5,
 ) -> tuple[float, float, float, GameState]:
     """Measures median/min/max latency in milliseconds for StateDetector.detect(frame)."""
+    from dokkan_scouter.automation.vision.game_state import GameState
+
     detected = GameState.UNKNOWN
     for _ in range(warmup):
         with vision.frame_context(frame):
@@ -72,6 +68,15 @@ def _measure_detect(
 
 def run_benchmark() -> int:
     """Executes deterministic Vision / StateDetector micro-benchmarks."""
+    from tests.harness.fake_vision_frames import (
+        create_synthetic_battle_frame,
+        create_synthetic_results_frame,
+        create_synthetic_stamina_empty_frame,
+    )
+
+    from dokkan_scouter.automation.vision import Vision
+    from dokkan_scouter.automation.vision.game_state import GameState, StateDetector
+
     console = Console()
     console.print(
         Panel.fit(

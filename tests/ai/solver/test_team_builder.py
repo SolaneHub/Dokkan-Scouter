@@ -16,7 +16,7 @@ Covers:
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -337,87 +337,6 @@ class TestTeamBuilderUserBoxAndTableFormatting:
         assert card.leader_spec is not None
         assert card.leader_spec.extra_boost_pct == 50
 
-    def test_format_team_summary_table_removes_embedded_newlines(self) -> None:
-        from dokkan_scouter.ui.report_formatters import format_team_summary_table
-
-        card_with_newline = DokkanCard(
-            id=1022381,
-            name="Super Saiyan God Goku &\nSuper Saiyan God Vegeta",
-            subname="Divine Warriors\nwith Infinite Power",
-            element_name="Super TEQ",
-            category_ids=[17],
-            categories=["Pure Saiyans"],
-        )
-        lead = DokkanCard(
-            id=1030431,
-            name="Leader",
-            element_name="Super TEQ",
-            category_ids=[17],
-            categories=["Pure Saiyans"],
-            leader_spec=LeaderSkillSpec(main_category_ids=[17], base_boost_pct=170),
-        )
-        team = [lead, card_with_newline] + [
-            DokkanCard(
-                id=8000 + i, name=f"Filler {i}", category_ids=[17], categories=["Pure Saiyans"]
-            )
-            for i in range(4)
-        ]
-
-        table = format_team_summary_table(team)
-        # Every slot row must be on a single physical line (no literal newline in the name column)
-        assert (
-            "Super Saiyan God Goku & Super Saiyan God Vegeta (Divine Warriors with Infinite Power)"
-            in table
-        )
-        assert "&\n" not in table
-
-    def test_resolve_category_name_fallback_to_global_catalog(self) -> None:
-        from dokkan_scouter.ui.report_formatters import _resolve_category_name
-
-        # Card has category ID 95 but empty categories list
-        card = DokkanCard(id=9999, name="Blank Cats", category_ids=[95], categories=[])
-        leader = DokkanCard(id=9998, name="Blank Lead", category_ids=[], categories=[])
-
-        resolved = _resolve_category_name(95, card, leader)
-        # If dokkandb_categories.json exists on system, it resolves to 'Earth-Protecting Heroes', otherwise '95'
-        assert resolved in ("Earth-Protecting Heroes", "95")
-
-    def test_dokkan_card_type_colors_and_rich_formatting(self) -> None:
-        from rich.text import Text
-
-        from dokkan_scouter.ui.formatters import (
-            dokkan_colored_name,
-            element_color,
-            render_team_summary_table_rich,
-            rich_formatted_name,
-        )
-
-        agl_card = DokkanCard(id=1, name="Goku", element=10, element_name="Super AGL")
-        teq_card = DokkanCard(id=2, name="Vegeta", element=11, element_name="Super TEQ")
-        int_card = DokkanCard(id=3, name="Trunks", element=22, element_name="Extreme INT")
-        str_card = DokkanCard(id=4, name="Broly", element=23, element_name="Extreme STR")
-        phy_card = DokkanCard(id=5, name="Gogeta", element=14, element_name="Super PHY")
-        extra_card = DokkanCard(id=6, name="Piccolo", element=11, element_name="Super TEQ")
-
-        assert element_color(agl_card.element, agl_card.element_name) == "bold cyan"
-        assert element_color(teq_card.element, teq_card.element_name) == "bold green"
-        assert element_color(int_card.element, int_card.element_name) == "bold magenta"
-        assert element_color(str_card.element, str_card.element_name) == "bold red"
-        assert element_color(phy_card.element, phy_card.element_name) == "bold yellow"
-
-        assert agl_card.type_tag == "AGL"
-        assert "[bold cyan]" in dokkan_colored_name(agl_card)
-
-        rich_txt = rich_formatted_name(agl_card)
-        assert isinstance(rich_txt, Text)
-        assert rich_txt.style == "bold cyan"
-        assert "[Super AGL] Goku" in rich_txt.plain
-
-        team = [agl_card, teq_card, int_card, str_card, phy_card, extra_card]
-        rich_table = render_team_summary_table_rich(team)
-        assert rich_table is not None
-        assert len(rich_table.rows) == 6
-
 
 class TestFriendLeaderAndRotationConsistency:
     """Tests for friend leader selection hierarchy, fallback and rotation consistency."""
@@ -547,21 +466,6 @@ class TestFriendLeaderAndRotationConsistency:
         assert getattr(rec.friend_leader, "is_friend_leader", False) is True
         assert rec.friend_leader.id == 4001
 
-        # Tactical guide rendered via ui.report_formatters must include [Friend Leader] and [Leader] badges
-        from dokkan_scouter.ui.report_formatters import (
-            generate_deterministic_tactical_guide,
-        )
-
-        summary = generate_deterministic_tactical_guide(
-            rot_a=rec.rotation_a,
-            rot_b=rec.rotation_b,
-            floaters=rec.floaters,
-            leader=rec.leader,
-            friend=rec.friend_leader,
-        )
-        assert "[Friend Leader]" in summary
-        assert "[Leader]" in summary
-
         # Check that floaters contain friend or friend is labeled properly
         floater_ids = [f.id for f in rec.floaters]
         # Since friend gets only 170% while all subs get 200%, friend should not displace the 200% core starters
@@ -613,136 +517,3 @@ class TestFriendLeaderAndRotationConsistency:
         assert getattr(rec.friend_leader, "is_friend_leader", False) is True
         assert rec.friend_leader.id in [f.id for f in rec.floaters]
         assert rec.tactical_analysis
-
-
-class TestMultiEnemyAdvisorAndBriefing:
-    """Verifies multi-enemy telemetry formatting across Qwen Advisor, Tactical Briefing, and Rich CLI."""
-
-    @pytest.fixture
-    def multi_enemy_boss_stage(self) -> BossStage:
-        from dokkan_scouter.ai.models.boss_models import BossEnemy
-
-        minions = [
-            BossEnemy(
-                card_id=901,
-                name="Cell Jr. (AGL)",
-                element=0,
-                type_name="AGL",
-                hp=31_000_000,
-                atk=400_000,
-                actions_per_turn=1,
-            ),
-            BossEnemy(
-                card_id=902,
-                name="Cell Jr. (TEQ)",
-                element=1,
-                type_name="TEQ",
-                hp=31_000_000,
-                atk=400_000,
-                actions_per_turn=1,
-            ),
-            BossEnemy(
-                card_id=903,
-                name="Cell Jr. (INT)",
-                element=2,
-                type_name="INT",
-                hp=31_000_000,
-                atk=400_000,
-                actions_per_turn=1,
-            ),
-            BossEnemy(
-                card_id=904,
-                name="Cell Jr. (STR)",
-                element=3,
-                type_name="STR",
-                hp=31_000_000,
-                atk=400_000,
-                actions_per_turn=1,
-            ),
-            BossEnemy(
-                card_id=905,
-                name="Cell Jr. (PHY)",
-                element=4,
-                type_name="PHY",
-                hp=31_000_000,
-                atk=400_000,
-                actions_per_turn=1,
-            ),
-        ]
-        phase1 = BossPhase(
-            phase_index=1,
-            battle_index=1,
-            round_index=1,
-            bosses=minions,
-            hp=155_000_000,
-            atk=400_000,
-            actions_per_turn=5,
-        )
-        phase2 = BossPhase(
-            phase_index=2,
-            battle_index=1,
-            round_index=2,
-            bosses=[
-                BossEnemy(
-                    card_id=999,
-                    name="Perfect Cell",
-                    element=1,
-                    type_name="TEQ",
-                    hp=80_000_000,
-                    atk=850_000,
-                    actions_per_turn=8,
-                )
-            ],
-            hp=80_000_000,
-            atk=850_000,
-            actions_per_turn=8,
-            cancels_dodge=True,
-        )
-        return BossStage(
-            stage_id=500,
-            event_id=50,
-            event_name="Battlefield Clash",
-            stage_name="Stage 3: Cell Games",
-            difficulty=10,
-            phases=[phase1, phase2],
-        )
-
-    def test_format_stage_tactical_briefing_multi_enemy(
-        self,
-        multi_enemy_boss_stage: BossStage,
-    ) -> None:
-        from dokkan_scouter.ui.report_formatters import format_stage_tactical_briefing
-
-        # English briefing
-        briefing_en = format_stage_tactical_briefing(multi_enemy_boss_stage)
-        assert "👥 5 Enemies [Rainbow (5 Enemies: All 5 Types)]" in briefing_en
-        assert "**Cell Jr. (AGL)** [AGL]: HP 31M, ATK 400k" in briefing_en
-        assert "💡 TACTICAL ADVICE: Phase contains 5 simultaneous enemies." in briefing_en
-
-    def test_render_stage_intel_rich_multi_enemy(
-        self,
-        multi_enemy_boss_stage: BossStage,
-    ) -> None:
-        from rich.table import Table
-        from rich.text import Text
-
-        from dokkan_scouter.ui.briefing import render_stage_intel_rich
-
-        panel = render_stage_intel_rich(multi_enemy_boss_stage)
-        assert panel is not None
-        # Extract table from panel
-        table = panel.renderable
-        assert isinstance(table, Table)
-        rows = list(table.rows)
-        assert len(rows) == 2
-
-        # Check column 1 (Boss Nemico / Boss Enemy) for phase 1
-        cells: list[Any] = getattr(table.columns[1], "_cells", [])
-        p1_boss_text = cells[0]
-        plain_text = p1_boss_text.plain if isinstance(p1_boss_text, Text) else str(p1_boss_text)
-        assert (
-            "👥 5 Nemici (Rainbow (5 Enemies: All 5 Types))" in plain_text
-            or "👥 5 Enemies (Rainbow (5 Enemies: All 5 Types))" in plain_text
-        )
-        assert "• [AGL] Cell Jr. (AGL)" in plain_text
-        assert "• [STR] Cell Jr. (STR)" in plain_text

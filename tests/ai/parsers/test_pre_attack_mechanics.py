@@ -14,10 +14,6 @@ from dokkan_scouter.ai.parsers.passive_parser import parse_defense_mechanics
 from dokkan_scouter.ai.solver.engine import (
     DokkanConstraintSolver,
 )
-from dokkan_scouter.ui.report_formatters import (
-    format_team_summary_table,
-    generate_deterministic_tactical_guide,
-)
 
 
 @pytest.fixture
@@ -174,18 +170,13 @@ def test_ss3_goku_pre_attack_only_parsing_and_slot1_disqualification(
     assert is_s1 is False
 
 
-def test_ss3_goku_formatting_and_tactical_warning(
+def test_ss3_goku_rotation_optimization_with_pre_attack_dr(
     ss3_goku_golden_fist: DokkanCard,
     super_vegito_10th: DokkanCard,
     goten_int: DokkanCard,
     lethal_endgame_stage: BossStage,
 ) -> None:
-    """Verifies that format_team_summary_table displays 'DR 50% (Pre-Atk 18+ Ki)' and warning is generated."""
-    table_str = format_team_summary_table([ss3_goku_golden_fist])
-    assert "DR 50% (Pre-Atk 18+ Ki)" in table_str
-    assert "DR 50% (Perm)" not in table_str
-
-    # Build a 6-card team including SS3 Goku to generate the deterministic tactical guide
+    """Verifies optimize_rotations_for_team places all 6 cards including SS3 Goku."""
     team = [
         super_vegito_10th,
         ss3_goku_golden_fist,
@@ -195,17 +186,17 @@ def test_ss3_goku_formatting_and_tactical_warning(
         DokkanCard(id=2003, name="Filler 3", element=0),
     ]
     rot_a, rot_b, floaters = optimize_rotations_for_team(team, boss_stage=lethal_endgame_stage)
-    guide = generate_deterministic_tactical_guide(
-        rot_a,
-        rot_b,
-        floaters,
-        leader=super_vegito_10th,
-        friend=super_vegito_10th,
-        boss_stage=lethal_endgame_stage,
-    )
-    assert "Critical Pre-Attack Defense Alert" in guide
-    assert "activates ONLY before attacking with 18+ Ki" in guide
-    assert "reduction CEASES (0% DR)" in guide
+    assert rot_a is not None
+    assert rot_b is not None
+    assert len(floaters) == 2
+    all_ids = {
+        rot_a.slot1.id,
+        rot_a.slot2.id,
+        rot_b.slot1.id,
+        rot_b.slot2.id,
+        *(c.id for c in floaters),
+    }
+    assert ss3_goku_golden_fist.id in all_ids
 
 
 def test_goten_elimination_via_lethal_normal_attack_vulnerability(

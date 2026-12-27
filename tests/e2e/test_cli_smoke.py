@@ -1,4 +1,4 @@
-"""Subprocess E2E smoke tests for the dokkan_scouter CLI entrypoint."""
+"""Subprocess E2E smoke tests for the minimal dokkan_scouter launcher."""
 
 from __future__ import annotations
 
@@ -6,6 +6,10 @@ import os
 import subprocess
 import sys
 from typing import TYPE_CHECKING
+
+import pytest
+
+from dokkan_scouter import __version__
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -38,22 +42,50 @@ def _run_cli(args: list[str], tmp_path: Path) -> subprocess.CompletedProcess[str
     )
 
 
+@pytest.mark.fast
 class TestCLISmoke:
-    """Subprocess smoke tests covering help, corrupt config recovery, and argparse errors."""
+    """Subprocess smoke tests covering help, version, argparse errors, and corrupt config recovery."""
 
     def test_help_prints_primary_flags_and_exits_zero(self, tmp_path: Path) -> None:
         proc = _run_cli(["--help"], tmp_path)
         assert proc.returncode == 0
-        for flag in ("--eza", "--link", "--stage", "--scan-box", "--challenge"):
+        for flag in ("--config", "--web", "--version"):
             assert flag in proc.stdout
 
-    def test_corrupt_config_with_doctor_creates_backup_without_traceback(
-        self, tmp_path: Path
-    ) -> None:
+    def test_version_flag_prints_version_and_exits_zero(self, tmp_path: Path) -> None:
+        proc = _run_cli(["--version"], tmp_path)
+        assert proc.returncode == 0
+        assert f"Dokkan-Scouter v{__version__}" in proc.stdout
+
+    def test_invalid_cli_arg_fails_with_clean_argparse_message(self, tmp_path: Path) -> None:
+        proc = _run_cli(["--unknown-flag"], tmp_path)
+        assert proc.returncode != 0
+        assert "Traceback (most recent call last)" not in proc.stderr
+        assert "unrecognized arguments" in proc.stderr.lower()
+
+    def test_corrupt_config_creates_backup_without_traceback(self, tmp_path: Path) -> None:
         corrupt_cfg = tmp_path / "corrupt.yaml"
         corrupt_cfg.write_text(":::\n  [unclosed\n", encoding="utf-8")
 
-        proc = _run_cli(["--config", str(corrupt_cfg), "--doctor"], tmp_path)
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import sys; "
+                    "from dokkan_scouter.core.bot_engine import BotEngine; "
+                    "BotEngine(config_path=sys.argv[1])"
+                ),
+                str(corrupt_cfg),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=_isolated_env(tmp_path),
+            timeout=15,
+            check=False,
+        )
 
         assert proc.returncode == 0
         assert "Traceback (most recent call last)" not in proc.stderr
@@ -61,15 +93,3 @@ class TestCLISmoke:
         backup_cfg = tmp_path / "corrupt.yaml.bak"
         assert backup_cfg.exists()
         assert not corrupt_cfg.exists()
-
-    def test_invalid_cli_arg_fails_with_clean_argparse_message(self, tmp_path: Path) -> None:
-        proc = _run_cli(["--eza", "notanumber"], tmp_path)
-        assert proc.returncode != 0
-        assert "Traceback (most recent call last)" not in proc.stderr
-        assert "invalid int value" in proc.stderr.lower()
-
-    def test_devices_flag_exits_cleanly_without_traceback(self, tmp_path: Path) -> None:
-        proc = _run_cli(["--devices"], tmp_path)
-        assert proc.returncode == 0
-        assert "Traceback (most recent call last)" not in proc.stderr
-        assert "Traceback (most recent call last)" not in proc.stdout

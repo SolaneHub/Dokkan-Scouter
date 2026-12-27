@@ -50,9 +50,9 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         config.option.markexpr = ""
 
     for item in items:
-        # Check if already marked as slow
+        # Check if already explicitly marked as slow or fast
         item_marks = {m.name for m in item.iter_markers()}
-        if "slow" in item_marks:
+        if "slow" in item_marks or "fast" in item_marks:
             continue
 
         file_path = getattr(item, "path", None)

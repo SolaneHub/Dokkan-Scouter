@@ -336,17 +336,9 @@ class TestSlot1RestrictedDefenseAndSupremeKai:
         team = [tank1, tank2, dps1, dps2, support, kai]
         rot_a, rot_b, floaters = optimize_rotations_for_team(team)
 
-        # Check that tactical guide triggers warning if a slot 1 locked card is floated
-        from dokkan_scouter.ui.report_formatters import (
-            generate_deterministic_tactical_guide,
-        )
-
-        guide = generate_deterministic_tactical_guide(
-            rot_a, rot_b, floaters, leader=tank1, friend=tank2
-        )
-        if any(f.id == 1015201 for f in floaters):
-            assert "Allerta Critica Floater con Meccanica Slot 1" in guide
-            assert "As the 1st attacker in a turn" in guide
+        assert rot_a is not None
+        assert rot_b is not None
+        assert len(floaters) == 2
 
 
 class TestMathematicalOrderOfOperations:
