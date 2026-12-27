@@ -1,8 +1,8 @@
 """Cross-OS 4-tier verification matrix orchestrator for Dokkan-Scouter.
 
 Supports four execution granularities:
-- fast:    Ruff lint/format, Pyright, fast in-memory tests (SLA < 20.0s)
-- pr:      fast + Web JS Syntax + JS UI Harness + bench_solver.py + bench_vision.py + bench_hotpaths.py + build_exe.py --help (SLA < 25.0s)
+- fast:    Ruff lint/format, Pyright, AST/version/persistence gates, Web JS Syntax, JS UI Harness, fast in-memory tests (SLA < 20.0s)
+- pr:      fast + bench_solver.py + bench_vision.py + bench_hotpaths.py + build_exe.py --help (SLA < 25.0s)
 - release: pr + CI invariant tests + slow E2E tests (SLA < 60.0s)
 - soak:    slow E2E & fuzz/soak tests (no strict SLA)
 """
@@ -92,23 +92,6 @@ def resolve_tool_command(tool: str, *args: str) -> list[str]:
     return ["uv", "run", tool, *args]
 
 
-_COMMON_CHECKS: list[MatrixStep] = [
-    MatrixStep("Ruff Linting", resolve_tool_command("ruff", "check", ".")),
-    MatrixStep("Ruff Formatting", resolve_tool_command("ruff", "format", "--check", ".")),
-    MatrixStep("Pyright Type Check", resolve_tool_command("pyright")),
-    MatrixStep(
-        "Architectural & Version Gates",
-        resolve_tool_command(
-            "pytest",
-            "tests/ci/test_architectural_invariants.py",
-            "tests/ci/test_version_parity.py",
-            "tests/ci/test_persistence_contracts.py",
-            "-q",
-        ),
-        env_overrides=_THREAD_GUARDS,
-    ),
-]
-
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -139,7 +122,21 @@ def _js_ui_harness_command() -> list[str]:
     return [node_exe, "--test", *[str(p) for p in harness_files]]
 
 
-_PR_EXTRA_STEPS: list[MatrixStep] = [
+_COMMON_CHECKS: list[MatrixStep] = [
+    MatrixStep("Ruff Linting", resolve_tool_command("ruff", "check", ".")),
+    MatrixStep("Ruff Formatting", resolve_tool_command("ruff", "format", "--check", ".")),
+    MatrixStep("Pyright Type Check", resolve_tool_command("pyright")),
+    MatrixStep(
+        "Architectural & Version Gates",
+        resolve_tool_command(
+            "pytest",
+            "tests/ci/test_architectural_invariants.py",
+            "tests/ci/test_version_parity.py",
+            "tests/ci/test_persistence_contracts.py",
+            "-q",
+        ),
+        env_overrides=_THREAD_GUARDS,
+    ),
     MatrixStep(
         "Web JS Syntax",
         _web_js_syntax_command(),
@@ -150,6 +147,10 @@ _PR_EXTRA_STEPS: list[MatrixStep] = [
         _js_ui_harness_command(),
         requires_node=True,
     ),
+]
+
+
+_PR_EXTRA_STEPS: list[MatrixStep] = [
     MatrixStep(
         "Solver Benchmark",
         resolve_tool_command("python", "tools/bench_solver.py"),
@@ -333,13 +334,13 @@ def _run_step(step: MatrixStep) -> tuple[StepResult, str, str]:
     return result, proc.stdout or "", proc.stderr or ""
 
 
-BENCHMARK_STEP_NAMES: frozenset[str] = frozenset(
-    {"Solver Benchmark", "Vision Benchmark", "Hot-Path Benchmark"}
+_SEQUENTIAL_STEP_NAMES: frozenset[str] = frozenset(
+    {"Solver Benchmark", "Vision Benchmark", "Hot-Path Benchmark", "Slow E2E Tests"}
 )
 
 
 def run_tier(tier: TierName, *, strict_sla: bool = False) -> int:
-    """Execute tier steps: non-benchmarks in parallel, CPU-sensitive benchmarks sequentially."""
+    """Execute tier steps: independent checks in parallel, CPU-sensitive steps sequentially."""
     steps = get_steps_for_tier(tier)
     sla_s = get_sla_for_tier(tier)
     results: list[StepResult] = []
@@ -349,18 +350,18 @@ def run_tier(tier: TierName, *, strict_sla: bool = False) -> int:
     print(f"  DOKKAN-SCOUTER — MATRIX RUNNER (TIER: {tier.upper()})")
     print("=" * 72)
 
-    parallel_steps = [step for step in steps if step.name not in BENCHMARK_STEP_NAMES]
-    benchmark_steps = [step for step in steps if step.name in BENCHMARK_STEP_NAMES]
+    parallel_steps = [step for step in steps if step.name not in _SEQUENTIAL_STEP_NAMES]
+    sequential_steps = [step for step in steps if step.name in _SEQUENTIAL_STEP_NAMES]
 
     executed_pairs: list[tuple[MatrixStep, tuple[StepResult, str, str]]] = []
     if parallel_steps:
-        max_workers = min(len(parallel_steps), os.cpu_count() or 4)
+        max_workers = min(len(parallel_steps), max(2, min(os.cpu_count() or 4, 4)))
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = [executor.submit(_run_step, step) for step in parallel_steps]
             parallel_executed = [future.result() for future in futures]
         executed_pairs.extend(zip(parallel_steps, parallel_executed, strict=True))
 
-    executed_pairs.extend((step, _run_step(step)) for step in benchmark_steps)
+    executed_pairs.extend((step, _run_step(step)) for step in sequential_steps)
 
     for step, (result, stdout, stderr) in executed_pairs:
         cmd_str = " ".join(step.command)

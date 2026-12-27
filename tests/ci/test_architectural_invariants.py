@@ -321,6 +321,26 @@ def test_no_unbounded_god_modules() -> None:
     assert not violations, "Unbounded god-module LOC violations:\n" + "\n".join(violations)
 
 
+def test_no_unbounded_js_god_modules() -> None:
+    """Enforce a hard 1000-LOC cap on all web/js/*.js and desktop UI assets/ui/js/*.js files."""
+    repo_root = SRC_DIR.parents[1]
+    js_dirs = (
+        repo_root / "web" / "js",
+        SRC_DIR / "assets" / "ui" / "js",
+    )
+    js_files = sorted(js_file for js_dir in js_dirs for js_file in js_dir.glob("*.js"))
+    assert js_files, "No JS files found in web/js/ or src/dokkan_scouter/assets/ui/js/"
+
+    violations: list[str] = []
+    for js_file in js_files:
+        rel = js_file.relative_to(repo_root).as_posix()
+        loc = len(js_file.read_text(encoding="utf-8").splitlines())
+        if loc > _DEFAULT_MAX_LOC:
+            violations.append(f"{rel}: {loc} LOC > ceiling {_DEFAULT_MAX_LOC}")
+
+    assert not violations, "Unbounded JS god-module LOC violations:\n" + "\n".join(violations)
+
+
 def test_no_unbounded_god_functions() -> None:
     """Enforce a hard 350-LOC cap on every function in src/dokkan_scouter."""
     py_files = sorted(SRC_DIR.rglob("*.py"))

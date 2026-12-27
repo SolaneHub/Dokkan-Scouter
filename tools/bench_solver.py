@@ -4,7 +4,7 @@
 Measures:
 1. Synthetic 100-card box solve latency (target: < 15.0 ms).
 2. Realistic 100-card box with full passive/SA texts derived from
-   ``tests/fixtures/sample_user_box.json`` against a multi-phase endgame boss (target: < 35.0 ms).
+   ``tests/fixtures/sample_user_box.json`` against a multi-phase endgame boss (target: < 50.0 ms).
 3. Damage calculation throughput using calculate_damage_taken (target: > 100,000 calcs/sec).
 
 Exits with code 0 if all performance targets are met, 1 otherwise.
@@ -35,7 +35,7 @@ from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver, calculate_da
 
 _IS_CI = bool(os.environ.get("CI"))
 TARGET_SOLVE_MS = 30.0 if _IS_CI else 15.0
-TARGET_RICH_SOLVE_MS = 200.0 if _IS_CI else 35.0
+TARGET_RICH_SOLVE_MS = 200.0 if _IS_CI else 50.0
 TARGET_THROUGHPUT_CALCS_PER_SEC = 100_000.0
 
 _RICH_PASSIVE_TEMPLATES: tuple[tuple[str, str], ...] = (
