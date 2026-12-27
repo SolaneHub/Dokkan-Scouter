@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.0.3] - 2026-12-27
+
+### Web Server & Companion Sync
+- **Solver Catalog Warmup & Health Flags (`ui.desktop_api`, `ui.web_server`, `tests/ui/test_web_server.py`)**: added `catalog_status()` / `warm_catalog_cache()` to `DesktopScouterApi`, exposed `catalog_ready` and `catalog_warming` in `/api/health`, added non-blocking background warmup (`prewarm=True`) on server start, and introduced the `--warm-cache` CLI flag for build-time cache pre-warming (paired with `web-v1.1.2`).
+
 ## [v5.0.2] - 2026-12-27
 
 ### Automation & Vision

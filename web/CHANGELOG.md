@@ -5,6 +5,11 @@ All notable changes to **Dokkan-Scouter Web (Event Clearing)** will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the web app follows independent Semantic Versioning (`web-vX.Y.Z`, tracked in `src/dokkan_scouter/_version.py` as `__web_version__`).
 
+## [web-v1.1.2] - 2026-12-27
+
+### Web App & UI
+- **Catalog Warmup Coordination & Timeout Retry (`web/js/store.js`, `web/index.html`, `web/js/solver.js`, `tests/js_harness/test_web_flows.mjs`)**: tracked `store.catalogReady` from `/api/health`, waited for catalog warmup before dispatching `/api/solve`, retried automatically on warmup-induced timeouts, and displayed a dedicated cache warm-up loading state.
+
 ## [web-v1.1.1] - 2026-12-27
 
 ### Web App & UI
