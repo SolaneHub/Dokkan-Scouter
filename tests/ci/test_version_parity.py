@@ -42,3 +42,21 @@ def test_version_parity_across_project_files() -> None:
     )
     assert "src/dokkan_scouter/_version.py" in release_artifacts
     assert "src/dokkan_scouter/__init__.py" not in release_artifacts
+
+    scouter_html = (
+        PROJECT_ROOT / "src" / "dokkan_scouter" / "assets" / "ui" / "scouter.html"
+    ).read_text(encoding="utf-8")
+    native_ver = re.search(r'id="ver-lbl"[^>]*>v([0-9]+\.[0-9]+\.[0-9]+)', scouter_html)
+    assert native_ver is not None, "Could not find #ver-lbl version in scouter.html"
+    assert native_ver.group(1) == pyproject_version
+
+    web_ver_match = re.search(
+        r'^__web_version__\s*=\s*["\']([^"\']+)["\']', version_py, re.MULTILINE
+    )
+    assert web_ver_match is not None, "Could not find __web_version__ in _version.py"
+    web_version = web_ver_match.group(1)
+
+    web_html = (PROJECT_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    web_ver = re.search(r'id="web-version"[^>]*>v([0-9]+\.[0-9]+\.[0-9]+)', web_html)
+    assert web_ver is not None, "Could not find #web-version in web/index.html"
+    assert web_ver.group(1) == web_version

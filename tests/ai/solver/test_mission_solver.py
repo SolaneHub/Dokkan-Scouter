@@ -82,6 +82,17 @@ class TestMissionParser:
         assert mission.categories == [(5, "Terrifying Conquerors")]
         assert mission.is_restricted
 
+    def test_parse_apostrophe_category_mission(self) -> None:
+        raw = {
+            "id": 103,
+            "name": "Clear Stage 62 with 6 characters of the specified Category.",
+            "description": 'Clear Stage 62 of the Challenge Event "Ultimate Red Zone" once with 6 "Goku\'s Family" Category characters on your team!',
+        }
+        mission = MissionParser.parse(raw)
+        assert mission.stage_num == 62
+        assert mission.categories == [(6, "Goku's Family")]
+        assert mission.is_restricted
+
     def test_parse_super_and_extreme_rainbow_missions(self) -> None:
         raw_super = {
             "id": 201,
@@ -188,6 +199,52 @@ class TestSolverMissionIntegration:
         res = solver.solve(pool, mission_batch=batch)
         team_types = {c.element % 10 for c in res.team_cards}
         assert team_types == {0, 1, 2, 3, 4}
+
+    def test_solve_with_partial_category_and_rainbow_mission(self) -> None:
+        solver = DokkanConstraintSolver()
+        # Leader is PHY + Storied Figures. 4 other SF cover AGL, TEQ, STR, PHY;
+        # only a flex non-SF card covers INT. Solver must reserve the flex slot for INT.
+        pool = [
+            make_card(
+                10,
+                "Lead PHY SF",
+                14,
+                categories=["Storied Figures", "Pure Saiyans"],
+                main_cats=[1],
+                has_guard=True,
+                dr=50,
+            ),
+            make_card(
+                11,
+                "Sub AGL SF",
+                10,
+                categories=["Storied Figures", "Pure Saiyans"],
+                has_guard=True,
+            ),
+            make_card(12, "Sub TEQ SF", 11, categories=["Storied Figures", "Pure Saiyans"]),
+            make_card(13, "Sub STR SF", 13, categories=["Storied Figures", "Pure Saiyans"]),
+            make_card(14, "Sub PHY SF 2", 14, categories=["Storied Figures", "Pure Saiyans"]),
+            make_card(
+                15,
+                "Flex Op STR",
+                13,
+                categories=["Pure Saiyans"],
+                has_guard=True,
+                dr=80,
+            ),
+            make_card(16, "Flex INT", 12, categories=["Pure Saiyans"]),
+        ]
+        batch = MissionBatch(
+            missions=[],
+            required_categories=[(5, "Storied Figures")],
+            requires_rainbow=True,
+            requires_all_super=True,
+        )
+        res = solver.solve(pool, mission_batch=batch)
+        assert len(res.team_cards) == 6
+        assert {c.element % 10 for c in res.team_cards} == {0, 1, 2, 3, 4}
+        assert sum(1 for c in res.team_cards if "Storied Figures" in c.categories) >= 5
+        assert all(c.is_super for c in res.team_cards)
 
 
 class TestTeamBuilderMissionIntegration:

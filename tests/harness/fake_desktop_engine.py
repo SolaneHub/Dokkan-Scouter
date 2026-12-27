@@ -41,11 +41,37 @@ class FakeDesktopADB(FakeADBClient):
     def render_qr_terminal(self, payload: str) -> str:
         return f"[QR:{payload}]"
 
+    def render_qr_svg_data_uri(self, payload: str) -> str:
+        _ = payload
+        return "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>"
+
+    def get_device_telemetry(self) -> dict[str, Any]:
+        return {
+            "serial": self.serial or "",
+            "connection_type": "Emulator",
+            "resolution": "1080 × 2400",
+            "android_os": "Android 14",
+            "latency_ms": 14,
+            "shell_alive": True,
+        }
+
+    def restart_server(self) -> str:
+        return "ADB server restarted."
+
+    def wake_screen(self) -> str:
+        return "Wake signal sent."
+
+    def tap_center(self) -> str:
+        return "Tapped center (540, 1200)."
+
     def pair_wireless_qr(self, service_name: str, password: str) -> str:
         return f"QR-paired {service_name}:{password}"
 
     def enable_wifi_from_usb(self) -> str:
         return "192.168.1.50:5555"
+
+    def connect_usb(self) -> str:
+        return "R5CT123456A"
 
 
 class FakeDesktopDokkanDB(FakeDokkanDBClient):
@@ -307,10 +333,16 @@ class FakeDesktopEngine:
     def diagnose_environment(self) -> dict[str, Any]:
         return {
             "python_version": "3.12.15",
-            "adb_ok": True,
-            "adb_version": "35.0.0",
-            "scrcpy_ok": True,
-            "scrcpy_version": "2.4",
+            "adb": {
+                "found": True,
+                "path": "/opt/homebrew/bin/adb",
+                "version": "Android Debug Bridge version 1.0.41",
+            },
+            "scrcpy": {
+                "found": True,
+                "path": "/opt/homebrew/bin/scrcpy",
+                "version": "scrcpy 5.2 <https://github.com/Genymobile/scrcpy>",
+            },
             "devices": self.list_devices(),
         }
 

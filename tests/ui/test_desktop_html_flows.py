@@ -29,14 +29,21 @@ def _setup_api(
 def test_load_scouter_html_assembles_all_includes_and_views() -> None:
     html = load_scouter_html()
     assert "<!-- @include" not in html
-    for view_id in ("view-home", "view-ai", "view-bot", "view-box", "view-adb"):
+    for view_id in ("view-overview", "view-queue", "view-live", "view-mirror", "view-telemetry"):
         assert f'id="{view_id}"' in html
-    for nav_id in ("nav-home", "nav-ai", "nav-bot", "nav-box", "nav-adb"):
+    for nav_id in ("nav-overview", "nav-queue", "nav-live", "nav-mirror", "nav-telemetry"):
         assert f'id="{nav_id}"' in html
+    for legacy_id in ("view-home", "view-ai", "view-bot", "view-box", "view-adb"):
+        assert f'id="{legacy_id}"' not in html
     assert "function initApp()" in html
-    assert "function renderSolveResult(" in html
-    assert "function renderBoxView(" in html
     assert "function refreshAdbPanel(" in html
+    assert "function refreshTelemetryView(" in html
+    assert "function runTelemetrySelfCheck(" in html
+    assert "function exportDiagnosticsBundle(" in html
+    assert "function openCommandPalette(" in html
+    assert "function openNewJobModal(" in html
+    assert "function openWirelessPairingModal(" in html
+    assert "function openDeviceModal(" in html
 
 
 def test_all_js_pywebview_calls_and_dom_ids_match_contract() -> None:
@@ -49,58 +56,54 @@ def test_all_js_pywebview_calls_and_dom_ids_match_contract() -> None:
 
     static_dom_ids = (
         "ver-lbl",
+        "cmdk-trigger",
         "adb-chip",
-        "kpi-dev",
-        "home-status-pills",
-        "home-events-strip",
-        "home-squad-preview",
-        "home-doctor",
-        "tile-ai-stat",
-        "tile-bot-stat",
-        "tile-box-stat",
-        "tile-adb-stat",
-        "pool-switch",
-        "btn-lazy",
-        "btn-bis",
-        "btn-scanned",
-        "excl-btn",
-        "hero-banner-img",
-        "hero-title",
-        "event-menu",
-        "event-menu-list",
-        "stage-btn",
-        "stage-btn-lbl",
-        "stage-menu",
-        "diff-select",
-        "lead-lock-btn",
-        "battlefield",
-        "sidebar",
-        "bot-opts",
-        "hud-ring",
-        "hud-state",
-        "hud-sub",
-        "kpi-task",
-        "kpi-runs",
-        "bot-cta",
-        "bot-pause",
-        "bot-err",
-        "bot-logs",
-        "box-title",
-        "box-filter",
-        "box-msg",
-        "box-grid",
-        "own-title",
-        "own-list",
-        "partner-inp",
-        "partner-res",
-        "adb-doctor-badges",
-        "adb-dev-list",
-        "adb-conn-msg",
-        "qr-wrap",
-        "qr-pre",
-        "pair-msg",
-        "screen-msg",
+        "ov-kpi-runs",
+        "ov-kpi-rate",
+        "ov-kpi-sta",
+        "ov-kpi-lat",
+        "ov-runs-tbody",
+        "q-list",
+        "q-job-count",
+        "q-run-btn",
+        "pol-stone-guard",
+        "pol-refill-mode",
+        "live-status-pill",
+        "live-pause-btn",
+        "live-stop-btn",
+        "live-progress-bar",
+        "live-event-stream",
+        "mirror-fps-badge",
+        "adb-state-pill",
         "shot-img",
+        "mirror-placeholder",
+        "screen-msg",
+        "adb-stage-sub",
+        "adb-health-pill",
+        "spec-resolution",
+        "spec-os",
+        "spec-transport",
+        "spec-latency",
+        "adb-conn-msg",
+        "tel-selfcheck-btn",
+        "tel-checked-at",
+        "tel-diag-tbody",
+        "diag-det-adb",
+        "diag-pill-adb",
+        "diag-det-scrcpy",
+        "diag-pill-scrcpy",
+        "diag-det-opencv",
+        "diag-pill-opencv",
+        "diag-det-ocr",
+        "diag-pill-ocr",
+        "diag-det-hw",
+        "diag-pill-hw",
+        "tel-stone-guard",
+        "tel-max-runs",
+        "tel-watchdog-s",
+        "tel-autopause",
+        "tel-safety-msg",
+        "tel-export-msg",
         "modal",
         "modal-body",
     )
@@ -249,3 +252,25 @@ def test_adb_connect_wireless_qr_scrcpy_inspect_and_screenshot_flow(
     prefix = "data:image/png;base64,"
     assert shot["data_url"].startswith(prefix)
     assert base64.b64decode(shot["data_url"][len(prefix) :]).startswith(b"\x89PNG")
+
+
+def test_telemetry_safety_config_and_diagnostics_bundle_flow(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    api, _ = _setup_api(monkeypatch, tmp_path)
+
+    initial = api.get_safety_config()
+    assert initial["ok"] is True
+    assert initial["config"]["stone_guard"] is True
+
+    updated = api.update_safety_config(
+        {"stone_guard": True, "max_runs": 50, "watchdog_timeout_s": 120}
+    )
+    assert updated["ok"] is True
+    assert updated["config"]["max_runs"] == 50
+    assert updated["config"]["watchdog_timeout_s"] == 120
+
+    bundle = api.export_diagnostics_bundle()
+    assert bundle["ok"] is True
+    assert bundle["safety"]["max_runs"] == 50
+    assert bundle["environment"]["ok"] is True
