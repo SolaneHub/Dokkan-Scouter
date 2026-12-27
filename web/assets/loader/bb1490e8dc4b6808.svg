@@ -1,0 +1,21 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="29.0684" height="42.5217" viewBox="0 0 29.0684 42.5217" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Earpiece Pod Depth" filter="url(#filter0_d_0_11)">
+<path d="M8.28809 1.13219L18.0576 2.73074C23.8232 3.68987 27.667 8.80522 27.667 15.0396V26.0696C27.667 32.144 23.5029 36.9397 17.5771 37.5791L8.28809 38.5382C5.72559 38.778 3.64355 36.7798 3.64355 34.2222V5.44827C3.64355 2.73074 5.72559 0.732549 8.28809 1.13219Z" fill="url(#paint0_linear_0_11)" stroke-width="0.240234" stroke="white" stroke-opacity="0.14"/>
+</g>
+<defs>
+<filter id="filter0_d_0_11" x="0" y="-1.49012e-08" width="29.0684" height="42.5217" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+<feOffset dx="-1.12109" dy="1.44141"/>
+<feGaussianBlur stdDeviation="1.20117"/>
+<feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.78 0"/>
+<feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_0_11"/>
+<feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow_0_11" result="shape"/>
+</filter>
+<linearGradient id="paint0_linear_0_11" x1="15.6553" y1="1.08122" x2="15.6553" y2="38.5578" gradientUnits="userSpaceOnUse">
+<stop stop-color="#334155"/>
+<stop offset="0.55" stop-color="#141923"/>
+<stop offset="1" stop-color="#080A0F"/>
+</linearGradient>
+</defs>
+</svg>

@@ -398,3 +398,77 @@ export function renderRailLoadoutHtml(pyLoadout) {
         </div>
       `;
 }
+
+const LOADER_ASSET_BASE = "./assets/loader";
+
+const LOADER_STEPS = [
+  { label: "Leader Coverage", dot: "145428f7462861b6.svg" },
+  { label: "Passives", dot: "bee67e812c285d23.svg" },
+  { label: "Slot 1 Survival", dot: "5a4bf87e6bc14afd.svg" },
+  { label: "Link Synergy", dot: "f306bfee6b54b878.svg" },
+];
+
+/**
+ * Renders the animated Precision Glass v6 solver loader card (Figma node 70:2).
+ * @param {{ isWarmingUp?: boolean }} [opts]
+ * @returns {string}
+ */
+export function renderSolverLoaderHtml({ isWarmingUp = false } = {}) {
+  const title = isWarmingUp ? "Warming up solver cache…" : "Scanning Optimal Team";
+  const subtitle = isWarmingUp
+    ? "First request after server wake-up. Caching DokkanDB card data — solving starts automatically."
+    : "Analyzing leader skills, passives, Slot 1 survival & link synergy";
+  const stepsHtml = LOADER_STEPS.map(
+    (step) => `
+      <span class="sl-step">
+        <img class="sl-step-dot" src="${LOADER_ASSET_BASE}/${step.dot}" alt="" width="6" height="6" />
+        <span>${escapeHtml(step.label)}</span>
+      </span>
+    `,
+  ).join("");
+
+  return `
+    <div class="solver-loader-card" role="status" aria-live="polite" data-node-id="70:2">
+      <div class="sl-icon-stage" aria-hidden="true">
+        <div class="sl-layer sl-aura">
+          <img src="${LOADER_ASSET_BASE}/f88f1afd491e860a.svg" alt="" width="112" height="112" />
+        </div>
+        <div class="sl-layer sl-orbit">
+          <img src="${LOADER_ASSET_BASE}/b15652ee78a4750a.png" alt="" width="104" height="104" />
+        </div>
+        <div class="sl-layer sl-visor">
+          <div class="sl-layer sl-ear-hook"><div class="sl-bleed"><img src="${LOADER_ASSET_BASE}/826b7cc11689481a.svg" alt="" /></div></div>
+          <div class="sl-layer sl-visor-depth"><div class="sl-bleed"><img src="${LOADER_ASSET_BASE}/603c84ba408cfe2d.svg" alt="" /></div></div>
+          <div class="sl-layer sl-visor-glass"><div class="sl-bleed"><img src="${LOADER_ASSET_BASE}/e88ff6b49af4051e.svg" alt="" /></div></div>
+          <div class="sl-layer sl-visor-reflect"><img src="${LOADER_ASSET_BASE}/45d1af162fa0843a.svg" alt="" /></div>
+          <div class="sl-layer sl-ghost-ring"><img src="${LOADER_ASSET_BASE}/c5697ccb4e450e02.png" alt="" width="20.5" height="20.5" /></div>
+          <div class="sl-layer sl-target-ring"><div class="sl-bleed"><img src="${LOADER_ASSET_BASE}/3cab1a78f9d3b8d1.png" alt="" width="22.742" height="22.742" /></div></div>
+          <div class="sl-layer sl-lock-tri"><div class="sl-bleed"><img src="${LOADER_ASSET_BASE}/4fd0f2b0e139515e.svg" alt="" /></div></div>
+          <div class="sl-crosshair sl-ch-1"></div>
+          <div class="sl-crosshair sl-ch-2"></div>
+          <div class="sl-crosshair sl-ch-3"></div>
+          <div class="sl-crosshair sl-ch-4"></div>
+          <div class="sl-layer sl-core-dot"><div class="sl-bleed"><img src="${LOADER_ASSET_BASE}/be954840fabb7db3.svg" alt="" /></div></div>
+          <div class="sl-pbar sl-pbar-1"></div>
+          <div class="sl-pbar sl-pbar-2"></div>
+          <div class="sl-pbar sl-pbar-3"></div>
+          <div class="sl-pbar sl-pbar-4"></div>
+          <div class="sl-layer sl-pod-depth"><div class="sl-bleed"><img src="${LOADER_ASSET_BASE}/bb1490e8dc4b6808.svg" alt="" /></div></div>
+          <div class="sl-layer sl-pod-shell"><div class="sl-bleed"><img src="${LOADER_ASSET_BASE}/1478f13d4053ac2b.svg" alt="" /></div></div>
+          <div class="sl-layer sl-btn-socket"><img src="${LOADER_ASSET_BASE}/2d3a31042267ce32.svg" alt="" /></div>
+          <div class="sl-layer sl-pwr-btn"><div class="sl-bleed"><img src="${LOADER_ASSET_BASE}/0eda89e0a0163335.svg" alt="" /></div></div>
+          <div class="sl-vent sl-vent-1"></div>
+          <div class="sl-vent sl-vent-2"></div>
+          <div class="sl-vent sl-vent-3"></div>
+          <div class="sl-layer sl-mic-nub"><div class="sl-bleed"><img src="${LOADER_ASSET_BASE}/006b6cfd433602a1.svg" alt="" /></div></div>
+        </div>
+      </div>
+      <div class="sl-copy">
+        <h2 class="sl-title">${escapeHtml(title)}</h2>
+        <p class="sl-subtitle">${escapeHtml(subtitle)}</p>
+      </div>
+      <div class="sl-track" aria-hidden="true"><div class="sl-shimmer"></div></div>
+      <div class="sl-steps">${stepsHtml}</div>
+    </div>
+  `;
+}

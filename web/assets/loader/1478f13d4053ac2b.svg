@@ -1,0 +1,17 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="22.8623" height="36.4759" viewBox="0 0 22.8623 36.4759" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path id="Earpiece Pearl-Titanium Shell" d="M4.46436 0.191519L13.5933 1.78989C19.0386 2.74891 22.7222 7.70387 22.7222 13.6178V24.3269C22.7222 30.0811 18.7183 34.7163 13.1128 35.3557L4.46436 36.3147C2.06201 36.5545 0.140137 34.7163 0.140137 32.3188V4.34729C0.140137 1.78989 2.06201 -0.208074 4.46436 0.191519Z" fill="url(#paint0_linear_0_10)" stroke-width="0.280273" stroke="url(#paint1_linear_0_10)"/>
+<defs>
+<linearGradient id="paint0_linear_0_10" x1="7.98556" y1="-6.08569" x2="21.1533" y2="25.7895" gradientUnits="userSpaceOnUse">
+<stop stop-color="#E2E8F0"/>
+<stop offset="0.22" stop-color="#94A3B8"/>
+<stop offset="0.62" stop-color="#475569"/>
+<stop offset="0.9" stop-color="#1E293B"/>
+<stop offset="1" stop-color="#334155"/>
+</linearGradient>
+<linearGradient id="paint1_linear_0_10" x1="11.4312" y1="0.140452" x2="11.4312" y2="36.3358" gradientUnits="userSpaceOnUse">
+<stop stop-color="white" stop-opacity="0.72"/>
+<stop offset="0.5" stop-color="white" stop-opacity="0.18"/>
+<stop offset="1" stop-color="white" stop-opacity="0.06"/>
+</linearGradient>
+</defs>
+</svg>

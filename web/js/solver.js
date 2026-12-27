@@ -21,6 +21,7 @@ import {
   openBossPlaybookModal,
   openShareSquadModal,
   renderRailLoadoutHtml,
+  renderSolverLoaderHtml,
   renderUnitTile,
 } from "./solver_render.js";
 
@@ -342,22 +343,10 @@ export function initSolverView(container, store) {
       return;
     }
 
-    if (solverError) {
-      container.innerHTML = `
-        <div class="v6-card state-card">
-          <h2 class="state-title">Solver Error</h2>
-          <p class="state-desc">${escapeHtml(solverError)}</p>
-          <button type="button" class="btn-primary" id="btn-solver-retry">Retry Solve</button>
-        </div>
-      `;
+    if (solverError && !resolveEvent(routeEventId)) {
+      container.innerHTML = `<div class="v6-card state-card"><h2 class="state-title">Solver Error</h2><p class="state-desc">${escapeHtml(solverError)}</p><button type="button" class="btn-primary" id="btn-solver-retry">Retry Solve</button></div>`;
       container.querySelector("#btn-solver-retry")?.addEventListener("click", () => {
-        abortInFlightSolve();
-        lastPythonKey = null;
-        pythonBackendAvailable = true;
-        pythonSolveResult = null;
-        manualSquad = null;
-        solverError = null;
-        isComputing = false;
+        abortInFlightSolve(); lastPythonKey = null; pythonBackendAvailable = true; pythonSolveResult = null; manualSquad = null; solverError = null; isComputing = false;
         render(selectedEventId ?? routeEventId);
       });
       return;
@@ -553,6 +542,16 @@ export function initSolverView(container, store) {
       </header>
     `;
 
+    if (solverError) {
+      container.innerHTML = `<div class="solver-shell">${buildSubheaderHtml()}<div class="solver-body"><div class="v6-card state-card"><h2 class="state-title">Solver Error</h2><p class="state-desc">${escapeHtml(solverError)}</p><button type="button" class="btn-primary" id="btn-solver-retry">Retry Solve</button></div></div></div>`;
+      bindControls(event, []);
+      container.querySelector("#btn-solver-retry")?.addEventListener("click", () => {
+        abortInFlightSolve(); lastPythonKey = null; pythonBackendAvailable = true; pythonSolveResult = null; manualSquad = null; solverError = null; isComputing = false;
+        render(selectedEventId ?? routeEventId);
+      });
+      return;
+    }
+
     const currentExcludedKey = [...store.box.excludedIds].sort((a, b) => a - b).join(",");
     if (currentExcludedKey !== lastExcludedKey) {
       lastExcludedKey = currentExcludedKey;
@@ -570,23 +569,7 @@ export function initSolverView(container, store) {
     }
 
     if (isComputing) {
-      const loadingTitle = isWarmingUp
-        ? "Warming up solver cache…"
-        : "Solving with Python DokkanConstraintSolver…";
-      const loadingDesc = isWarmingUp
-        ? "First request after server wake-up. Caching DokkanDB card data — solving starts automatically once ready."
-        : "Evaluating leader coverage, passive mechanics, Slot 1 lethal survival, and link synergy.";
-      container.innerHTML = `
-        <div class="solver-shell">
-          ${buildSubheaderHtml()}
-          <div class="solver-body">
-            <div class="v6-card state-card">
-              <h2 class="state-title">${escapeHtml(loadingTitle)}</h2>
-              <p class="state-desc">${escapeHtml(loadingDesc)}</p>
-            </div>
-          </div>
-        </div>
-      `;
+      container.innerHTML = `<div class="solver-shell">${buildSubheaderHtml()}<div class="solver-body">${renderSolverLoaderHtml({ isWarmingUp })}</div></div>`;
       bindControls(event, []);
       return;
     }
@@ -876,6 +859,7 @@ export function initSolverView(container, store) {
       if (evSelect instanceof HTMLSelectElement) {
         abortInFlightSolve();
         isComputing = false;
+        solverError = null;
         selectedEventId = evSelect.value;
         selectedStageId = null;
         selectedDiffStageId = null;
@@ -892,6 +876,7 @@ export function initSolverView(container, store) {
       if (stageSelect instanceof HTMLSelectElement) {
         abortInFlightSolve();
         isComputing = false;
+        solverError = null;
         selectedStageId = stageSelect.value;
         selectedDiffStageId = null;
         activeBundleId = null;
@@ -907,6 +892,7 @@ export function initSolverView(container, store) {
       if (diffSelect instanceof HTMLSelectElement) {
         abortInFlightSolve();
         isComputing = false;
+        solverError = null;
         selectedDiffStageId = diffSelect.value;
         const opt = diffSelect.selectedOptions[0];
         selectedDifficulty = Number(opt?.dataset?.diff ?? 5) || 5;
@@ -925,6 +911,7 @@ export function initSolverView(container, store) {
         if (pool === "lazy" || pool === "bis" || pool === "box") {
           abortInFlightSolve();
           isComputing = false;
+          solverError = null;
           activePool = pool;
           manualSquad = null;
           render(selectedEventId);

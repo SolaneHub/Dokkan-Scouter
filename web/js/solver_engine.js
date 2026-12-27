@@ -11,7 +11,7 @@ export const POOLS = [
 
 export const MAX_RANKED_CANDIDATES = 60;
 export const MAX_SLOT1_CANDIDATES = 24;
-export const SOLVE_TIMEOUT_MS = 15_000;
+export const SOLVE_TIMEOUT_MS = 30_000;
 export const HIPO_OPTIONS = [55, 69, 79, 90, 100];
 
 /** @param {number} current */

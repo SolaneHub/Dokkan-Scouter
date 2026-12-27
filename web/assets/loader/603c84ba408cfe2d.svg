@@ -1,0 +1,21 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="53.7325" height="41.2403" viewBox="0 0 53.7325 41.2403" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Visor Glass 3D Extrusion" filter="url(#filter0_d_0_22)">
+<path d="M2.13974 15.3644C1.49839 11.3213 4.0638 7.27819 8.39293 5.98439L44.1483 1.13267C46.8741 0.728359 49.2792 2.74991 49.4395 5.49922L50.0808 27.332C50.2412 30.243 47.9964 32.8306 45.1104 33.3158L20.5786 36.5503C17.2115 37.0354 13.8444 35.4182 11.76 32.6689L3.74313 21.8334C2.62076 20.2161 2.38025 17.6285 2.13974 15.3644Z" fill="url(#paint0_linear_0_22)" stroke-width="0.240234" stroke="#FB923C" stroke-opacity="0.55"/>
+</g>
+<defs>
+<filter id="filter0_d_0_22" x="7.45058e-09" y="5.21541e-08" width="53.7325" height="41.2403" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+<feOffset dx="0.800781" dy="1.76172"/>
+<feGaussianBlur stdDeviation="1.36133"/>
+<feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.72 0"/>
+<feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_0_22"/>
+<feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow_0_22" result="shape"/>
+</filter>
+<linearGradient id="paint0_linear_0_22" x1="-4.10533" y1="1.3877" x2="27.0221" y2="30.6273" gradientUnits="userSpaceOnUse">
+<stop stop-color="#9A3412" stop-opacity="0.96"/>
+<stop offset="0.45" stop-color="#EA580C" stop-opacity="0.9"/>
+<stop offset="1" stop-color="#431407" stop-opacity="0.96"/>
+</linearGradient>
+</defs>
+</svg>
