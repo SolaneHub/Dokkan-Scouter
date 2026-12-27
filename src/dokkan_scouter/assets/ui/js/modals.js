@@ -113,6 +113,7 @@ function _renderCmdkList() {
         <kbd class="v6-cmdk-kbd">${_mdEsc(item.kbd)}</kbd>
       </button>`)
     .join('');
+  list.querySelector('.is-active')?.scrollIntoView?.({ block: 'nearest' });
 }
 
 function onCmdkInput(val) {

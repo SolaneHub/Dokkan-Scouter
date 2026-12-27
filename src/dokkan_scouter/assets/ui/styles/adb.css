@@ -338,8 +338,10 @@
   display: flex;
   flex-direction: column;
   padding: 8px;
-  max-block-size: 360px;
+  max-block-size: min(460px, 65dvh);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 8px;
   gap: 2px;
 }
 .v6-cmdk-item {
