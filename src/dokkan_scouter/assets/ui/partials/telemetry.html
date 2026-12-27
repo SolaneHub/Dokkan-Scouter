@@ -1,0 +1,106 @@
+<section id="view-telemetry" class="v6-view hidden" aria-labelledby="telemetry-title">
+  <header class="v6-topbar">
+    <div class="v6-topbar-text">
+      <h1 id="telemetry-title" class="v6-title">Telemetry &amp; Safety</h1>
+      <p class="v6-subtitle">Runtime diagnostics, engine readiness checks, and watchdog safety guards</p>
+    </div>
+    <div class="v6-topbar-actions">
+      <button type="button" class="btn-ghost" onclick="exportDiagnosticsBundle()">Export Bundle</button>
+      <button id="tel-selfcheck-btn" type="button" class="btn-primary" onclick="runTelemetrySelfCheck()">Run Self-Check</button>
+    </div>
+  </header>
+
+  <div class="v6-body">
+    <div id="tel-err" class="inline-err hidden" role="alert"></div>
+
+    <div class="v6-telemetry-grid">
+      <section class="v6-card v6-runs-card" aria-labelledby="tel-diag-caption">
+        <div class="v6-card-head">
+          <h2 id="tel-diag-caption" class="v6-section-label">Diagnostics</h2>
+          <span id="tel-checked-at" class="v6-mono-muted">Not checked yet</span>
+        </div>
+
+        <div tabindex="0" role="region" aria-labelledby="tel-diag-caption" class="v6-table-wrap">
+          <table class="v6-table" style="--label-1:'Subsystem';--label-2:'Version / Detail';--label-3:'Status';">
+            <thead>
+              <tr>
+                <th scope="col">Subsystem</th>
+                <th scope="col">Version / Detail</th>
+                <th scope="col" class="v6-col-end">Status</th>
+              </tr>
+            </thead>
+            <tbody id="tel-diag-tbody">
+              <tr>
+                <th scope="row" class="v6-th-row">ADB Persistent Shell</th>
+                <td class="v6-mono-cell" id="diag-det-adb">Pending check</td>
+                <td class="v6-col-end"><span id="diag-pill-adb" class="status-pill">PENDING</span></td>
+              </tr>
+              <tr>
+                <th scope="row" class="v6-th-row">scrcpy Video Stream</th>
+                <td class="v6-mono-cell" id="diag-det-scrcpy">Pending check</td>
+                <td class="v6-col-end"><span id="diag-pill-scrcpy" class="status-pill">PENDING</span></td>
+              </tr>
+              <tr>
+                <th scope="row" class="v6-th-row">OpenCV Template Cache</th>
+                <td class="v6-mono-cell" id="diag-det-opencv">Pending check</td>
+                <td class="v6-col-end"><span id="diag-pill-opencv" class="status-pill">PENDING</span></td>
+              </tr>
+              <tr>
+                <th scope="row" class="v6-th-row">RapidOCR ONNX Engine</th>
+                <td class="v6-mono-cell" id="diag-det-ocr">Pending check</td>
+                <td class="v6-col-end"><span id="diag-pill-ocr" class="status-pill">PENDING</span></td>
+              </tr>
+              <tr>
+                <th scope="row" class="v6-th-row">Hardware Acceleration</th>
+                <td class="v6-mono-cell" id="diag-det-hw">Pending check</td>
+                <td class="v6-col-end"><span id="diag-pill-hw" class="status-pill">PENDING</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div id="tel-export-msg" class="v6-table-foot-msg" aria-live="polite"></div>
+      </section>
+
+      <aside class="v6-card v6-policy-panel" aria-labelledby="tel-safety-head">
+        <div class="v6-policy-head">
+          <h2 id="tel-safety-head" class="v6-section-label">Watchdog &amp; Safety</h2>
+        </div>
+
+        <div class="v6-policy-group">
+          <div class="v6-policy-row">
+            <div class="v6-policy-copy">
+              <label for="tel-stone-guard" class="v6-policy-title">Stone Guard (0 DS)</label>
+              <span class="v6-policy-sub">Hard block Dragon Stone refills</span>
+            </div>
+            <div class="v6-policy-ctrl">
+              <span class="v6-lock-badge">0 DS</span>
+              <input id="tel-stone-guard" class="v6-switch" type="checkbox" switch checked onchange="saveTelemetrySafetyConfig()" />
+            </div>
+          </div>
+
+          <div class="v6-policy-field">
+            <label for="tel-max-runs" class="v6-policy-title">Max Runs Cap</label>
+            <input id="tel-max-runs" class="v6-input v6-mono-input" type="number" min="0" max="9999" value="0" placeholder="0 = Unlimited" onchange="saveTelemetrySafetyConfig()" />
+            <span class="v6-policy-sub">0 disables the global run limit</span>
+          </div>
+
+          <div class="v6-policy-field">
+            <label for="tel-watchdog-s" class="v6-policy-title">Watchdog Timeout (s)</label>
+            <input id="tel-watchdog-s" class="v6-input v6-mono-input" type="number" min="0" max="3600" value="180" placeholder="180" onchange="saveTelemetrySafetyConfig()" />
+            <span class="v6-policy-sub">Halt task if screen state stalls</span>
+          </div>
+
+          <div class="v6-policy-row">
+            <div class="v6-policy-copy">
+              <label for="tel-autopause" class="v6-policy-title">Auto-pause on Disconnect</label>
+              <span class="v6-policy-sub">Pause active run if ADB drops</span>
+            </div>
+            <input id="tel-autopause" class="v6-switch" type="checkbox" switch checked onchange="saveTelemetryLocalPolicy()" />
+          </div>
+        </div>
+
+        <div id="tel-safety-msg" class="v6-side-msg" aria-live="polite"></div>
+      </aside>
+    </div>
+  </div>
+</section>

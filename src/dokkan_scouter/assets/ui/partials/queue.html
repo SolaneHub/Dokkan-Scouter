@@ -1,0 +1,88 @@
+<section id="view-queue" class="v6-view hidden" aria-labelledby="q-title">
+  <header class="v6-topbar">
+    <div class="v6-topbar-text">
+      <h1 id="q-title" class="v6-title">Queue Pipeline</h1>
+      <p class="v6-subtitle">Order sequential automation jobs and enforce stamina &amp; safety policies</p>
+    </div>
+    <div class="v6-topbar-actions">
+      <button type="button" class="btn-ghost" onclick="openSavePresetModal()">Save Preset</button>
+      <button id="q-run-btn" type="button" class="btn-primary" onclick="runQueuePipeline()">Run Queue</button>
+    </div>
+  </header>
+
+  <div class="v6-body">
+    <div id="q-err" class="inline-err hidden" role="alert"></div>
+    <p id="q-reorder-status" role="status" class="visually-hidden"></p>
+
+    <div class="v6-queue-grid">
+      <section class="v6-card v6-queue-panel" aria-labelledby="q-order-head">
+        <div class="v6-card-head">
+          <div class="v6-card-head-left">
+            <h2 id="q-order-head" class="v6-section-label">Queue Order</h2>
+            <span id="q-job-count" class="v6-mono-muted">0 jobs</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button id="q-clear-btn" type="button" class="btn-ghost v6-btn-sm" onclick="clearQueuePipeline()" disabled>Clear</button>
+            <button type="button" class="btn-ghost v6-btn-sm" onclick="openNewJobModal()">+ Add Job</button>
+          </div>
+        </div>
+
+        <div id="q-list" class="v6-queue-list" role="list" aria-label="Queued automation jobs">
+          <div class="v6-queue-empty">
+            <p class="v6-empty-title">Queue is empty</p>
+            <p class="v6-empty-sub">Add an EZA climb, stage farm, or box scan job to build your pipeline.</p>
+            <button type="button" class="btn-primary" onclick="openNewJobModal()">+ Add Job</button>
+          </div>
+        </div>
+      </section>
+
+      <aside class="v6-card v6-policy-panel" aria-labelledby="q-policy-head">
+        <div class="v6-policy-head">
+          <h2 id="q-policy-head" class="v6-section-label">Refill Policy</h2>
+        </div>
+
+        <div class="v6-policy-group">
+          <div class="v6-policy-row">
+            <div class="v6-policy-copy">
+              <label for="pol-stone-guard" class="v6-policy-title">Stone Guard (0 DS)</label>
+              <span class="v6-policy-sub">Hard lock prevents Dragon Stone refills</span>
+            </div>
+            <div class="v6-policy-ctrl">
+              <span class="v6-lock-badge">LOCKED</span>
+              <input id="pol-stone-guard" class="v6-switch" type="checkbox" switch checked disabled aria-readonly="true" />
+            </div>
+          </div>
+
+          <div class="v6-policy-field">
+            <label for="pol-refill-mode" class="v6-policy-title">Stamina Refill</label>
+            <select id="pol-refill-mode" class="v6-select" onchange="saveQueueSafetyPolicy()">
+              <option value="meat_only">Aged Meat Only</option>
+              <option value="no_refill">No Refill</option>
+            </select>
+          </div>
+
+          <div class="v6-policy-row">
+            <div class="v6-policy-copy">
+              <label for="pol-stop-box-full" class="v6-policy-title">Stop on Box Full</label>
+              <span class="v6-policy-sub">Halt queue if character box limit is reached</span>
+            </div>
+            <input id="pol-stop-box-full" class="v6-switch" type="checkbox" switch checked onchange="saveQueueLocalPolicy()" />
+          </div>
+
+          <div class="v6-policy-row">
+            <div class="v6-policy-copy">
+              <label for="pol-auto-advance" class="v6-policy-title">Auto-Advance Queue</label>
+              <span class="v6-policy-sub">Proceed to the next job on clean completion</span>
+            </div>
+            <input id="pol-auto-advance" class="v6-switch" type="checkbox" switch checked onchange="saveQueueLocalPolicy()" />
+          </div>
+        </div>
+
+        <div id="q-presets-wrap" class="v6-presets-wrap hidden">
+          <div class="v6-section-label">Saved Presets</div>
+          <div id="q-presets-list" class="v6-presets-list"></div>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>

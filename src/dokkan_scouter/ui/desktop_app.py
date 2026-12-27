@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
+import importlib
 import os
+import sys
 from typing import TYPE_CHECKING, Any
 
 import webview
@@ -16,9 +19,40 @@ if TYPE_CHECKING:
 _INCLUDE_RE_PATTERN = "<!-- @include "
 
 
-def _resolve_scouter_html_path() -> str:
+def _resolve_ui_dir() -> str:
     pkg_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    return os.path.join(pkg_dir, "assets", "ui", "scouter.html")
+    return os.path.join(pkg_dir, "assets", "ui")
+
+
+def _resolve_scouter_html_path() -> str:
+    return os.path.join(_resolve_ui_dir(), "scouter.html")
+
+
+def _resolve_app_icon_path() -> str | None:
+    ui_dir = _resolve_ui_dir()
+    name = "dokkan-scouter-icon.ico" if sys.platform == "win32" else "dokkan-scouter-icon.png"
+    candidate = os.path.join(ui_dir, name)
+    return candidate if os.path.isfile(candidate) else None
+
+
+def _apply_macos_app_identity(icon_path: str) -> None:
+    """Sets the macOS Dock icon and process/menu-bar name when running via PyWebView/AppKit."""
+    if sys.platform != "darwin":
+        return
+    with contextlib.suppress(Exception):
+        foundation: Any = importlib.import_module("Foundation")
+        bundle = foundation.NSBundle.mainBundle()
+        if bundle is not None:
+            info = bundle.localizedInfoDictionary() or bundle.infoDictionary()
+            if info is not None:
+                info["CFBundleName"] = "Dokkan Scouter"
+                info["CFBundleDisplayName"] = "Dokkan Scouter"
+        foundation.NSProcessInfo.processInfo().setProcessName_("Dokkan Scouter")
+    with contextlib.suppress(Exception):
+        appkit: Any = importlib.import_module("AppKit")
+        ns_image = appkit.NSImage.alloc().initWithContentsOfFile_(icon_path)
+        if ns_image is not None:
+            appkit.NSApplication.sharedApplication().setApplicationIconImage_(ns_image)
 
 
 def load_scouter_html() -> str:
@@ -50,12 +84,21 @@ def launch_desktop_app(engine: BotEngineProtocol) -> None:
 
     api = DesktopScouterApi(engine)
     wv: Any = webview
-    wv.create_window(
+    window = wv.create_window(
         "Dokkan-Scouter",
         html=html_content,
         js_api=api,
-        width=1220,
-        height=800,
-        min_size=(960, 640),
+        width=1440,
+        height=900,
+        min_size=(1024, 680),
+        frameless=True,
+        easy_drag=False,
+        background_color="#08090a",
     )
-    wv.start()
+    api.attach_window(window)
+    icon_path = _resolve_app_icon_path()
+    if icon_path is not None:
+        _apply_macos_app_identity(icon_path)
+        wv.start(icon=icon_path)
+    else:
+        wv.start()

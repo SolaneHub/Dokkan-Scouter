@@ -1,0 +1,98 @@
+<section id="view-overview" class="v6-view" aria-labelledby="ov-title">
+  <header class="v6-topbar">
+    <div class="v6-topbar-text">
+      <h1 id="ov-title" class="v6-title">Command Overview</h1>
+      <p class="v6-subtitle">Live ADB readiness, quick automation profiles, and recent run telemetry</p>
+    </div>
+    <div class="v6-topbar-actions">
+      <button type="button" class="btn-ghost" onclick="openWirelessPairingModal()">Pair Device</button>
+      <button type="button" class="btn-primary" onclick="openNewJobModal()">+ New Job</button>
+    </div>
+  </header>
+
+  <div class="v6-body">
+    <div id="ov-err" class="inline-err hidden" role="alert"></div>
+
+    <div class="v6-kpi-strip" role="region" aria-label="Session KPIs">
+      <article class="v6-kpi-card">
+        <span class="v6-kpi-label">Runs Today</span>
+        <strong id="ov-kpi-runs" class="v6-kpi-value">0</strong>
+        <span id="ov-kpi-runs-sub" class="v6-kpi-sub">No runs yet</span>
+      </article>
+      <article class="v6-kpi-card">
+        <span class="v6-kpi-label">Success Rate</span>
+        <strong id="ov-kpi-rate" class="v6-kpi-value">—</strong>
+        <span id="ov-kpi-rate-sub" class="v6-kpi-sub">Awaiting telemetry</span>
+      </article>
+      <article class="v6-kpi-card">
+        <span class="v6-kpi-label">Stamina Spent</span>
+        <strong id="ov-kpi-sta" class="v6-kpi-value">0 STA</strong>
+        <span id="ov-kpi-sta-sub" class="v6-kpi-sub ok">Stone Guard · 0 DS</span>
+      </article>
+      <article class="v6-kpi-card">
+        <span class="v6-kpi-label">ADB Latency</span>
+        <strong id="ov-kpi-lat" class="v6-kpi-value">—</strong>
+        <span id="ov-kpi-lat-sub" class="v6-kpi-sub">Persistent shell</span>
+      </article>
+    </div>
+
+    <section aria-labelledby="ov-profiles-head">
+      <div class="v6-section-head">
+        <h2 id="ov-profiles-head" class="v6-section-label">Quick Profiles</h2>
+      </div>
+      <div class="v6-profiles-row">
+        <button type="button" class="v6-profile-card" onclick="openNewJobModal('eza_999')">
+          <span class="v6-profile-top">
+            <span class="v6-profile-dot" style="--dot-color:#f97316" aria-hidden="true"></span>
+            <span class="v6-profile-title">EZA 999 Climb</span>
+            <span class="v6-profile-tag">0 STA</span>
+          </span>
+          <span class="v6-profile-sub">Infinite Zeni &amp; Platinum Hercule Statues</span>
+        </button>
+
+        <button type="button" class="v6-profile-card" onclick="openNewJobModal('stage_link')">
+          <span class="v6-profile-top">
+            <span class="v6-profile-dot" style="--dot-color:#60a5fa" aria-hidden="true"></span>
+            <span class="v6-profile-title">Stage / Link Farm</span>
+            <span class="v6-profile-tag">STA</span>
+          </span>
+          <span class="v6-profile-sub">Quest links, medal loops &amp; event stages with boost</span>
+        </button>
+
+        <button type="button" class="v6-profile-card" onclick="openNewJobModal('box_scan')">
+          <span class="v6-profile-top">
+            <span class="v6-profile-dot" style="--dot-color:#a78bfa" aria-hidden="true"></span>
+            <span class="v6-profile-title">Box OCR Scan</span>
+            <span class="v6-profile-tag">0 STA</span>
+          </span>
+          <span class="v6-profile-sub">Grid scroll, RapidOCR &amp; rainbow sync</span>
+        </button>
+      </div>
+    </section>
+
+    <section class="v6-card v6-runs-card" aria-labelledby="ov-recent-caption">
+      <div class="v6-card-head">
+        <h2 id="ov-recent-caption" class="v6-section-label">Recent Runs</h2>
+        <span id="ov-runs-count" class="v6-mono-muted">0 entries</span>
+      </div>
+      <div tabindex="0" role="region" aria-labelledby="ov-recent-caption" class="v6-table-wrap">
+        <table class="v6-table" style="--label-1:'Job';--label-2:'Mode';--label-3:'Runs / Level';--label-4:'Duration';--label-5:'Status';">
+          <thead>
+            <tr>
+              <th scope="col">Job</th>
+              <th scope="col">Mode</th>
+              <th scope="col">Runs / Level</th>
+              <th scope="col">Duration</th>
+              <th scope="col" class="v6-col-end">Status</th>
+            </tr>
+          </thead>
+          <tbody id="ov-runs-tbody">
+            <tr class="v6-empty-row">
+              <td colspan="5" class="v6-table-empty">No runs recorded yet</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</section>

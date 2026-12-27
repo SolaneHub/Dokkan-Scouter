@@ -114,6 +114,15 @@ def build(onefile: bool = False) -> None:
     else:
         cmd.append("--onedir")
 
+    icon_name = (
+        "dokkan-scouter-icon.ico"
+        if sys.platform == "win32"
+        else ("dokkan-scouter-icon.icns" if sys.platform == "darwin" else "dokkan-scouter-icon.png")
+    )
+    icon_path = os.path.join(pkg_assets_dir, "ui", icon_name)
+    if os.path.isfile(icon_path):
+        cmd.extend(["--icon", icon_path])
+
     cmd.append(main_py)
 
     print("\nExecuting PyInstaller command...")

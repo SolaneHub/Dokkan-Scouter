@@ -22,15 +22,38 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
+_ELEM_CODES: dict[int, tuple[str, str]] = {
+    0: ("AGL", "#38bdf8"),
+    1: ("TEQ", "#22c55e"),
+    2: ("INT", "#a855f7"),
+    3: ("STR", "#ef4444"),
+    4: ("PHY", "#f59e0b"),
+}
+
+
 def fmt_m(val: float | None) -> str:
-    """Format large Dokkan stat/damage numbers concisely (e.g. ~1.25M, ~450k)."""
+    """Format large Dokkan stat/damage numbers concisely (e.g. 1.50B, ~1.25M, ~450k)."""
     if not val or val <= 0:
         return "-"
+    if val >= 1_000_000_000:
+        return f"~{val / 1_000_000_000:.2f}B"
     if val >= 1_000_000:
         return f"~{val / 1_000_000:.2f}M"
     if val >= 1_000:
         return f"~{int(val) // 1000}k"
     return str(int(val))
+
+
+def _fmt_hp(hp_val: int) -> str:
+    if hp_val <= 0:
+        return "-"
+    if hp_val >= 1_000_000_000:
+        b = hp_val / 1_000_000_000
+        return f"{b:.2f}".rstrip("0").rstrip(".") + "B"
+    if hp_val >= 1_000_000:
+        m = hp_val / 1_000_000
+        return f"{m:.2f}".rstrip("0").rstrip(".") + "M"
+    return fmt_m(hp_val)
 
 
 def _phase_gimmicks(phase: Any) -> list[dict[str, str]]:
@@ -68,20 +91,29 @@ def build_phase_telemetry(stage_obj: Any) -> list[dict[str, Any]]:
     for idx, p in enumerate(phases, 1):
         p_idx = int(getattr(p, "phase_index", idx) or idx)
         bosses = list(getattr(p, "bosses", None) or [])
-        b_name = (
-            str(getattr(bosses[0], "name", "") or "Boss")
-            if bosses
-            else str(getattr(p, "boss_name", "") or "Boss")
-        )
+        if bosses:
+            first_name = str(getattr(bosses[0], "name", "") or "Boss")
+            if len(bosses) > 1:
+                all_same = all(str(getattr(b, "name", "") or "") == first_name for b in bosses)
+                b_name = (
+                    f"{first_name} ×{len(bosses)}"
+                    if all_same
+                    else f"{first_name} (+{len(bosses) - 1})"
+                )
+            else:
+                b_name = first_name
+        else:
+            b_name = str(getattr(p, "boss_name", "") or "Boss")
         hp_val = int(getattr(p, "hp", 0) or 0)
         atk_val = int(getattr(p, "atk", 0) or 0)
         sa_val = int(getattr(p, "estimated_sa_damage", 0) or 0)
         peak_sa = int(getattr(p, "peak_sa_damage", 0) or 0)
-        sa_disp = (
-            f"{fmt_m(sa_val)} → {fmt_m(peak_sa)}"
-            if peak_sa > sa_val > 0
-            else fmt_m(peak_sa or sa_val)
-        )
+        sa_top = peak_sa or sa_val
+        sa_range = f"{fmt_m(sa_val)} → {fmt_m(peak_sa)}" if peak_sa > sa_val > 0 else fmt_m(sa_top)
+        raw_elem = getattr(p, "element", None)
+        elem_code, elem_color = ("", "#94a3b8")
+        if raw_elem is not None and int(raw_elem) >= 0:
+            elem_code, elem_color = _ELEM_CODES.get(int(raw_elem) % 10, ("", "#94a3b8"))
         out.append(
             {
                 "phase": f"F{p_idx}",
@@ -89,9 +121,12 @@ def build_phase_telemetry(stage_obj: Any) -> list[dict[str, Any]]:
                 "round_index": int(getattr(p, "round_index", idx) or idx),
                 "is_new_battle": bool(getattr(p, "is_new_battle", False)),
                 "boss_name": b_name,
-                "hp": f"{hp_val // 1_000_000}M" if hp_val >= 1_000_000 else fmt_m(hp_val),
+                "element": elem_code,
+                "element_color": elem_color,
+                "hp": _fmt_hp(hp_val),
                 "atk": fmt_m(atk_val),
-                "sa": sa_disp,
+                "sa": fmt_m(sa_top),
+                "sa_range": sa_range,
                 "actions": int(getattr(p, "actions_per_turn", 0) or 0),
                 "gimmicks": _phase_gimmicks(p),
                 "is_multi_enemy": bool(getattr(p, "is_multi_enemy", False)),
@@ -440,26 +475,40 @@ def build_loadout(all_team: list[Any], stage_obj: Any) -> dict[str, Any]:
         getattr(stage_obj, "allow_support_memory", True) if stage_obj is not None else True
     )
     items_raw = get_recommended_support_items(boss_stage=stage_obj)
-    items = [
-        {
-            "name": str(it.get("name", "")),
-            "effect": str(it.get("effect", "")),
-            "timing": str(it.get("tactical_timing", "")),
-        }
-        for it in items_raw[:4]
-    ]
+    items: list[dict[str, Any]] = []
+    for it in items_raw[:4]:
+        item_id = int(it.get("id") or 0)
+        items.append(
+            {
+                "id": item_id,
+                "name": str(it.get("name", "")),
+                "effect": str(it.get("effect", "")),
+                "timing": str(it.get("tactical_timing", "")),
+                "image_url": (
+                    f"https://cdn.dokkan.fyi/assets/en/item/support/thumb/thumb_support_item_{item_id:05d}.png"
+                    if item_id > 0
+                    else ""
+                ),
+            }
+        )
     mem_raw = (
         get_recommended_support_memory(all_team, boss_stage=stage_obj) if mem_allowed else None
     )
-    support_memory = (
-        {
+    if isinstance(mem_raw, dict):
+        mem_id = int(mem_raw.get("id") or 0)
+        support_memory: dict[str, Any] | None = {
+            "id": mem_id,
             "name": str(mem_raw.get("name", "")),
             "duration": str(mem_raw.get("duration", "")),
             "effect": str(mem_raw.get("effect", "")),
+            "image_url": (
+                f"https://cdn.dokkan.fyi/assets/en/item/support_memory/thumb/support_memory_thumb_{mem_id}.png"
+                if mem_id > 0
+                else ""
+            ),
         }
-        if isinstance(mem_raw, dict)
-        else None
-    )
+    else:
+        support_memory = None
     return {
         "items_allowed": max_slots > 0,
         "max_item_slots": max_slots,

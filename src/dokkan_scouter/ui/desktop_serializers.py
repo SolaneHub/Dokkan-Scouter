@@ -96,8 +96,17 @@ def resolve_art_urls(card_id: int) -> tuple[str, str]:
     if card_id <= 0:
         return ("", "")
     art_id = str(card_id)[:-1] + "0"
-    base = f"https://dokkaninfo.com/assets/global/en/character/card/{art_id}/card_{art_id}"
+    base = f"https://api.dokkandb.com/assets/character/card/{art_id}_folder/card_{art_id}"
     return (f"{base}_character.png", f"{base}_bg.png")
+
+
+def resolve_card_fx_urls(card_id: int) -> tuple[str, str]:
+    """Returns official DokkanDB card effect FX and wide cut-in banner URLs."""
+    if card_id <= 0:
+        return ("", "")
+    art_id = str(card_id)[:-1] + "0"
+    base = f"https://api.dokkandb.com/assets/character/card/{art_id}_folder/card_{art_id}"
+    return (f"{base}_effect.png", f"{base}_cutin.png")
 
 
 def extract_kit_tags(card: Any) -> list[str]:
@@ -165,7 +174,7 @@ def check_threat_coverage(threats: list[str], cards: list[Any]) -> list[str]:
     ]
 
 
-def serialize_card(card: Any) -> dict[str, Any]:
+def serialize_card(card: Any, *, potential_override: int | None = None) -> dict[str, Any]:
     """Serializes a DokkanCard-like object into the desktop UI JSON payload."""
     cid = int(getattr(card, "card_id", getattr(card, "id", 0)) or 0)
     name = str(getattr(card, "name", "Unknown") or "Unknown").replace("\n", " ").strip()
@@ -179,6 +188,13 @@ def serialize_card(card: Any) -> dict[str, Any]:
         getattr(card, "passive_skill", "") or getattr(card, "passive_desc", "") or "-"
     ).strip()
     art_url, bg_url = resolve_art_urls(cid)
+    effect_url, cutin_url = resolve_card_fx_urls(cid)
+    if potential_override is not None:
+        raw_pot = int(potential_override)
+    else:
+        raw_pot = int(getattr(card, "potential_percent", 0) or 0)
+    is_rbw = bool(getattr(card, "is_rainbow", False) or raw_pot >= 100)
+    pot = 100 if is_rbw else max(raw_pot, 55)
     return {
         "card_id": cid,
         "name": name,
@@ -188,6 +204,8 @@ def serialize_card(card: Any) -> dict[str, Any]:
         "rarity": card_rarity_label(card),
         "is_eza": bool(getattr(card, "is_eza", False) or getattr(card, "has_eza", False)),
         "is_seza": bool(getattr(card, "is_seza", False)),
+        "is_rainbow": is_rbw,
+        "potential_percent": pot,
         "leader_skill": leader_desc,
         "passive_summary": passive_desc,
         "links": links,
@@ -197,6 +215,8 @@ def serialize_card(card: Any) -> dict[str, Any]:
         "thumb_url": resolve_thumb_src(cid),
         "art_url": art_url,
         "bg_url": bg_url,
+        "effect_url": effect_url,
+        "cutin_url": cutin_url,
     }
 
 
@@ -205,9 +225,9 @@ def serialize_excluded(
     card_meta_cache: dict[int, tuple[str, str, str, str]],
     card_name_cache: dict[int, tuple[str, str]],
 ) -> list[dict[str, Any]]:
-    """Serializes excluded/missing card IDs using cached card metadata."""
+    """Serializes excluded/missing card IDs using cached card metadata (newest first)."""
     out: list[dict[str, Any]] = []
-    for cid in sorted(excluded_ids):
+    for cid in sorted(excluded_ids, reverse=True):
         meta = card_meta_cache.get(cid)
         cached = card_name_cache.get(cid)
         name = meta[0] if meta else (cached[0] if cached else f"Card #{cid}")
@@ -349,9 +369,12 @@ def pack_team_slot(
     stage: Any,
     all_team_cards: list[Any],
     roster_7: list[Any],
+    *,
+    potential_override: int | None = None,
+    stats_client: Any | None = None,
 ) -> dict[str, Any]:
     """Serializes a solved team slot with leader/friend badges, rich tags, and unit eval."""
-    data = serialize_card(card)
+    data = serialize_card(card, potential_override=potential_override)
     is_friend = bool(getattr(card, "is_friend_leader", False))
     is_lead = (
         not is_friend
@@ -362,7 +385,9 @@ def pack_team_slot(
     data["is_friend"] = is_friend
     data["slot_badge"] = "Friend Lead" if is_friend else ("Leader" if is_lead else default_slot)
     data["kit_tags"] = extract_rich_kit_tags(card, all_team_cards)
-    data.update(build_unit_eval(card, rec.leader, eff_friend, stage, roster_7))
+    data.update(
+        build_unit_eval(card, rec.leader, eff_friend, stage, roster_7, stats_client=stats_client)
+    )
     return data
 
 

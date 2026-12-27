@@ -1,0 +1,79 @@
+<section id="view-live" class="v6-view hidden" aria-labelledby="live-title">
+  <header class="v6-topbar">
+    <div class="v6-topbar-text">
+      <h1 id="live-title" class="v6-title">Live Run Cockpit</h1>
+      <p class="v6-subtitle">Real-time execution telemetry, progress tracking, and structured event stream</p>
+    </div>
+    <div class="v6-topbar-actions">
+      <span id="live-status-pill" class="status-pill">IDLE</span>
+      <button id="live-pause-btn" type="button" class="btn-ghost" onclick="toggleLivePause()" disabled>Pause</button>
+      <button id="live-stop-btn" type="button" class="btn-danger" onclick="stopLiveRun()" disabled>Stop Run</button>
+    </div>
+  </header>
+
+  <div class="v6-body">
+    <div id="live-err" class="inline-err hidden" role="alert"></div>
+
+    <section class="v6-card v6-progress-card" aria-labelledby="live-job-name">
+      <div class="v6-progress-head">
+        <div class="v6-progress-title-wrap">
+          <h2 id="live-job-name" class="v6-progress-title">No Active Job</h2>
+          <span id="live-job-sub" class="v6-subtitle-sm">Start a job from Overview or Queue Pipeline</span>
+        </div>
+        <span id="live-progress-label" class="v6-progress-mono">Level 0 / —</span>
+      </div>
+
+      <div id="live-progress-bar" class="v6-progress-track" role="progressbar" aria-label="Run progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div id="live-progress-fill" class="v6-progress-fill" style="width:0%"></div>
+      </div>
+
+      <div class="v6-progress-meta">
+        <span id="live-meta-eta" class="v6-meta-item">ETA: —</span>
+        <span id="live-meta-zeni" class="v6-meta-item">Zeni/hr: —</span>
+        <span id="live-meta-streak" class="v6-meta-item">Win Streak: —</span>
+      </div>
+    </section>
+
+    <div class="v6-kpi-strip" role="region" aria-label="Live metrics">
+      <article class="v6-kpi-card">
+        <span class="v6-kpi-label">State</span>
+        <strong id="live-kpi-state" class="v6-kpi-value">IDLE</strong>
+        <span id="live-kpi-state-sub" class="v6-kpi-sub">Waiting to start</span>
+      </article>
+      <article class="v6-kpi-card">
+        <span class="v6-kpi-label">Completed</span>
+        <strong id="live-kpi-done" class="v6-kpi-value">0</strong>
+        <span id="live-kpi-done-sub" class="v6-kpi-sub">This session</span>
+      </article>
+      <article class="v6-kpi-card">
+        <span class="v6-kpi-label">Avg / Run</span>
+        <strong id="live-kpi-avg" class="v6-kpi-value">—</strong>
+        <span id="live-kpi-avg-sub" class="v6-kpi-sub">Rolling average</span>
+      </article>
+      <article class="v6-kpi-card">
+        <span class="v6-kpi-label">ADB RTT</span>
+        <strong id="live-kpi-rtt" class="v6-kpi-value">—</strong>
+        <span id="live-kpi-rtt-sub" class="v6-kpi-sub">Persistent shell</span>
+      </article>
+    </div>
+
+    <section class="v6-card v6-stream-card" aria-labelledby="live-stream-head">
+      <div class="v6-card-head">
+        <div class="v6-card-head-left">
+          <h2 id="live-stream-head" class="v6-section-label">Event Stream</h2>
+          <div class="v6-filter-pills" role="group" aria-label="Event log filters">
+            <button type="button" class="v6-filter-pill active" data-live-filter="all" onclick="setLiveLogFilter('all', this)">ALL</button>
+            <button type="button" class="v6-filter-pill" data-live-filter="info" onclick="setLiveLogFilter('info', this)">INFO</button>
+            <button type="button" class="v6-filter-pill" data-live-filter="ok" onclick="setLiveLogFilter('ok', this)">OK</button>
+            <button type="button" class="v6-filter-pill" data-live-filter="warn" onclick="setLiveLogFilter('warn', this)">WARN</button>
+          </div>
+        </div>
+        <label class="v6-autoscroll-toggle" for="live-autoscroll">
+          <span>Auto-scroll</span>
+          <input id="live-autoscroll" class="v6-switch v6-switch-sm" type="checkbox" switch checked onchange="toggleLiveAutoScroll(this.checked)" />
+        </label>
+      </div>
+      <div id="live-event-stream" class="v6-log-stream" role="log" aria-live="polite" aria-relevant="additions">Ready. No events streamed yet.</div>
+    </section>
+  </div>
+</section>
