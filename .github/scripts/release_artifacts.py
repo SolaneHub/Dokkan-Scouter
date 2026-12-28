@@ -15,8 +15,8 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 DEFAULT_CHECKSUM_FILES: tuple[Path, ...] = (
-    Path("dokkan-scouter-windows.zip"),
-    Path("dokkan-scouter-macos.zip"),
+    Path("Dokkan-Scouter.exe"),
+    Path("Dokkan-Scouter.dmg"),
 )
 DEFAULT_CHECKSUMS_OUTPUT = Path("SHA256SUMS.txt")
 DEFAULT_CHANGELOG_PATH = Path("CHANGELOG.md")

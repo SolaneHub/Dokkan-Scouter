@@ -132,13 +132,12 @@ ignore = [
 "tests/**" = ["S101", "S102", "S301", "S311", "SLF001", "INP001", "BLE001", "S110"]
 "tools/**" = ["S101", "INP001", "S103", "S311", "S605", "BLE001", "S110"]
 ".github/scripts/**" = ["S101", "INP001", "S310", "PERF203", "BLE001", "S110"]
-"build_exe.py" = ["INP001", "S103", "BLE001", "S110"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["dokkan_scouter"]
 
 [tool.pyright]
-include = ["src", "build_exe.py", "tools", "tests", ".github/scripts"]
+include = ["src", "tools", "tests", ".github/scripts"]
 extraPaths = [".", "src", ".github/scripts"]
 exclude = [
     "**/__pycache__",

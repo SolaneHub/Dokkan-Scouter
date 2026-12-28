@@ -61,10 +61,12 @@ jobs:
         include:
           - os: windows-latest
             artifact_name: dokkan-scouter-windows
-            asset_filename: dokkan-scouter-windows.zip
+            asset_filename: Dokkan-Scouter.exe
+            build_args: --onefile
           - os: macos-latest
             artifact_name: dokkan-scouter-macos
-            asset_filename: dokkan-scouter-macos.zip
+            asset_filename: Dokkan-Scouter.dmg
+            build_args: ""
 
     steps:
       - name: Check out repository
@@ -80,79 +82,69 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
-      - name: Build Standalone Distribution
-        run: uv run python build_exe.py
+      - name: Build Native Application
+        run: uv run python tools/build_exe.py ${{ matrix.build_args }}
 
       - name: Smoke Test Built Binary (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
-          $distDir = "dist\Dokkan-Scouter"
-          $exePath = "$distDir\Dokkan-Scouter.exe"
+          $exePath = "dist\Dokkan-Scouter.exe"
+          if (-not (Test-Path $exePath -PathType Leaf)) {
+            Write-Error "Missing native executable: $exePath"
+            exit 1
+          }
+          $sizeBytes = (Get-Item $exePath).Length
+          if ($sizeBytes -lt 1048576) {
+            Write-Error "Executable unexpectedly small ($sizeBytes bytes): $exePath"
+            exit 1
+          }
           $tmpHome = Join-Path $env:RUNNER_TEMP "dokkan-scouter-smoke-win"
           New-Item -ItemType Directory -Force -Path $tmpHome | Out-Null
           $env:DOKKAN_SCOUTER_HOME = $tmpHome
           try {
-            & $exePath --help
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-            $versionOut = & $exePath --version 2>&1 | Out-String
-            if ($LASTEXITCODE -ne 0) {
-              Write-Error "--version failed with exit code ${LASTEXITCODE}: $versionOut"
-              exit $LASTEXITCODE
+            $pHelp = Start-Process -FilePath $exePath -ArgumentList "--help" -Wait -PassThru -NoNewWindow
+            if ($pHelp.ExitCode -ne 0) {
+              Write-Error "--help failed with exit code $($pHelp.ExitCode)"
+              exit $pHelp.ExitCode
             }
-            if ($versionOut -notmatch "Dokkan-Scouter v") {
-              Write-Error "Unexpected --version output: $versionOut"
-              exit 1
+            $pVer = Start-Process -FilePath $exePath -ArgumentList "--version" -Wait -PassThru -NoNewWindow
+            if ($pVer.ExitCode -ne 0) {
+              Write-Error "--version failed with exit code $($pVer.ExitCode)"
+              exit $pVer.ExitCode
             }
-
-            $prevErrorAction = $ErrorActionPreference
-            $ErrorActionPreference = 'Continue'
-            $unknownOut = & $exePath --unknown-flag 2>&1 | Out-String
-            $unknownRc = $LASTEXITCODE
-            $ErrorActionPreference = $prevErrorAction
-            $global:LASTEXITCODE = 0
-            if ($unknownRc -eq 0) {
-              Write-Error "--unknown-flag unexpectedly exited with 0: $unknownOut"
-              exit 1
-            }
-            if ($unknownOut -match "Traceback \(most recent call last\)") {
-              Write-Error "--unknown-flag emitted a Python traceback: $unknownOut"
+            $pBad = Start-Process -FilePath $exePath -ArgumentList "--unknown-flag" -Wait -PassThru -NoNewWindow
+            if ($pBad.ExitCode -eq 0) {
+              Write-Error "--unknown-flag unexpectedly exited with 0"
               exit 1
             }
           } finally {
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmpHome
           }
-          foreach ($asset in @("templates", "config", "ui")) {
-            $candidates = @(
-              (Join-Path $distDir "_internal\dokkan_scouter\assets\$asset"),
-              (Join-Path $distDir "dokkan_scouter\assets\$asset"),
-              (Join-Path $distDir "_internal\$asset"),
-              (Join-Path $distDir $asset)
-            )
-            if (-not ($candidates | Where-Object { Test-Path $_ })) {
-              Write-Error "Missing asset directory: $asset (checked $($candidates -join ', '))"
-              exit 1
-            }
-          }
           exit 0
 
-      - name: Smoke Test Built Binary (macOS)
+      - name: Smoke Test Built App Bundle (macOS)
         if: matrix.os != 'windows-latest'
         run: |
-          chmod +x dist/Dokkan-Scouter/Dokkan-Scouter dist/Dokkan-Scouter/Dokkan-Scouter.* 2>/dev/null || true
+          APP_PATH="dist/Dokkan-Scouter.app"
+          BIN_PATH="$APP_PATH/Contents/MacOS/Dokkan-Scouter"
+          if [ ! -d "$APP_PATH" ] || [ ! -x "$BIN_PATH" ]; then
+            echo "Missing native macOS app bundle or executable: $APP_PATH" >&2
+            exit 1
+          fi
+
           TMP_HOME="$(mktemp -d)"
           trap 'rm -rf "$TMP_HOME"' EXIT
-          DOKKAN_SCOUTER_HOME="$TMP_HOME" ./dist/Dokkan-Scouter/Dokkan-Scouter --help
+          DOKKAN_SCOUTER_HOME="$TMP_HOME" "$BIN_PATH" --help
 
-          VERSION_OUT="$(DOKKAN_SCOUTER_HOME="$TMP_HOME" ./dist/Dokkan-Scouter/Dokkan-Scouter --version 2>&1)"
+          VERSION_OUT="$(DOKKAN_SCOUTER_HOME="$TMP_HOME" "$BIN_PATH" --version 2>&1)"
           if ! printf '%s\n' "$VERSION_OUT" | grep -q "Dokkan-Scouter v"; then
             echo "Unexpected --version output: $VERSION_OUT" >&2
             exit 1
           fi
 
           set +e
-          UNKNOWN_OUT="$(DOKKAN_SCOUTER_HOME="$TMP_HOME" ./dist/Dokkan-Scouter/Dokkan-Scouter --unknown-flag 2>&1)"
+          UNKNOWN_OUT="$(DOKKAN_SCOUTER_HOME="$TMP_HOME" "$BIN_PATH" --unknown-flag 2>&1)"
           UNKNOWN_RC=$?
           set -e
           if [ "$UNKNOWN_RC" -eq 0 ]; then
@@ -165,30 +157,32 @@ jobs:
           fi
 
           for asset in templates config ui; do
-            if [ ! -e "dist/Dokkan-Scouter/_internal/dokkan_scouter/assets/$asset" ] \
-              && [ ! -e "dist/Dokkan-Scouter/dokkan_scouter/assets/$asset" ] \
-              && [ ! -e "dist/Dokkan-Scouter/_internal/$asset" ] \
-              && [ ! -e "dist/Dokkan-Scouter/$asset" ]; then
-              echo "Missing asset directory: $asset" >&2
+            if [ ! -e "$APP_PATH/Contents/Resources/dokkan_scouter/assets/$asset" ] \
+              && [ ! -e "$APP_PATH/Contents/Frameworks/dokkan_scouter/assets/$asset" ]; then
+              echo "Missing asset directory in app bundle: $asset" >&2
               exit 1
             fi
           done
 
-      - name: Package Artifacts (Windows)
+      - name: Stage Native Executable (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
-          Push-Location dist
-          7z a -tzip -mx=5 ..\dokkan-scouter-windows.zip Dokkan-Scouter
-          Pop-Location
+          Copy-Item -Force "dist\Dokkan-Scouter.exe" "${{ matrix.asset_filename }}"
 
-      - name: Package Artifacts (macOS)
+      - name: Package Native DMG (macOS)
         if: matrix.os != 'windows-latest'
         run: |
-          chmod +x dist/Dokkan-Scouter/Dokkan-Scouter dist/Dokkan-Scouter/Dokkan-Scouter.* 2>/dev/null || true
-          cd dist
-          zip -r ../${{ matrix.asset_filename }} Dokkan-Scouter
-          cd ..
+          STAGE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$STAGE_DIR"' EXIT
+          cp -R "dist/Dokkan-Scouter.app" "$STAGE_DIR/"
+          ln -s /Applications "$STAGE_DIR/Applications"
+          hdiutil create \
+            -volname "Dokkan-Scouter" \
+            -srcfolder "$STAGE_DIR" \
+            -ov \
+            -format UDZO \
+            "${{ matrix.asset_filename }}"
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
@@ -225,8 +219,8 @@ jobs:
         continue-on-error: true
         with:
           subject-path: |
-            dokkan-scouter-windows.zip
-            dokkan-scouter-macos.zip
+            Dokkan-Scouter.exe
+            Dokkan-Scouter.dmg
             SHA256SUMS.txt
 
       - name: Scan with VirusTotal (Optimized)
@@ -236,7 +230,7 @@ jobs:
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
         run: |
-          python3 .github/scripts/virustotal_scan.py dokkan-scouter-windows.zip dokkan-scouter-macos.zip --timeout 0
+          python3 .github/scripts/virustotal_scan.py Dokkan-Scouter.exe Dokkan-Scouter.dmg --timeout 0
 
       - name: Extract Changelog Section
         id: extract_changelog
@@ -251,8 +245,8 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: |
-            dokkan-scouter-windows.zip
-            dokkan-scouter-macos.zip
+            Dokkan-Scouter.exe
+            Dokkan-Scouter.dmg
             SHA256SUMS.txt
           body_path: RELEASE_NOTES.md
           tag_name: ${{ steps.extract_changelog.outputs.version }}

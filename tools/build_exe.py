@@ -1,12 +1,12 @@
 """
-Build script to compile Dokkan-Scouter into a standalone distribution in dist/.
-Produces standalone, zero-dependency distribution with Dokkan-Scouter executable and launchers:
-- Windows: dist/Dokkan-Scouter/ (Dokkan-Scouter.exe & Dokkan-Scouter.bat)
-- macOS: dist/Dokkan-Scouter/ (Dokkan-Scouter & Dokkan-Scouter.command)
+Build script to compile Dokkan-Scouter into native standalone distributions in dist/.
+- Windows (--onefile): dist/Dokkan-Scouter.exe (native GUI executable with .ico icon)
+- macOS (--onedir):   dist/Dokkan-Scouter.app (native app bundle with .icns icon)
 
 Usage:
-  python build_exe.py
-  python build_exe.py --onefile
+  python tools/build_exe.py
+  python tools/build_exe.py --onefile
+  python tools/build_exe.py --console
 """
 
 import argparse
@@ -49,7 +49,7 @@ def build(onefile: bool = False, console: bool = False) -> None:
     print("=" * 60)
     os_label = "Windows" if sys.platform == "win32" else "macOS"
     mode_label = "Single File (--onefile)" if onefile else "Distribution Folder (--onedir)"
-    window_mode = "--windowed" if (sys.platform == "darwin" and not console) else "--console"
+    window_mode = "--console" if console else "--windowed"
     print(f"Target platform: {sys.platform} ({os_label})")
     print(f"Build mode:      {mode_label} ({window_mode})")
 
@@ -60,12 +60,12 @@ def build(onefile: bool = False, console: bool = False) -> None:
         print(f"✓ PyInstaller found: v{PyInstaller.__version__}")
     except ImportError:
         print(
-            "✗ PyInstaller not found. Please install dependencies with 'uv sync' or execute via 'uv run python build_exe.py'"
+            "✗ PyInstaller not found. Please install dependencies with 'uv sync' or execute via 'uv run python tools/build_exe.py'"
         )
         sys.exit(1)
 
     # 2. Paths configuration
-    root_dir = os.path.abspath(os.path.dirname(__file__))
+    root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     main_py = os.path.join(root_dir, "src", "dokkan_scouter", "__main__.py")
     pkg_assets_dir = os.path.join(root_dir, "src", "dokkan_scouter", "assets")
     dist_dir = os.path.join(root_dir, "dist")
@@ -123,14 +123,21 @@ def build(onefile: bool = False, console: bool = False) -> None:
         print(f"\n❌ Build error (Exit code: {res.returncode})")
         sys.exit(res.returncode)
 
-    # 3. Post-build distribution directory setup
-    print("\n📦 Setting up distribution package in dist/...")
-    target_output_dir = dist_dir if onefile else os.path.join(dist_dir, "Dokkan-Scouter")
+    # 3. Post-build distribution output summary
+    print("\n📦 Setting up distribution output in dist/...")
+    if onefile:
+        target_output_dir = dist_dir
+    else:
+        target_output_dir = os.path.join(dist_dir, "Dokkan-Scouter")
+        if window_mode == "--console":
+            copy_docs(root_dir, target_output_dir)
 
-    copy_docs(root_dir, target_output_dir)
-
-    # Generate 1-click desktop launcher for the target OS
-    if sys.platform == "win32":
+    # Report native artifacts or create optional console launchers
+    if sys.platform == "win32" and onefile:
+        exe_path = os.path.join(dist_dir, "Dokkan-Scouter.exe")
+        if os.path.isfile(exe_path):
+            print(f"✓ Built native Windows executable: {exe_path}")
+    elif sys.platform == "win32" and window_mode == "--console":
         launcher_bat = os.path.join(target_output_dir, "Dokkan-Scouter.bat")
         with open(launcher_bat, "w", encoding="utf-8") as f:
             f.write('@echo off\r\ncd /d "%~dp0"\r\nDokkan-Scouter.exe %*\r\npause\r\n')
@@ -158,18 +165,16 @@ def build(onefile: bool = False, console: bool = False) -> None:
         print("✓ Created 1-click launcher: Dokkan-Scouter.command (macOS)")
 
     bin_name = "Dokkan-Scouter.exe" if sys.platform == "win32" else "Dokkan-Scouter"
-    bin_path = os.path.join(target_output_dir, bin_name)
+    bin_path = (
+        os.path.join(dist_dir, "Dokkan-Scouter.app")
+        if (sys.platform == "darwin" and window_mode == "--windowed")
+        else os.path.join(target_output_dir, bin_name)
+    )
 
     print("\n" + "=" * 60)
     print("🎉 BUILD COMPLETED SUCCESSFULLY!")
     print("=" * 60)
-    print(f"Distribution directory: {target_output_dir}")
-    print(f"Terminal binary:        {bin_path}")
-    print("\nYou can test it now from your terminal:")
-    if sys.platform == "win32":
-        print(f"  .\\dist\\Dokkan-Scouter\\{bin_name} --help")
-    else:
-        print(f"  ./dist/Dokkan-Scouter/{bin_name} --help")
+    print(f"Output path: {bin_path}")
     print("=" * 60)
 
 
@@ -183,7 +188,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--console",
         action="store_true",
-        help="Build with a console/terminal window on macOS instead of a .app bundle",
+        help="Build with a console/terminal window instead of a native GUI app",
     )
     args = parser.parse_args()
     build(onefile=args.onefile, console=args.console)
