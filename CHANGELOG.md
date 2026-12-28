@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.1.0] - 2026-12-28
+
+### AI Solver & DokkanDB
+- **Multi-Character Mission Enforcement & TUR/LR Filtering (`ai.solver.engine`, `integrations.dokkandb.cache`)**: aggregated multi-character mission deficits jointly in `DokkanConstraintSolver` and introduced `DokkanDBCache.is_tur_or_lr()` to filter playable Lv. 120+ TUR/LR entries consistently.
+
+### Desktop Studio, Testing & CI
+- **Queue Studio Extraction & Contract Parity (`assets/ui/js/queue_studio.js`, `assets/ui/scouter.html`, `tests/harness/desktop_contract_bridge.py`, `tests/js_harness/test_contract_parity.mjs`)**: extracted Queue Pipeline Studio into `queue_studio.js` and added a zero-dependency Python ↔ JS contract parity test bridge.
+- **5-Tier Matrix & Web Sync Tuning (`tools/run_matrix.py`, `tools/export_web_data.py`, `.github/workflows/web-release.yml`, `.github/workflows/sync-web-data.yml`, `tests/ci/test_architectural_invariants.py`, `AGENTS.md`)**: added `--tier web`, scoped `--tier fast` Pyright to `src/dokkan_scouter`, cached AST reads in CI invariant tests, exported `is_eza`/`is_seza` flags, stage labels, and `link_skills.json`, and updated `sync-web-data.yml` to `actions/cache@v5` and `uv run --no-sync` (paired with `web-v1.2.0`).
+
 ## [v5.0.4] - 2026-12-27
 
 ### Performance & Data Sync

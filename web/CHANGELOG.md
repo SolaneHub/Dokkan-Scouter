@@ -5,6 +5,16 @@ All notable changes to **Dokkan-Scouter Web (Event Clearing)** will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the web app follows independent Semantic Versioning (`web-vX.Y.Z`, tracked in `src/dokkan_scouter/_version.py` as `__web_version__`).
 
+## [web-v1.2.0] - 2026-12-28
+
+### Web App & UI
+- **Box Visuals & Bulk Controls (`web/js/box.js`, `web/styles/box.css`, `web/assets/lr_lightning.png`)**: added official EZA/SEZA badges, LR lightning card overlay, rainbow star Hidden Potential fill, bulk HiPo selector, and filter reset button.
+- **Solver API Module & Link Tooltips (`web/js/solver_api.js`, `web/js/solver.js`, `web/js/solver_render.js`, `web/styles/solver.css`, `web/data/link_skills.json`)**: extracted `/api/health` warmup polling and `/api/solve` orchestration into `solver_api.js`, added Lv.10 link skill badges with effect tooltips, and enabled direct click-to-exclude on owned cards alongside a discreet DokkanDB link button.
+- **Mobile Navigation & Modals Polish (`web/index.html`, `web/js/modals.js`, `web/styles/base.css`, `web/styles/events.css`, `web/styles/modals.css`)**: added SVG icons to the mobile bottom tab bar, refined responsive breakpoints, and eliminated stale-row flashes in the Stage Missions modal with per-stage caching.
+
+### Data & CI
+- **Exporter & Web Matrix (`tools/export_web_data.py`, `web/data/*.json`, `.github/workflows/web-release.yml`, `tests/js_harness/test_web_flows.mjs`)**: refreshed `cards.json` (TUR/LR filtered with EZA/SEZA flags), `events.json` (normalized stage labels), and `link_skills.json`, and migrated `web-release.yml` to `tools/run_matrix.py --tier web --strict-sla`.
+
 ## [web-v1.1.3] - 2026-12-27
 
 ### Web App & UI
