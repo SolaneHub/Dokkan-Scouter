@@ -1,0 +1,57 @@
+name: Dependabot Auto-Merge
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+
+jobs:
+  auto-merge:
+    name: Auto-merge safe Dependabot PRs
+    runs-on: ubuntu-latest
+    if: github.actor == 'dependabot[bot]'
+    timeout-minutes: 15
+
+    steps:
+      - name: Fetch Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@v2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Wait for CI and squash-merge patch/minor updates
+        if: >-
+          steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
+          steps.metadata.outputs.update-type == 'version-update:semver-minor'
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          REQUIRED='["Test & Verify (ubuntu-latest)", "Test & Verify (windows-latest)"]'
+          while true; do
+            CHECKS_JSON=$(gh pr checks "$PR_URL" --json name,bucket 2>/dev/null || echo '[]')
+            STATUS=$(jq -nr --argjson req "$REQUIRED" --argjson checks "$CHECKS_JSON" '
+              def by_name($n): ($checks | map(select(.name == $n)) | first // null);
+              ($req | map(by_name(.))) as $results |
+              if ($results | any(. != null and (.bucket == "fail" or .bucket == "cancel"))) then
+                "fail"
+              elif ($results | all(. != null and .bucket == "pass")) then
+                "pass"
+              else
+                "pending"
+              end
+            ')
+            echo "CI status: $STATUS"
+            if [ "$STATUS" = "pass" ]; then
+              break
+            elif [ "$STATUS" = "fail" ]; then
+              echo "Required CI check failed; skipping auto-merge."
+              exit 1
+            fi
+            sleep 15
+          done
+          gh pr merge --squash "$PR_URL"

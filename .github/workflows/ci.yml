@@ -16,12 +16,13 @@ jobs:
   test:
     name: Test & Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     env:
       UV_LINK_MODE: ${{ matrix.os == 'windows-latest' && 'copy' || 'hardlink' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - name: Check out repository
