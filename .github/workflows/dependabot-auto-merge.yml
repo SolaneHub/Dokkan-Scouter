@@ -1,57 +1,74 @@
 name: Dependabot Auto-Merge
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
 
 permissions:
   contents: write
   pull-requests: write
-  checks: read
 
 jobs:
   auto-merge:
     name: Auto-merge safe Dependabot PRs
     runs-on: ubuntu-latest
-    if: github.actor == 'dependabot[bot]'
-    timeout-minutes: 15
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
+    timeout-minutes: 5
 
     steps:
-      - name: Fetch Dependabot metadata
-        id: metadata
-        uses: dependabot/fetch-metadata@v2
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Wait for CI and squash-merge patch/minor updates
-        if: >-
-          steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
-          steps.metadata.outputs.update-type == 'version-update:semver-minor'
+      - name: Squash-merge passing Dependabot minor/patch PR
         env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
-          REQUIRED='["Test & Verify (ubuntu-latest)", "Test & Verify (windows-latest)"]'
-          while true; do
-            CHECKS_JSON=$(gh pr checks "$PR_URL" --json name,bucket 2>/dev/null || echo '[]')
-            STATUS=$(jq -nr --argjson req "$REQUIRED" --argjson checks "$CHECKS_JSON" '
-              def by_name($n): ($checks | map(select(.name == $n)) | first // null);
-              ($req | map(by_name(.))) as $results |
-              if ($results | any(. != null and (.bucket == "fail" or .bucket == "cancel"))) then
-                "fail"
-              elif ($results | all(. != null and .bucket == "pass")) then
-                "pass"
-              else
-                "pending"
-              end
-            ')
-            echo "CI status: $STATUS"
-            if [ "$STATUS" = "pass" ]; then
-              break
-            elif [ "$STATUS" = "fail" ]; then
-              echo "Required CI check failed; skipping auto-merge."
-              exit 1
-            fi
-            sleep 15
-          done
-          gh pr merge --squash "$PR_URL"
+          if [[ "$HEAD_BRANCH" != dependabot/* ]]; then
+            echo "Not a Dependabot branch ($HEAD_BRANCH); skipping."
+            exit 0
+          fi
+
+          PR_JSON=$(gh pr list --repo "$REPO" --state open --head "$HEAD_BRANCH" \
+            --json number,title,author,headRefName,headRefOid --limit 1)
+          COUNT=$(jq 'length' <<<"$PR_JSON")
+          if [ "$COUNT" -eq 0 ]; then
+            echo "No open PR found for branch $HEAD_BRANCH; skipping."
+            exit 0
+          fi
+
+          PR_NUMBER=$(jq -r '.[0].number' <<<"$PR_JSON")
+          PR_TITLE=$(jq -r '.[0].title' <<<"$PR_JSON")
+          PR_AUTHOR=$(jq -r '.[0].author.login' <<<"$PR_JSON")
+          PR_SHA=$(jq -r '.[0].headRefOid' <<<"$PR_JSON")
+
+          if [ "$PR_AUTHOR" != "app/dependabot" ] && [ "$PR_AUTHOR" != "dependabot[bot]" ]; then
+            echo "PR #$PR_NUMBER author is $PR_AUTHOR (not Dependabot); skipping."
+            exit 0
+          fi
+
+          if [ "$PR_SHA" != "$HEAD_SHA" ]; then
+            echo "PR #$PR_NUMBER head SHA ($PR_SHA) != CI run SHA ($HEAD_SHA); skipping."
+            exit 0
+          fi
+
+          if [[ "$HEAD_BRANCH" == *"-minor-patch-"* ]]; then
+            echo "Grouped minor/patch PR #$PR_NUMBER ($PR_TITLE) — merging."
+            gh pr merge --repo "$REPO" --squash "$PR_NUMBER"
+            exit 0
+          fi
+
+          # For ungrouped single-package PRs, merge only if major version is unchanged.
+          if python3 - "$PR_TITLE" <<'PY'
+          import re, sys
+          m = re.search(r"from v?(\d+)\.\d+(?:\.\d+)? to v?(\d+)\.\d+(?:\.\d+)?", sys.argv[1])
+          raise SystemExit(0 if (m and m.group(1) == m.group(2)) else 1)
+          PY
+          then
+            echo "Single minor/patch PR #$PR_NUMBER ($PR_TITLE) — merging."
+            gh pr merge --repo "$REPO" --squash "$PR_NUMBER"
+          else
+            echo "PR #$PR_NUMBER ($PR_TITLE) appears to be a major update; leaving for manual review."
+          fi
