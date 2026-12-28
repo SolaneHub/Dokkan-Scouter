@@ -383,23 +383,33 @@ class DokkanConstraintSolver:
                                     f"Reserved flex slot for Rainbow types {sorted(flex_only_types)} alongside Category '{cat_name}'"
                                 )
 
+                missing_chars: list[tuple[str, str]] = []
+                total_char_deficit = 0
                 for req_count, char_name in getattr(mission_batch, "required_characters", []):
                     char_lower = str(char_name).strip().lower()
                     current_cnt = sum(
                         1 for tc in team_cards if char_lower in (tc.name or "").strip().lower()
                     )
                     deficit = int(req_count) - current_cnt
-                    if deficit > 0 and slots_left <= deficit:
-                        char_cands: list[DokkanCard] = [
-                            c
-                            for c in candidate_subset
-                            if char_lower in (c.name or "").strip().lower()
-                        ]
-                        if char_cands:
-                            candidate_subset = char_cands
-                            logs.append(
-                                f"Enforced slot for mission Character '{char_name}' (Current: {current_cnt}/{req_count})"
-                            )
+                    if deficit > 0:
+                        missing_chars.append((str(char_name), char_lower))
+                        total_char_deficit += deficit
+                if missing_chars and slots_left <= total_char_deficit:
+                    char_cands: list[DokkanCard] = [
+                        c
+                        for c in candidate_subset
+                        if any(
+                            char_lower in (c.name or "").strip().lower()
+                            for _, char_lower in missing_chars
+                        )
+                    ]
+                    if char_cands:
+                        candidate_subset = char_cands
+                        names_label = ", ".join(name for name, _ in missing_chars)
+                        logs.append(
+                            f"Enforced slot for mission Character(s) [{names_label}] "
+                            f"(deficit: {total_char_deficit}, slots left: {slots_left})"
+                        )
 
                 if req_rainbow and missing_types and slots_left <= len(missing_types):
                     rb_cands = [c for c in candidate_subset if (c.element % 10) in missing_types]

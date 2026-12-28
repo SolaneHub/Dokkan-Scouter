@@ -126,8 +126,42 @@ class DokkanDBCache:
         self.write_json(self.path_for("catalog_index.json"), index)
 
     @staticmethod
+    def is_tur_or_lr(raw: dict[str, Any]) -> bool:
+        """Returns True iff the card is a Lv. 120+ TUR (including EZA/SEZA) or LR."""
+        raw_id = raw.get("id") or raw.get("card_id")
+        if raw_id is not None:
+            try:
+                if int(raw_id) >= 2_000_000:
+                    return False
+            except (TypeError, ValueError):
+                pass
+        rarity_val = str(raw.get("rarity") or "").strip().upper()
+        if rarity_val not in {"UR", "LR", "4", "5"}:
+            return False
+        if rarity_val in {"LR", "5"}:
+            return True
+        lv_max = raw.get("lv_max")
+        if lv_max is not None:
+            try:
+                if int(lv_max) < 120:
+                    return False
+            except (TypeError, ValueError):
+                pass
+        aw = raw.get("awakening_data")
+        if isinstance(aw, list) and aw:
+            rarities: list[int] = []
+            for step in cast("list[Any]", aw):
+                if isinstance(step, dict):
+                    step_rar = cast("dict[str, Any]", step).get("rarity")
+                    if step_rar is not None and str(step_rar).isdigit():
+                        rarities.append(int(step_rar))
+            if rarities and max(rarities) < 4:
+                return False
+        return True
+
+    @staticmethod
     def build_playable_index(raw_catalog: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Filters a raw card catalog down to playable final-form UR/LR entries."""
+        """Filters a raw card catalog down to playable final-form Lv. 120+ TUR/LR entries."""
         index: list[dict[str, Any]] = []
         for raw in raw_catalog:
             try:
@@ -137,8 +171,7 @@ class DokkanDBCache:
                 continue
             if card_id <= 0 or (4_000_000 <= card_id < 5_000_000):
                 continue
-            rarity_val = str(raw.get("rarity") or "").strip().upper()
-            if rarity_val not in {"UR", "LR", "4", "5"} or not raw.get("name"):
+            if not DokkanDBCache.is_tur_or_lr(raw) or not raw.get("name"):
                 continue
             index.append(raw)
         return index
