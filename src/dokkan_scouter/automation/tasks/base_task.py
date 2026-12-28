@@ -106,7 +106,7 @@ class BaseTask:
             y2 = min(screen_h, row_y + int(screen_h * 0.025))
             x1 = int(screen_w * 0.65)
             strip = screen[y1:y2, x1:]
-            ocr_engine = get_shared_ocr()
+            ocr_engine = get_shared_ocr(getattr(self.vision, "ocr_engine", None))
             if ocr_engine is None:
                 return
             res: Any
@@ -373,7 +373,9 @@ class BaseTask:
                 if toggled_boost:
                     screen = self.adb.screencap()
             if self.get_stamina_refill_mode() == "meat":
-                req_sta, cur_sta, max_sta = parse_confirm_sta_requirements(screen)
+                req_sta, cur_sta, max_sta = parse_confirm_sta_requirements(
+                    screen, ocr_engine=getattr(self.vision, "ocr_engine", None)
+                )
                 if req_sta is not None:
                     self._last_sta_required = req_sta
                 if cur_sta is not None:

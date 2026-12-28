@@ -18,8 +18,10 @@ logger = logging.getLogger(__name__)
 SHARED_OCR_CACHE: dict[str, Any] = {}
 
 
-def get_shared_ocr() -> Any:
-    """Returns a single shared, lazy RapidOCR engine instance across the application."""
+def get_shared_ocr(ocr_engine: Any | None = None) -> Any:
+    """Returns an explicit OCR engine if provided, or the shared lazy RapidOCR instance."""
+    if ocr_engine is not None:
+        return ocr_engine
     if SHARED_OCR_CACHE.get("instance") is None:
         try:
             from rapidocr_onnxruntime import RapidOCR
@@ -102,12 +104,14 @@ class Vision:
         template_dir: str = "templates/glb",
         default_threshold: float = 0.78,
         template_loader: Callable[[str], np.ndarray | None] | None = None,
+        ocr_engine: Any | None = None,
     ) -> None:
         self.template_dir = (
             template_dir if os.path.isabs(template_dir) else get_resource_path(template_dir)
         )
         self.default_threshold = default_threshold
         self._template_loader = template_loader
+        self.ocr_engine: Any | None = ocr_engine
         self._template_cache: dict[str, np.ndarray | None] = {}
         self._template_small_cache: dict[str, np.ndarray | None] = {}
         self._template_map: dict[str, str] = {}

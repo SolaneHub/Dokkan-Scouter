@@ -229,8 +229,10 @@ class AgedMeatPlanner:
         return 1
 
 
-def get_ocr_engine() -> Any:
-    """Safely fetches the shared RapidOCR instance without failing if unavailable."""
+def get_ocr_engine(ocr_engine: Any | None = None) -> Any:
+    """Returns an explicit OCR engine if provided, or safely fetches the shared RapidOCR instance."""
+    if ocr_engine is not None:
+        return ocr_engine
     try:
         from dokkan_scouter.automation.vision import get_shared_ocr
 
@@ -345,17 +347,20 @@ def _ocr_boxes(ocr_engine: Any, screen: np.ndarray) -> list[tuple[int, int, str]
 def parse_confirm_sta_requirements(
     screen: np.ndarray | None,
     ocr: Any | None = None,
+    *,
+    ocr_engine: Any | None = None,
 ) -> tuple[int | None, int | None, int | None]:
     """
     Extracts (required_sta, current_sta, max_sta) from Dokkan's 'Please Confirm' modal.
     """
     if screen is None or not hasattr(screen, "shape"):
         return (None, None, None)
-    if ocr is None and not np.any(screen):
+    explicit_ocr = ocr_engine if ocr_engine is not None else ocr
+    if explicit_ocr is None and not np.any(screen):
         return (None, None, None)
 
-    ocr_engine = ocr if ocr is not None else get_ocr_engine()
-    boxes = _ocr_boxes(ocr_engine, screen)
+    resolved_ocr = get_ocr_engine(explicit_ocr)
+    boxes = _ocr_boxes(resolved_ocr, screen)
     if not boxes:
         return (None, None, None)
 
@@ -718,6 +723,8 @@ def inspect_restore_sta_screen(
     screen: np.ndarray | None,
     vision: Any,
     ocr: Any | None = None,
+    *,
+    ocr_engine: Any | None = None,
 ) -> RestoreStaInspection:
     """
     Inspects any Restore STA / Aged Meat modal using templates and OCR:
@@ -734,12 +741,17 @@ def inspect_restore_sta_screen(
     h, w = screen.shape[:2]
     _inspect_restore_sta_templates(screen, vision, w, h, inspection)
 
+    explicit_ocr = (
+        ocr_engine
+        if ocr_engine is not None
+        else (ocr if ocr is not None else getattr(vision, "ocr_engine", None))
+    )
     # Skip OCR on completely blank all-zero synthetic test frames
-    if ocr is None and not np.any(screen):
+    if explicit_ocr is None and not np.any(screen):
         return inspection
 
-    ocr_engine = ocr if ocr is not None else get_ocr_engine()
-    boxes = _ocr_boxes(ocr_engine, screen)
+    resolved_ocr = get_ocr_engine(explicit_ocr)
+    boxes = _ocr_boxes(resolved_ocr, screen)
     if not boxes:
         return inspection
 
@@ -778,7 +790,7 @@ def inspect_restore_sta_screen(
 
     if inspection.modal_kind == "confirm_item":
         _populate_confirm_item_inspection(
-            inspection, boxes, ocr_engine, screen, w, h, frac_cur, frac_max
+            inspection, boxes, resolved_ocr, screen, w, h, frac_cur, frac_max
         )
         return inspection
 

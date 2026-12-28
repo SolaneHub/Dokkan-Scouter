@@ -18,7 +18,7 @@ from dokkan_scouter.automation.stamina_meat import (
 )
 from dokkan_scouter.automation.tasks.base_task import BaseTask
 from dokkan_scouter.automation.tasks.stage_farm import StageFarmTask
-from dokkan_scouter.automation.vision import SHARED_OCR_CACHE, Vision
+from dokkan_scouter.automation.vision import Vision
 
 
 @pytest.fixture(scope="module")
@@ -124,15 +124,9 @@ class TestHomogeneousAgedMeatRefill:
         assert insp.items["L"].tap_coords == (850, 1320)
 
     def test_use_meat_flag_overrides_config_and_selects_highest_stock_meat(
-        self, shared_vision: Vision, monkeypatch: pytest.MonkeyPatch
+        self,
     ) -> None:
         fake_adb = FakeADBClient()
-        vision = shared_vision
-        # Even though config has stamina_refill_mode='none', use_meat=True enables meat refill
-        config = {"farming": {"stamina_refill_mode": "none"}}
-        task = StageFarmTask(adb=fake_adb, vision=vision, config=config, use_meat=True)
-        assert task.get_stamina_refill_mode() == "meat"
-
         fake_ocr_results = [
             ([[100, 900], [500, 900], [500, 940], [100, 940]], "Aged Meat (S)"),
             ([[550, 900], [680, 900], [680, 940], [550, 940]], "x20"),
@@ -148,10 +142,15 @@ class TestHomogeneousAgedMeatRefill:
         def _fake_ocr(_img: Any) -> tuple[list[Any], None]:
             return (fake_ocr_results, None)
 
+        vision = Vision(ocr_engine=_fake_ocr)
+        # Even though config has stamina_refill_mode='none', use_meat=True enables meat refill
+        config = {"farming": {"stamina_refill_mode": "none"}}
+        task = StageFarmTask(adb=fake_adb, vision=vision, config=config, use_meat=True)
+        assert task.get_stamina_refill_mode() == "meat"
+
         non_blank = np.full((2400, 1080, 3), 25, dtype=np.uint8)
         paste_template_on_canvas(non_blank, "button_ok", 720, 1650, vision=vision)
         fake_adb.set_current_frame(non_blank)
-        monkeypatch.setitem(SHARED_OCR_CACHE, "instance", _fake_ocr)
 
         ok = task.handle_stamina_refill(1080, 2400, {"cancel_button": (324, 1440)})
         assert ok is True
@@ -360,10 +359,11 @@ class TestHomogeneousAgedMeatRefill:
         assert insp_done.ok_button == (540, int(2400 * 0.556))
 
     def test_record_stage_sta_avoids_double_boost_and_refreshes_please_confirm(
-        self, shared_vision: Vision, monkeypatch: pytest.MonkeyPatch
+        self, shared_vision: Vision
     ) -> None:
         fake_adb = FakeADBClient()
         vision = shared_vision
+        prev_ocr = vision.ocr_engine
         task = BaseTask(adb=fake_adb, vision=vision, config={}, use_meat=True)
         task.use_boost = True
         screen = np.full((2400, 1080, 3), 25, dtype=np.uint8)
@@ -374,47 +374,50 @@ class TestHomogeneousAgedMeatRefill:
         def _ocr_27(_s: Any) -> tuple[list[Any], None]:
             return ([(None, "STA 27", 0.99)], None)
 
-        # Case 1: Boost already ON (no button_boost_off on screen), banner already shows 54 -> must NOT double to 108
-        monkeypatch.setitem(SHARED_OCR_CACHE, "instance", _ocr_54)
-        task.record_stage_sta_from_row(screen, 800, 1080, 2400)
-        assert task.last_sta_required == 54
+        try:
+            # Case 1: Boost already ON (no button_boost_off on screen), banner already shows 54 -> must NOT double to 108
+            vision.ocr_engine = _ocr_54
+            task.record_stage_sta_from_row(screen, 800, 1080, 2400)
+            assert task.last_sta_required == 54
 
-        # Case 2: Boost OFF on screen (button_boost_off visible), banner shows 27 -> doubles to 54
-        screen_boost_off = np.full((2400, 1080, 3), 25, dtype=np.uint8)
-        paste_template_on_canvas(screen_boost_off, "button_boost_off", 700, 1850, vision=vision)
-        monkeypatch.setitem(SHARED_OCR_CACHE, "instance", _ocr_27)
-        task.record_stage_sta_from_row(screen_boost_off, 800, 1080, 2400)
-        assert task.last_sta_required == 54
+            # Case 2: Boost OFF on screen (button_boost_off visible), banner shows 27 -> doubles to 54
+            screen_boost_off = np.full((2400, 1080, 3), 25, dtype=np.uint8)
+            paste_template_on_canvas(screen_boost_off, "button_boost_off", 700, 1850, vision=vision)
+            vision.ocr_engine = _ocr_27
+            task.record_stage_sta_from_row(screen_boost_off, 800, 1080, 2400)
+            assert task.last_sta_required == 54
 
-        # Case 3: Attempt Again modal dismiss refreshes screencap after toggling Boost ON before parsing STA Required
-        before_screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
-        after_screen = np.full((2400, 1080, 3), 25, dtype=np.uint8)
-        fake_adb.set_current_frame(before_screen)
-        fake_adb.add_transition(685, 1310, radius=40, next_frame=after_screen)
-        seen_pixels: list[int] = []
+            # Case 3: Attempt Again modal dismiss refreshes screencap after toggling Boost ON before parsing STA Required
+            before_screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
+            after_screen = np.full((2400, 1080, 3), 25, dtype=np.uint8)
+            fake_adb.set_current_frame(before_screen)
+            fake_adb.add_transition(685, 1310, radius=40, next_frame=after_screen)
+            seen_pixels: list[int] = []
 
-        def fake_confirm_ocr(sc: np.ndarray) -> tuple[list[Any], None]:
-            seen_pixels.append(int(sc[0, 0, 0]))
-            return (
-                [
-                    ([[100, 900], [400, 900], [400, 940], [100, 940]], "STA Required 54", 0.99),
-                    ([[100, 1000], [300, 1000], [300, 1040], [100, 1040]], "22/422", 0.99),
-                ],
-                None,
+            def fake_confirm_ocr(sc: np.ndarray) -> tuple[list[Any], None]:
+                seen_pixels.append(int(sc[0, 0, 0]))
+                return (
+                    [
+                        ([[100, 900], [400, 900], [400, 940], [100, 940]], "STA Required 54", 0.99),
+                        ([[100, 1000], [300, 1000], [300, 1040], [100, 1040]], "22/422", 0.99),
+                    ],
+                    None,
+                )
+
+            vision.ocr_engine = fake_confirm_ocr
+            task.dismiss_results_and_popups(
+                1080,
+                2400,
+                {"ok_button": (776, 1671), "cancel_button": (304, 1672), "boost_off": (685, 1310)},
+                screen=before_screen,
             )
 
-        monkeypatch.setitem(SHARED_OCR_CACHE, "instance", fake_confirm_ocr)
-        task.dismiss_results_and_popups(
-            1080,
-            2400,
-            {"ok_button": (776, 1671), "cancel_button": (304, 1672), "boost_off": (685, 1310)},
-            screen=before_screen,
-        )
-
-        assert seen_pixels == [25]
-        assert task.last_sta_required == 54
-        assert task.last_sta_current == 22
-        assert task.last_sta_max == 422
+            assert seen_pixels == [25]
+            assert task.last_sta_required == 54
+            assert task.last_sta_current == 22
+            assert task.last_sta_max == 422
+        finally:
+            vision.ocr_engine = prev_ocr
 
     def test_refill_flow_aborts_immediately_when_stop_event_set(
         self, shared_vision: Vision, monkeypatch: pytest.MonkeyPatch

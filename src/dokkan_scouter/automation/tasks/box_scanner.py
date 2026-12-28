@@ -71,7 +71,6 @@ class CatalogSyncerProtocol(Protocol):
 logger = logging.getLogger(__name__)
 
 DEFAULT_BOX_SCAN_LOG_PATH = AppPaths.get_box_scan_log_path()
-_ocr_cache = SHARED_OCR_CACHE
 
 
 class BoxScannerTask(BaseTask):
@@ -128,7 +127,8 @@ class BoxScannerTask(BaseTask):
         self._file_handler: logging.Handler | None = None
         self._setup_file_logger()
 
-        self._ocr = ocr_engine if ocr_engine is not None else get_shared_ocr()
+        resolved_ocr = ocr_engine if ocr_engine is not None else getattr(vision, "ocr_engine", None)
+        self._ocr = get_shared_ocr(resolved_ocr)
 
         self._catalog: list[dict[str, Any]] = []
         self._subname_index: dict[str, Any] = {}
@@ -502,6 +502,7 @@ class BoxScannerTask(BaseTask):
 
 __all__ = [
     "DEFAULT_BOX_SCAN_LOG_PATH",
+    "SHARED_OCR_CACHE",
     "BoxEnrichFn",
     "BoxScannerTask",
     "CatalogSyncerProtocol",
