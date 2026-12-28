@@ -1,11 +1,8 @@
 name: Sync DokkanDB Web Data
 
 on:
-  schedule:
-    # Real DokkanDB release peaks (UTC, +12 min buffer to avoid top-of-hour GH Actions cron spikes):
-    # 00:00 reset/NY, 01:00 drops, 05:00 #1 peak (~45%), 06:30 EZAs, 08:00/09:00/13:00 events/banners
-    - cron: "12 0,1,5,8,9,13 * * *"
-    - cron: "35 6 * * *"
+  # Triggered externally via cron-job.org calling workflow_dispatch
+  # (UTC: 00:05, 01:05, 05:05, 06:35, 08:05, 09:05, 13:05).
   workflow_dispatch:
     inputs:
       force_sync:
