@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.2.0] - 2026-12-28
+
+### Release & Packaging
+- **Native Desktop Distributions (`tools/build_exe.py`, `.github/workflows/release.yml`, `.github/scripts/release_artifacts.py`)**: moved `build_exe.py` under `tools/` and switched release artifacts from `.zip` archives to native Windows `--onefile` `Dokkan-Scouter.exe` and macOS `Dokkan-Scouter.dmg` bundles with updated smoke tests and `SHA256SUMS.txt` targets.
+
+### Repository Organization & Cleanup
+- **Tools & Docs Layout (`tools/benchmarks/`, `tools/fuzzing/`, `tools/generators/`, `docs/`)**: grouped benchmarks, fuzzers, and generators under `tools/` subdirectories, relocated `ARCHITECTURE.md`, `PRIVACY.md`, and `TERMS.md` under `docs/` (`docs/legal/`), updated CI/test/doc references, cleaned up unused configs and assets (`.prettierrc.json`, `.prettierignore`, `tag_cleared.png`, `passive_once.png`), and updated `.gitattributes`/`.gitignore`.
+
 ## [v5.1.2] - 2026-12-28
 
 ### Automation, Core & UI
