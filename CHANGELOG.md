@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.1.1] - 2026-12-28
+
+### Vision & Automation
+- **Multi-Band ROI Matching & Lazy State Checks (`automation.vision.engine`, `automation.vision.game_state`, `automation.stamina_meat`)**: added `TEMPLATE_MULTI_VERTICAL_ROIS` with cached-half pyramid fallback for HUD auto-battle buttons, short-circuited redundant template lookups in `POST_RESULTS` and `BATTLE_SCREEN`, and removed the redundant `_get_ocr_engine()` wrapper.
+
+### Web Server, Testing & CI
+- **Web Server Empty-Box Fallback (`ui.web_server`, `tests/ui/test_web_server.py`)**: treated empty `ownedIds` lists as local box lookups with automatic `bis` fallback when no local box is present (paired with `web-v1.2.1`).
+- **Shared Test Harness, Matrix & 2-OS CI (`tests/harness/fake_ocr.py`, `tests/harness/fake_dokkandb.py`, `tests/harness/desktop_contract_bridge.py`, `tools/run_matrix.py`, `.github/workflows/*`, `AGENTS.md`, `ARCHITECTURE.md`)**: extracted shared `FastSyntheticOCR`, `DeterministicStubOCR`, and `FakeCatalogSyncer` stubs, upgraded Python ↔ JS contract parity to real multi-case fixtures, included `Contract Parity Harness` in `--tier web`, added Node.js 24 setup and expanded binary smoke checks in CI/Release workflows, and expanded soak runs to macOS and Windows.
+
 ## [v5.1.0] - 2026-12-28
 
 ### AI Solver & DokkanDB

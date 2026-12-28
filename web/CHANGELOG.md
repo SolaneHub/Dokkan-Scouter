@@ -5,6 +5,12 @@ All notable changes to **Dokkan-Scouter Web (Event Clearing)** will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the web app follows independent Semantic Versioning (`web-vX.Y.Z`, tracked in `src/dokkan_scouter/_version.py` as `__web_version__`).
 
+## [web-v1.2.1] - 2026-12-28
+
+### Web App & UI
+- **Touch & Keyboard Accessibility (`web/styles/box.css`, `web/js/events.js`)**: revealed external card links on `:focus-within` and touch devices (`@media (hover: none)`), and removed redundant `role="link"` from table rows in the events view.
+- **Empty Box Solver Fallback & Flow Coverage (`src/dokkan_scouter/ui/web_server.py`, `tests/js_harness/test_web_flows.mjs`, `tests/js_harness/test_contract_parity.mjs`)**: aligned `/api/solve` empty `ownedIds` handling with client-side BiS fallback and expanded web/contract parity test coverage.
+
 ## [web-v1.2.0] - 2026-12-28
 
 ### Web App & UI
