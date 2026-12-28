@@ -24,8 +24,7 @@ dist/
 
 # IDE & Editor Settings (preserving project configurations)
 .idea/
-.vscode/*
-!.vscode/settings.json
+.vscode/
 *.swp
 *.swo
 *~
