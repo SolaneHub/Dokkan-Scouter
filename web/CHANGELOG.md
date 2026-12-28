@@ -5,6 +5,14 @@ All notable changes to **Dokkan-Scouter Web (Event Clearing)** will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the web app follows independent Semantic Versioning (`web-vX.Y.Z`, tracked in `src/dokkan_scouter/_version.py` as `__web_version__`).
 
+## [web-v1.2.2] - 2026-12-28
+
+### Web App & UI
+- **Modals & Navigation Streamlining (`web/js/modals.js`, `web/js/modal_boss.js`, `web/js/box.js`, removed `web/js/modal_unit.js`)**: removed the redundant Unit Inspector modal (opening DokkanDB card pages from `⌘K`), added backdrop click-to-close on dialogs, buffered mission checkbox changes until Solve, and fixed Share modal owned-count fallback.
+
+### Backend & Data
+- **HTTP Backlog & Demo Box Removal (`src/dokkan_scouter/ui/web_server.py`, `tools/export_web_data.py`, `.github/workflows/sync-web-data.yml`, removed `web/data/demo_box.json`)**: increased the local web server listen backlog for parallel ES module bursts and removed unused `demo_box.json` generation and sync steps.
+
 ## [web-v1.2.1] - 2026-12-28
 
 ### Web App & UI

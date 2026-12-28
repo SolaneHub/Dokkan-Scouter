@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.1.2] - 2026-12-28
+
+### Automation, Core & UI
+- **Explicit OCR Injection (`automation.vision.engine`, `automation.stamina_meat`, `automation.tasks.base_task`, `automation.tasks.box_scanner`)**: threaded optional `ocr_engine` instances through `Vision`, `get_shared_ocr()`, and stamina refill helpers to remove implicit global OCR coupling in tasks and tests.
+- **Category Pool Cache & Web Server Backlog (`core.catalogs`, `ui.desktop_api`, `ui.web_server`)**: added `max_uncached_fetches` to `load_catalog_pool()`, resolved mission category pools from warm/disk caches before network fallback, and increased `ThreadingHTTPServer` listen backlog (`request_queue_size = 64`) for concurrent ES module loads.
+
+### Web App, Exporter & Testing
+- **Web Cleanup & Integration Test Coverage (`web/js/*`, `tools/export_web_data.py`, `.github/workflows/sync-web-data.yml`, `tests/*`)**: removed the legacy `demo_box.json` export and `modal_unit.js`, consolidated AI parser/solver test suites, and added catalog, updater, and desktop tactical/queue integration tests (paired with `web-v1.2.2`).
+
 ## [v5.1.1] - 2026-12-28
 
 ### Vision & Automation

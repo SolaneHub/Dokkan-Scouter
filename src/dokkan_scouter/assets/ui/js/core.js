@@ -117,7 +117,7 @@ async function initApp() {
     boot = {};
   }
 
-  const verText = 'v' + (boot?.version || '5.1.1') + ' · Local ADB';
+  const verText = 'v' + (boot?.version || '5.1.2') + ' · Local ADB';
   const verEls = document.querySelectorAll('#ver-lbl, [data-version-label]');
   verEls.forEach((el) => { el.textContent = verText; });
 
