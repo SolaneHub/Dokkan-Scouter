@@ -16,6 +16,7 @@ from dokkan_scouter.ai.solver.mission_solver import (
     MissionBundler,
     MissionParser,
 )
+from dokkan_scouter.core.catalogs import load_catalog_pool
 from dokkan_scouter.core.storage.ownership_store import OwnershipStore
 from dokkan_scouter.core.system_tools import AppPaths
 from dokkan_scouter.ui.desktop_queue import (
@@ -341,6 +342,65 @@ class DesktopScouterApi:
             return None
         return MissionBundler.create_batch_from_selection(selected)
 
+    def _filter_pool_by_categories(
+        self,
+        pool: list[Any],
+        cat_ids: list[int] | None,
+        cat_names: list[str] | None,
+    ) -> list[Any]:
+        target_ids: set[int] = {int(c) for c in (cat_ids or ())}
+        if cat_names:
+            resolve_fn = getattr(self._engine.dokkandb, "resolve_category_ids", None)
+            if callable(resolve_fn):
+                with contextlib.suppress(Exception):
+                    resolved = cast("list[Any]", resolve_fn(cat_names))
+                    target_ids.update(int(cid) for cid in resolved)
+        target_names_lower: set[str] = {n.strip().lower() for n in (cat_names or ()) if n.strip()}
+        matched: list[Any] = []
+        for card in pool:
+            raw_ids = getattr(card, "category_ids", None) or ()
+            card_ids = {int(cid) for cid in raw_ids if str(cid).isdigit()}
+            if target_ids and (card_ids & target_ids):
+                matched.append(card)
+                continue
+            if target_names_lower:
+                raw_names = (
+                    getattr(card, "categories", None) or getattr(card, "category_names", None) or ()
+                )
+                card_names = {str(n).strip().lower() for n in raw_names if n}
+                if card_names & target_names_lower:
+                    matched.append(card)
+        return matched
+
+    def _resolve_category_pool(
+        self,
+        cat_ids: list[int] | None,
+        cat_names: list[str] | None,
+        *,
+        has_partial: bool,
+    ) -> list[Any]:
+        warm_pool = self._get_catalog_pool()
+        matched_in_mem = self._filter_pool_by_categories(warm_pool, cat_ids, cat_names)
+        if len(matched_in_mem) >= 6:
+            return warm_pool if has_partial else matched_in_mem
+
+        disk_pool = load_catalog_pool(
+            self._engine.dokkandb,
+            category_ids=cat_ids or None,
+            required_category_names=cat_names or None,
+            strict_category_filter=not has_partial,
+            max_uncached_fetches=0,
+        )
+        seen_ids: set[int] = set()
+        merged: list[Any] = []
+        base_seq = [*matched_in_mem, *disk_pool, *(warm_pool if has_partial else ())]
+        for card in base_seq:
+            cid = int(getattr(card, "card_id", getattr(card, "id", 0)) or 0)
+            if cid > 0 and cid not in seen_ids:
+                seen_ids.add(cid)
+                merged.append(card)
+        return merged if len(merged) >= 6 else warm_pool
+
     def _resolve_forced_leader(self, forced_leader_id: int | None, pool: list[Any]) -> Any | None:
         if not forced_leader_id:
             return None
@@ -451,14 +511,11 @@ class DesktopScouterApi:
                         mission_batch
                         and any(cnt < 6 for cnt, _ in mission_batch.required_categories)
                     )
-                    full_pool = self._engine.load_catalog_pool(
-                        self._engine.dokkandb,
-                        category_ids=cat_ids or None,
-                        required_category_names=cat_names or None,
-                        strict_category_filter=not has_partial,
+                    full_pool = self._resolve_category_pool(
+                        cat_ids,
+                        cat_names,
+                        has_partial=has_partial,
                     )
-                    if len(full_pool) < 6:
-                        full_pool = self._get_catalog_pool()
                 else:
                     full_pool = self._get_catalog_pool()
                 if mode == "lazy":

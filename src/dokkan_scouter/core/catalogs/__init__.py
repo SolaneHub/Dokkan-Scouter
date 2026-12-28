@@ -65,6 +65,7 @@ def load_catalog_pool(
     region: str = "glb",
     *,
     strict_category_filter: bool = True,
+    max_uncached_fetches: int | None = None,
 ) -> list[DokkanCard]:
     """Pre-filters playable catalog stubs and selectively hydrates them with local cache."""
     target_cats: set[int] = {int(c) for c in (category_ids or [])}
@@ -171,9 +172,15 @@ def load_catalog_pool(
                     cards.append(card_obj)
                     hydrated_count += 1
 
+    uncached_to_fetch = (
+        uncached_stubs
+        if max_uncached_fetches is None
+        else uncached_stubs[: max(0, int(max_uncached_fetches))]
+    )
+
     consecutive_blocked = 0
     blocked_status: int | None = None
-    for idx, stub in enumerate(uncached_stubs):
+    for idx, stub in enumerate(uncached_to_fetch):
         cid = _stub_id(stub)
         try:
             full = dokkandb.get_card(cid, region=region)
@@ -205,7 +212,7 @@ def load_catalog_pool(
                 cards.append(
                     parse_card_from_dokkandb(DokkanCard, stub, cached_detail_loader=_detail_loader)
                 )
-            if idx + 1 < len(uncached_stubs) and status is not None:
+            if idx + 1 < len(uncached_to_fetch) and status is not None:
                 time.sleep(0.05)
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
             logger.debug("Failed hydrating catalog card %s: %s", cid, e)

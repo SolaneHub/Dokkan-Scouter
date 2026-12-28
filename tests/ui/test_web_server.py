@@ -362,3 +362,127 @@ def test_web_server_prewarm_and_warm_cache_cli(tmp_path: Path) -> None:
         thread.join(timeout=3)
 
     assert warm_cache_cli(engine=FakeDesktopEngine()) == 0
+
+
+@pytest.mark.fast
+def test_web_server_solve_category_mission_avoids_uncached_http_burst(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+
+    from tests.harness.fake_desktop_engine import make_test_card
+
+    engine = FakeDesktopEngine()
+    engine.dokkandb.cache_dir = str(tmp_path / "empty_dokkandb_cache")
+    engine.dokkandb.catalog = [
+        {
+            "id": 5000 + idx,
+            "name": f"Uncached Pure Saiyan {idx}",
+            "rarity": 5,
+            "element": 10,
+            "category_ids": [1],
+            "category_names": ["Pure Saiyans"],
+            "link_ids": [1, 3, 5],
+            "leader_skill": '"Pure Saiyans" Category Ki +3 and HP, ATK & DEF +170%',
+            "passive_skill_description": "ATK & DEF +150%",
+        }
+        for idx in range(50)
+    ]
+    engine.pool = [make_test_card(100 + idx, f"Warm Card {idx}") for idx in range(7)]
+
+    def _fake_missions(
+        event_name: str | int,
+        region: str = "glb",
+        force_refresh: bool = False,
+        stage_num: int | None = None,
+        event_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        _ = (event_name, region, force_refresh, stage_num, event_id)
+        return [
+            {
+                "id": 9901,
+                "name": 'Clear Stage 1 with 6 "Pure Saiyans" Category characters',
+            }
+        ]
+
+    get_card_calls: list[int] = []
+    orig_get_card = engine.dokkandb.get_card
+
+    def _spy_get_card(
+        card_id: int,
+        region: str = "glb",
+        force_refresh: bool = False,
+        cache_only: bool = False,
+    ) -> dict[str, Any] | None:
+        get_card_calls.append(card_id)
+        return orig_get_card(
+            card_id, region=region, force_refresh=force_refresh, cache_only=cache_only
+        )
+
+    monkeypatch.setattr(engine.dokkandb, "get_challenge_missions", _fake_missions)
+    monkeypatch.setattr(engine.dokkandb, "get_card", _spy_get_card)
+
+    with _running_web_server(tmp_path, engine=engine) as conn:
+        payload = json.dumps(
+            {
+                "eventId": "ev_7001",
+                "stageId": 700101,
+                "stageNum": 1,
+                "difficulty": 3,
+                "stageName": "Stage 1",
+                "eventName": "Supreme Magnificent Battle: Beast",
+                "mode": "bis",
+                "missionIds": [9901],
+            }
+        ).encode("utf-8")
+        started = time.perf_counter()
+        conn.request(
+            "POST",
+            "/api/solve",
+            body=payload,
+            headers={"Content-Type": "application/json"},
+        )
+        resp = conn.getresponse()
+        elapsed = time.perf_counter() - started
+        assert resp.status == 200
+        body = cast("dict[str, Any]", json.loads(resp.read().decode("utf-8")))
+        assert body["ok"] is True
+        assert body["solver_engine"] == "python"
+        assert len(get_card_calls) == 0
+        assert elapsed < 2.0
+
+
+@pytest.mark.fast
+def test_web_server_handles_concurrent_get_burst(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    (tmp_path / "index.html").write_text("<h1>Dokkan</h1>", encoding="utf-8")
+    server = create_web_server(
+        host="127.0.0.1", port=0, web_dir=tmp_path, engine=FakeDesktopEngine()
+    )
+    assert server.request_queue_size >= 64
+    port = int(server.server_address[1])
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
+    thread.start()
+
+    def _fetch(_idx: int) -> int:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        try:
+            conn.request("GET", "/index.html")
+            resp = conn.getresponse()
+            resp.read()
+            return resp.status
+        finally:
+            conn.close()
+
+    try:
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            statuses = list(pool.map(_fetch, range(16)))
+        assert statuses == [200] * 16
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)

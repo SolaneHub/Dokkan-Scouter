@@ -298,6 +298,13 @@ def _start_background_warmup(api: DesktopScouterApi) -> threading.Thread:
     return thread
 
 
+class _ScouterHTTPServer(ThreadingHTTPServer):
+    """HTTP server with a larger listen backlog to handle ES module cold-load bursts."""
+
+    request_queue_size = 64
+    allow_reuse_address = True
+
+
 def create_web_server(
     *,
     host: str = "127.0.0.1",
@@ -316,7 +323,7 @@ def create_web_server(
 
     _BoundHandler.api = api
     handler_factory = functools.partial(_BoundHandler, directory=str(resolved_dir))
-    server = ThreadingHTTPServer((host, port), handler_factory)
+    server = _ScouterHTTPServer((host, port), handler_factory)
     if prewarm:
         _start_background_warmup(api)
     return server
