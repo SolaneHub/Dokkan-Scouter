@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
 
 import pytest
 from tests.harness.fake_dokkandb import FakeDokkanDBClient
+from tests.harness.fake_http import FakeHTTPResponse, FakeHTTPTransport
 
 from dokkan_scouter.ai.models.boss_models import BossEnemy, BossPhase, BossStage
 from dokkan_scouter.ai.models.card_models import CardForm, DokkanCard
@@ -732,7 +732,9 @@ def test_eza_seza_step_classification(
     assert has_seza is expected_seza
 
 
-def test_dokkandb_enrichment_stage_parsing_and_item_slots(tmp_path: Path) -> None:
+def test_dokkandb_enrichment_stage_parsing_and_item_slots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     client = DokkanDBClient(cache_dir=str(tmp_path))
     sample_api_card = {
         "id": 1016031,
@@ -747,10 +749,66 @@ def test_dokkandb_enrichment_stage_parsing_and_item_slots(tmp_path: Path) -> Non
         "special_descriptions": ["Causes supreme damage"],
         "special_descriptions_eza": ["Raises DEF for 1 turn and causes supreme damage"],
     }
-    with (
-        patch.object(client, "get_card", return_value=sample_api_card),
-        patch.object(client, "get_links", return_value=[{"id": 1, "name": "Super Saiyan"}]),
-    ):
+    stage_payload = [
+        {
+            "id": 17370765,
+            "name": "Ultimate Red Zone",
+            "quest_name": "Pure Saiyans Edition Stage 6",
+            "difficulty": 5,
+            "enemy_info": {
+                "battles": [
+                    {
+                        "rounds": [
+                            {
+                                "round_no": 1,
+                                "enemies": [
+                                    {
+                                        "card_id": 9116001,
+                                        "hp": 25_000_000,
+                                        "attack": 850_000,
+                                        "defence": 100_000,
+                                        "enemy_skill_ids": [19420],
+                                    }
+                                ],
+                            }
+                        ]
+                    }
+                ]
+            },
+        }
+    ]
+    transport = (
+        FakeHTTPTransport()
+        .add_route("card?code=1016031", FakeHTTPResponse(json_data=[sample_api_card]))
+        .add_route("links", FakeHTTPResponse(json_data=[{"id": 1, "name": "Super Saiyan"}]))
+        .add_route(
+            "event-stats?code=1737&code2=17370765", FakeHTTPResponse(json_data=stage_payload)
+        )
+        .add_route(
+            "cards-by-ids?ids=",
+            FakeHTTPResponse(json_data=[{"id": 9116001, "name": "Broly", "element": 23}]),
+        )
+        .add_route(
+            "card?code=9116001",
+            FakeHTTPResponse(
+                json_data=[
+                    {
+                        "id": 9116001,
+                        "special_descriptions": ["Causes immense damage to all enemies"],
+                    }
+                ]
+            ),
+        )
+        .add_route(
+            "enemy-skills-by-ids?ids=",
+            FakeHTTPResponse(
+                json_data=[
+                    {"id": 19420, "name": "Guaranteed Hit", "description": "Disables Evasion"}
+                ]
+            ),
+        )
+    )
+    with transport.patch_requests(monkeypatch):
         enriched = enrich_card_data(client, {"id": 1016031, "is_eza": True})
     assert enriched["super_attack"] == "Raises DEF for 1 turn and causes supreme damage"
 
@@ -790,58 +848,7 @@ def test_dokkandb_enrichment_stage_parsing_and_item_slots(tmp_path: Path) -> Non
     assert parsed.transformations[0].passive_tags.dodge_chance_percent == 50
 
     # Stage AoE + cancels_dodge + high-diff multiplier
-    mock_resp = MagicMock(status_code=200)
-    mock_resp.json.return_value = [
-        {
-            "id": 17370765,
-            "name": "Ultimate Red Zone",
-            "quest_name": "Pure Saiyans Edition Stage 6",
-            "difficulty": 5,
-            "enemy_info": {
-                "battles": [
-                    {
-                        "rounds": [
-                            {
-                                "round_no": 1,
-                                "enemies": [
-                                    {
-                                        "card_id": 9116001,
-                                        "hp": 25_000_000,
-                                        "attack": 850_000,
-                                        "defence": 100_000,
-                                        "enemy_skill_ids": [19420],
-                                    }
-                                ],
-                            }
-                        ]
-                    }
-                ]
-            },
-        }
-    ]
-    with (
-        patch("requests.get", return_value=mock_resp),
-        patch.object(
-            client,
-            "get_cards_by_ids",
-            return_value=[{"id": 9116001, "name": "Broly", "element": 23}],
-        ),
-        patch.object(
-            client,
-            "get_card",
-            return_value={
-                "id": 9116001,
-                "special_descriptions": ["Causes immense damage to all enemies"],
-            },
-        ),
-        patch.object(
-            client,
-            "get_enemy_skills_by_ids",
-            return_value=[
-                {"id": 19420, "name": "Guaranteed Hit", "description": "Disables Evasion"}
-            ],
-        ),
-    ):
+    with transport.patch_requests(monkeypatch):
         info = client.get_stage_boss_info(1737, 17370765, force_refresh=True)
     assert info is not None
     phase = BossStage.from_dokkandb(info).phases[0]

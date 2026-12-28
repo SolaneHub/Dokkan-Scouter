@@ -1,0 +1,606 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from tests.harness.fake_desktop_engine import (
+    ConfigurableDokkanDB,
+    FakeDesktopEngine,
+    RealSolverAdapter,
+    make_test_card,
+)
+
+from dokkan_scouter.ai.models.card_models import DokkanCard
+from dokkan_scouter.core.storage.ownership_store import OwnershipStore
+from dokkan_scouter.core.system_tools import AppPaths
+from dokkan_scouter.ui.desktop_api import DesktopScouterApi
+
+_FIXTURES_DIR = Path(__file__).resolve().parents[1] / "fixtures"
+_SAMPLE_BOX_PATH = _FIXTURES_DIR / "sample_user_box.json"
+_BOSS_STAGES_PATH = _FIXTURES_DIR / "boss_stages_fixture.json"
+
+_EXPECTED_SOLVE_OK_KEYS: frozenset[str] = frozenset(
+    {
+        "ok",
+        "stage_name",
+        "event_name",
+        "mission_summary",
+        "stage_meta",
+        "phases",
+        "threats",
+        "covered_threats",
+        "rot1",
+        "rot2",
+        "floaters",
+        "rot1_shared_links",
+        "rot1_shared_ki_links",
+        "rot2_shared_links",
+        "rot2_shared_ki_links",
+        "recommended_items",
+        "loadout",
+        "tactical_notes",
+        "bench",
+        "tactical_analysis",
+        "unconfirmed_cards",
+        "owned_count",
+        "excluded_cards",
+    }
+)
+
+_EXPECTED_SOLVE_ERROR_KEYS: frozenset[str] = frozenset(
+    {"ok", "error", "threats", "covered_threats", "stage_meta", "phases", "excluded_cards"}
+)
+
+_EXPECTED_SLOT_KEYS: frozenset[str] = frozenset(
+    {
+        "card_id",
+        "name",
+        "subtitle",
+        "card_type",
+        "color",
+        "rarity",
+        "is_eza",
+        "is_seza",
+        "is_rainbow",
+        "potential_percent",
+        "leader_skill",
+        "passive_summary",
+        "links",
+        "kit_tags",
+        "slot1_def",
+        "slot2_def",
+        "worst_sa_dmg",
+        "post_sa_dmg",
+        "worst_phase",
+        "slot1_viable",
+        "lead_boost",
+        "score",
+        "is_friend",
+        "slot_badge",
+        "thumb_url",
+        "art_url",
+        "bg_url",
+        "effect_url",
+        "cutin_url",
+    }
+)
+
+
+def _load_fixture_cards() -> list[DokkanCard]:
+    raw_box = json.loads(_SAMPLE_BOX_PATH.read_text(encoding="utf-8"))
+    return [DokkanCard.from_dict(dict(c)) for c in raw_box["cards"]]
+
+
+def _load_fixture_stage(slug: str) -> dict[str, Any]:
+    raw_stages = json.loads(_BOSS_STAGES_PATH.read_text(encoding="utf-8"))
+    for stage in raw_stages["stages"]:
+        if stage["slug"] == slug:
+            return dict(stage)
+    msg = f"Stage fixture not found: {slug}"
+    raise AssertionError(msg)
+
+
+def _assert_solve_ok_schema(payload: dict[str, Any]) -> None:
+    assert payload["ok"] is True
+    assert _EXPECTED_SOLVE_OK_KEYS.issubset(payload.keys())
+    assert len(payload["rot1"]) == 2
+    assert len(payload["rot2"]) == 2
+    assert len(payload["floaters"]) == 2
+
+    meta = payload["stage_meta"]
+    assert {
+        "total_battles",
+        "is_multi_battle",
+        "max_item_slots",
+        "allow_support_memory",
+        "worst_sa",
+        "restrictions",
+        "mechanics",
+    }.issubset(meta.keys())
+
+    loadout = payload["loadout"]
+    assert {
+        "items_allowed",
+        "max_item_slots",
+        "items",
+        "memory_allowed",
+        "support_memory",
+    }.issubset(loadout.keys())
+
+    for slot_key in ("rot1", "rot2", "floaters"):
+        for slot in payload[slot_key]:
+            assert _EXPECTED_SLOT_KEYS.issubset(slot.keys())
+            assert isinstance(slot["card_id"], int)
+            assert isinstance(slot["kit_tags"], list)
+            assert isinstance(slot["links"], list)
+            assert isinstance(slot["slot1_viable"], bool)
+            assert isinstance(slot["score"], (int, float))
+
+    for phase in payload["phases"]:
+        assert {
+            "phase",
+            "battle_index",
+            "round_index",
+            "is_new_battle",
+            "boss_name",
+            "element",
+            "element_color",
+            "hp",
+            "atk",
+            "sa",
+            "sa_range",
+            "actions",
+            "gimmicks",
+            "is_multi_enemy",
+            "enemy_count",
+        }.issubset(phase.keys())
+
+    # Contract parity requires strict JSON round-trip serializability.
+    roundtrip = json.loads(json.dumps(payload))
+    assert roundtrip["ok"] is True
+
+
+def _assert_solve_error_schema(payload: dict[str, Any]) -> None:
+    assert payload["ok"] is False
+    assert _EXPECTED_SOLVE_ERROR_KEYS.issubset(payload.keys())
+    assert isinstance(payload["error"], str)
+    assert payload["error"]
+    assert payload["covered_threats"] == []
+    assert isinstance(payload["threats"], list)
+    assert isinstance(payload["stage_meta"], dict)
+    assert isinstance(payload["phases"], list)
+    assert isinstance(payload["excluded_cards"], list)
+    json.loads(json.dumps(payload))
+
+
+@pytest.fixture
+def desktop_api(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> tuple[DesktopScouterApi, FakeDesktopEngine]:
+    monkeypatch.setattr(
+        "dokkan_scouter.core.system_tools.AppPaths.get_base_dir",
+        lambda: str(tmp_path),
+    )
+    engine = FakeDesktopEngine()
+    return DesktopScouterApi(engine), engine
+
+
+def test_desktop_api_queue_pipeline_and_presets(
+    desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
+) -> None:
+    api, _ = desktop_api
+
+    empty_start = api.start_queue()
+    assert empty_start["ok"] is False
+    assert "empty" in empty_start["error"].lower()
+
+    bad_mode = api.add_queue_job("invalid", "Bad Job", {})
+    assert bad_mode["ok"] is False
+
+    added_eza = api.add_queue_job("eza", "EZA Level 30", {"target": "30"})
+    added_stage = api.add_queue_job(
+        "stage", "Link Level 31-4", {"use_boost": True, "use_meat": True}
+    )
+    added_scan = api.add_queue_job("scan", "Full Box Scan", {"fresh": True})
+    assert added_eza["ok"] is True
+    assert added_stage["ok"] is True
+    assert added_scan["ok"] is True
+
+    j1 = added_eza["job"]["id"]
+    j2 = added_stage["job"]["id"]
+    j3 = added_scan["job"]["id"]
+
+    reordered = api.reorder_queue_jobs([j3, j1, j2])
+    assert [j["id"] for j in reordered["jobs"]] == [j3, j1, j2]
+
+    # Starting queue launches first job in reordered list and tracks sequential state
+    started = api.start_queue()
+    assert started["ok"] is True
+    assert started["running"] is True
+    assert started["active_job_id"] == j3
+    assert started["active_index"] == 0
+    assert started["started_job"]["status"] == "running"
+    assert api.get_bot_status()["running"] is True
+
+    # Saving preset snapshots queue; overwriting updates same name
+    bad_preset = api.save_queue_preset("   ")
+    assert bad_preset["ok"] is False
+    saved = api.save_queue_preset("Daily Routine")
+    assert saved["ok"] is True
+    assert len(saved["presets"]) == 1
+    assert saved["presets"][0]["name"] == "Daily Routine"
+    assert len(saved["presets"][0]["jobs"]) == 3
+
+    removed_missing = api.remove_queue_job("does-not-exist")
+    assert removed_missing["ok"] is False
+
+    removed_active = api.remove_queue_job(j3)
+    assert removed_active["ok"] is True
+    assert removed_active["running"] is False
+    assert removed_active["active_job_id"] is None
+    assert [j["id"] for j in removed_active["jobs"]] == [j1, j2]
+
+    cleared = api.clear_queue()
+    assert cleared["ok"] is True
+    assert cleared["jobs"] == []
+    assert cleared["active_index"] is None
+    assert cleared["running"] is False
+    # Presets remain intact across clear
+    assert len(cleared["presets"]) == 1
+
+
+def test_desktop_api_queue_sequential_execution_reorder_and_stop(
+    desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
+) -> None:
+    api, engine = desktop_api
+
+    initial_state = api.get_queue_state()
+    assert initial_state == {
+        "jobs": [],
+        "active_index": None,
+        "active_job_id": None,
+        "running": False,
+        "presets": [],
+    }
+
+    j1 = api.add_queue_job("eza", "EZA 30", {"target": "30"})["job"]["id"]
+    j2 = api.add_queue_job("stage", "Link Farm", {"use_boost": True, "use_meat": True})["job"]["id"]
+    j3 = api.add_queue_job("scan", "Box Scan", {"fresh": True})["job"]["id"]
+
+    # Safety policy no_refill must force use_meat=False and max_runs fills unset runs.
+    assert api.update_safety_config({"refill_policy": "no_refill", "max_runs": 12})["ok"] is True
+
+    started = api.start_queue()
+    assert started["ok"] is True
+    assert started["active_job_id"] == j1
+    assert started["active_index"] == 0
+
+    # Reordering while running must preserve active_job_id and track its new active_index.
+    reordered = api.reorder_queue_jobs([j3, j1, j2, "unknown-id"])
+    assert [j["id"] for j in reordered["jobs"]] == [j3, j1, j2]
+    assert reordered["active_job_id"] == j1
+    assert reordered["active_index"] == 1
+
+    # Removing a job BEFORE active_index must decrement active_index without stopping.
+    removed_before = api.remove_queue_job(j3)
+    assert removed_before["ok"] is True
+    assert removed_before["running"] is True
+    assert removed_before["active_job_id"] == j1
+    assert removed_before["active_index"] == 0
+
+    # Advancing moves sequentially from j1 (done) -> j2 (running) with safety overrides applied.
+    adv1 = api.advance_queue(success=True, auto_advance=True)
+    assert adv1["ok"] is True
+    assert adv1["advanced"] is True
+    assert adv1["active_job_id"] == j2
+    assert adv1["jobs"][0]["status"] == "done"
+    assert adv1["jobs"][1]["status"] == "running"
+    assert engine.start_stage_calls[-1]["use_meat"] is False
+    assert engine.start_stage_calls[-1]["runs"] == 12
+
+    # Advancing final job with success finishes the queue cleanly.
+    adv_end = api.advance_queue(success=True, auto_advance=True)
+    assert adv_end["ok"] is True
+    assert adv_end["advanced"] is False
+    assert adv_end["running"] is False
+    assert adv_end["active_index"] is None
+    assert [j["status"] for j in adv_end["jobs"]] == ["done", "done"]
+
+    # Preset save/overwrite/load/delete lifecycle.
+    assert api.save_queue_preset("FarmSet")["ok"] is True
+    assert api.add_queue_job("scan", "Extra Scan", {})["ok"] is True
+    overwritten = api.save_queue_preset("FarmSet")
+    assert overwritten["ok"] is True
+    assert len(overwritten["presets"]) == 1
+    assert len(overwritten["presets"][0]["jobs"]) == 3
+
+    assert api.load_queue_preset("Missing")["ok"] is False
+    loaded = api.load_queue_preset("FarmSet")
+    assert loaded["ok"] is True
+    assert loaded["loaded_preset"] == "FarmSet"
+    assert len(loaded["jobs"]) == 3
+    assert all(j["status"] == "pending" for j in loaded["jobs"])
+    assert loaded["running"] is False
+    assert loaded["active_index"] is None
+
+    assert api.delete_queue_preset("Missing")["ok"] is False
+    deleted = api.delete_queue_preset("FarmSet")
+    assert deleted["ok"] is True
+    assert deleted["presets"] == []
+
+
+def test_desktop_api_queue_failure_and_cancellation_paths(
+    desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
+) -> None:
+    api, engine = desktop_api
+
+    j1 = api.add_queue_job("eza", "EZA Fail", {"target": "10"})["job"]["id"]
+    j2 = api.add_queue_job("scan", "Scan Next", {})["job"]["id"]
+
+    # If connect fails during start_queue, job transitions to error and queue stays stopped.
+    engine.connect_error = ConnectionError("ADB device offline")
+    failed_start = api.start_queue()
+    assert failed_start["ok"] is False
+    assert failed_start["running"] is False
+    assert failed_start["active_index"] is None
+    assert "ADB device offline" in failed_start["error"]
+    assert failed_start["jobs"][0]["status"] == "error"
+
+    # Restore connect, start queue, then stop active job via advance(success=False).
+    engine.connect_error = None
+    started = api.start_queue()
+    assert started["ok"] is True
+    assert started["active_job_id"] == j1
+
+    stopped = api.advance_queue(success=False, auto_advance=True)
+    assert stopped["ok"] is True
+    assert stopped["advanced"] is False
+    assert stopped["running"] is False
+    assert stopped["active_index"] is None
+    assert stopped["jobs"][0]["status"] == "error"
+    assert stopped["jobs"][1]["id"] == j2
+    assert stopped["jobs"][1]["status"] == "pending"
+
+    # auto_advance=False marks done without launching next job.
+    restarted = api.start_queue()
+    assert restarted["ok"] is True
+    paused_q = api.advance_queue(success=True, auto_advance=False)
+    assert paused_q["ok"] is True
+    assert paused_q["advanced"] is False
+    assert paused_q["running"] is False
+    assert paused_q["jobs"][0]["status"] == "done"
+    assert paused_q["jobs"][1]["status"] == "pending"
+
+    # Re-starting skips already-done jobs and starts j2.
+    resumed_q = api.start_queue()
+    assert resumed_q["ok"] is True
+    assert resumed_q["active_job_id"] == j2
+
+
+def test_desktop_api_tactical_solve_end_to_end_schema(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        "dokkan_scouter.core.system_tools.AppPaths.get_base_dir",
+        lambda: str(tmp_path),
+    )
+    stage_payload = _load_fixture_stage("smb_beast_gohan")
+    fixture_cards = _load_fixture_cards()
+
+    dokkandb = ConfigurableDokkanDB(
+        active_events=[
+            {
+                "id": 201,
+                "name": "Supreme Magnificent Battle: Super Hero Edition",
+                "listbutton_image_path": "event/201_banner.png",
+                "is_currently_open": True,
+            }
+        ],
+        boss_info=stage_payload,
+    )
+    engine = FakeDesktopEngine(
+        dokkandb=dokkandb,
+        team_builder=RealSolverAdapter(),
+    )
+    engine.pool = fixture_cards
+
+    api = DesktopScouterApi(engine)
+    assert api.catalog_status() == {"catalog_ready": False, "catalog_warming": False}
+    warmed_count = api.warm_catalog_cache()
+    assert warmed_count == len(fixture_cards)
+    assert api.catalog_status() == {"catalog_ready": True, "catalog_warming": False}
+
+    solved = api.solve_stage(
+        event_id=int(stage_payload["event_id"]),
+        stage_id=int(stage_payload["stage_id"]),
+        difficulty=int(stage_payload["difficulty"]),
+        stage_name=str(stage_payload["stage_name"]),
+        event_name=str(stage_payload["event_name"]),
+        mode="lazy",
+    )
+    _assert_solve_ok_schema(solved)
+    assert solved["stage_name"] == stage_payload["stage_name"]
+    assert solved["event_name"] == stage_payload["event_name"]
+    assert len(solved["phases"]) == len(stage_payload["phases"])
+    assert isinstance(solved["tactical_notes"], list)
+    assert isinstance(solved["bench"], list)
+    assert len(solved["unconfirmed_cards"]) > 0
+    assert solved["owned_count"] == 0
+
+    # Verify excluded_ids_override excludes specified units from the solved roster.
+    excluded_ids = {10001, 10009, 10012}
+    pivoted = api.solve_stage(
+        event_id=int(stage_payload["event_id"]),
+        stage_id=int(stage_payload["stage_id"]),
+        difficulty=int(stage_payload["difficulty"]),
+        stage_name=str(stage_payload["stage_name"]),
+        event_name=str(stage_payload["event_name"]),
+        mode="lazy",
+        excluded_ids_override=excluded_ids,
+    )
+    _assert_solve_ok_schema(pivoted)
+    picked_ids = {
+        slot["card_id"] for slot in (*pivoted["rot1"], *pivoted["rot2"], *pivoted["floaters"])
+    }
+    assert picked_ids.isdisjoint(excluded_ids)
+
+
+def test_desktop_api_missions_bootstrap_box_and_scanned_mode(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        "dokkan_scouter.core.system_tools.AppPaths.get_base_dir",
+        lambda: str(tmp_path),
+    )
+    # Seed user_box.json and ownership.json in tmp_path.
+    box_path = Path(AppPaths.get_user_box_path())
+    box_path.write_text(json.dumps({"cards": []}), encoding="utf-8")
+
+    store = OwnershipStore()
+    store.mark_owned([100])
+    store.mark_missing([105])
+    store.set_potential(100, 100)
+    store.save()
+
+    engine = FakeDesktopEngine(
+        dokkandb=ConfigurableDokkanDB(
+            active_events=[],
+            all_events=[
+                {
+                    "id": 8001,
+                    "name": "Ultimate Red Zone: Movie Edition",
+                    "event_image_path": "event/8001_hero.png",
+                    "is_currently_open": False,
+                    "active": "portal",
+                }
+            ],
+            boss_info=_load_fixture_stage("rz_broly"),
+            challenge_missions=[],
+            event_missions=[
+                {
+                    "id": 501,
+                    "name": "Pure Saiyans Clear",
+                    "description": 'Clear Stage 7 with 6 "Pure Saiyans" Category characters.',
+                }
+            ],
+        )
+    )
+    api = DesktopScouterApi(engine)
+    api.warm_catalog_cache()
+
+    boot = api.bootstrap()
+    assert boot["dokkandb_synced"] is True
+    assert boot["events"][0]["id"] == 8001
+    assert boot["events"][0]["is_portal"] is True
+    assert boot["has_user_box"] is True
+    assert boot["owned_count"] == 1
+    assert boot["excluded_cards"][0]["card_id"] == 105
+    assert boot["excluded_cards"][0]["name"] == "Super Gogeta"
+    assert boot["box_lr_count"] == len(engine.pool)
+    assert boot["box_rainbow_count"] >= 1
+
+    # Fallback from get_challenge_missions (empty) to get_event_missions.
+    missions = api.get_stage_missions(8001, "Ultimate Red Zone: Movie Edition", 7)
+    assert missions["event_id"] == 8001
+    assert missions["stage_num"] == 7
+    assert isinstance(missions["missions"], list)
+    assert isinstance(missions["batches"], list)
+
+    # Scanned mode with empty owned override matches contract error schema.
+    empty_scan = api.solve_stage(
+        event_id=8001,
+        stage_id=10101,
+        difficulty=1,
+        stage_name="Stage 7: Broly",
+        event_name="Ultimate Red Zone: Movie Edition",
+        mode="scanned",
+        owned_ids_override=set(),
+    )
+    _assert_solve_error_schema(empty_scan)
+    assert "no scanned" in empty_scan["error"].lower()
+
+    # Scanned mode with 6 valid IDs and potential override succeeds and validates schema.
+    subset_ids = {100, 101, 102, 103, 104, 105}
+    scanned = api.solve_stage(
+        event_id=8001,
+        stage_id=10101,
+        difficulty=1,
+        stage_name="Stage 7: Broly",
+        event_name="Ultimate Red Zone: Movie Edition",
+        mode="scanned",
+        owned_ids_override=subset_ids,
+        potential_map_override={100: 100, 101: 79},
+    )
+    _assert_solve_ok_schema(scanned)
+    all_slots = (*scanned["rot1"], *scanned["rot2"], *scanned["floaters"])
+    by_id = {s["card_id"]: s for s in all_slots}
+    assert by_id[100]["is_rainbow"] is True
+    assert by_id[100]["potential_percent"] == 100
+    assert by_id[101]["potential_percent"] == 79
+
+    # Scanned mode with too few cards after exclusions returns clean error schema.
+    too_few = api.solve_stage(
+        event_id=8001,
+        stage_id=10101,
+        difficulty=1,
+        stage_name="Stage 7: Broly",
+        event_name="Ultimate Red Zone: Movie Edition",
+        mode="scanned",
+        owned_ids_override={100, 101, 102, 103, 104, 105},
+        excluded_ids_override={104, 105},
+    )
+    _assert_solve_error_schema(too_few)
+    assert "fewer than 6" in too_few["error"].lower()
+
+
+def test_desktop_api_corrupt_box_and_dokkandb_failures(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        "dokkan_scouter.core.system_tools.AppPaths.get_base_dir",
+        lambda: str(tmp_path),
+    )
+    corrupt_box = Path(AppPaths.get_user_box_path())
+    corrupt_box.write_text("{not valid json", encoding="utf-8")
+
+    engine = FakeDesktopEngine(
+        dokkandb=ConfigurableDokkanDB(
+            fail_events=True,
+            fail_boss_info=True,
+            fail_missions=True,
+        ),
+        load_user_box_error=ValueError("Corrupt user_box.json"),
+        list_devices_error=RuntimeError("ADB server crashed"),
+    )
+
+    api = DesktopScouterApi(engine)
+
+    # bootstrap must degrade gracefully with corrupt box, failing DokkanDB, and failing ADB.
+    boot = api.bootstrap()
+    assert boot["dokkandb_synced"] is False
+    assert boot["events"] == []
+    assert boot["devices"] == []
+    assert boot["has_user_box"] is False
+    assert boot["user_box_count"] == 0
+
+    # get_stage_missions must return empty collections instead of raising.
+    missions = api.get_stage_missions(999, "Broken Event", 1)
+    assert missions == {"event_id": 999, "stage_num": 1, "missions": [], "batches": []}
+
+    # solve_stage(mode="scanned") with corrupt box returns standardized error payload.
+    scanned_err = api.solve_stage(999, 99901, 1, "Stage 1", "Broken Event", mode="scanned")
+    _assert_solve_error_schema(scanned_err)
+
+    # solve_stage(mode="lazy") still succeeds using fallback stage when boss_info fails.
+    lazy_ok = api.solve_stage(
+        999,
+        99901,
+        1,
+        "Stage 1",
+        "Broken Event",
+        mode="lazy",
+        forced_leader_id=make_test_card(100, "Super Saiyan Goku").id,
+    )
+    _assert_solve_ok_schema(lazy_ok)

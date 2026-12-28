@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pytest
+from tests.harness.fake_http import FakeHTTPResponse, FakeHTTPTransport
 
 from dokkan_scouter.core.catalogs import load_catalog_pool
 from dokkan_scouter.core.storage.box_store import (
@@ -139,12 +140,20 @@ def test_get_playable_catalog_real_compact_schema(
         },
     ]
 
-    def _fake_catalog(**_kw: Any) -> list[dict[str, Any]]:
-        return sample_catalog
-
+    transport = (
+        FakeHTTPTransport()
+        .add_route(
+            "cards-catalog-with-transformations?chunk=1",
+            FakeHTTPResponse(json_data=sample_catalog),
+        )
+        .add_route(
+            "cards-catalog-with-transformations?chunk=2",
+            FakeHTTPResponse(json_data=[]),
+        )
+    )
     client = DokkanDBClient(cache_dir=str(tmp_path))
-    monkeypatch.setattr(client, "get_cards_catalog", _fake_catalog)
-    playable = client.get_playable_catalog(category_ids=[91])
+    with transport.patch_requests(monkeypatch):
+        playable = client.get_playable_catalog(category_ids=[91])
     assert [c["id"] for c in playable] == [1013391]
 
 
@@ -173,43 +182,45 @@ def test_load_catalog_pool_prefilters_and_hydrates_only_matching_stubs(
             "transformation_ids": [],
         },
     ]
+    transport = (
+        FakeHTTPTransport()
+        .add_route(
+            "cards-catalog-with-transformations?chunk=1",
+            FakeHTTPResponse(json_data=stubs),
+        )
+        .add_route(
+            "cards-catalog-with-transformations?chunk=2",
+            FakeHTTPResponse(json_data=[]),
+        )
+        .add_route(
+            "categories",
+            FakeHTTPResponse(json_data=[{"id": 91, "name": "Tournament Participants"}]),
+        )
+        .add_route(
+            "card?code=1030001",
+            FakeHTTPResponse(
+                json_data=[
+                    {
+                        "id": 1030001,
+                        "name": "Tournament Unit",
+                        "rarity": 5,
+                        "element": 13,
+                        "categories": [{"id": 91, "name": "Tournament Participants"}],
+                        "leader_skill": {
+                            "description": "Tournament Participants Ki +3 and HP, ATK & DEF +200%"
+                        },
+                        "passive_skill_set": {"description": "ATK & DEF +200%"},
+                    }
+                ]
+            ),
+        )
+        .add_route("link-skills-with-efficacies", FakeHTTPResponse(json_data=[]))
+    )
     client = DokkanDBClient(cache_dir=str(tmp_path))
-    hydrated_calls: list[int] = []
-
-    def _fake_get_card(cid: int, **_kw: Any) -> dict[str, Any]:
-        hydrated_calls.append(cid)
-        return {
-            "id": cid,
-            "name": "Tournament Unit",
-            "rarity": 5,
-            "element": 13,
-            "categories": [{"id": 91, "name": "Tournament Participants"}],
-            "leader_skill": {
-                "description": "Tournament Participants Ki +3 and HP, ATK & DEF +200%"
-            },
-            "passive_skill_set": {"description": "ATK & DEF +200%"},
-        }
-
-    def _fake_playable(**_kw: Any) -> list[dict[str, Any]]:
-        return stubs
-
-    def _fake_categories(**_kw: Any) -> list[dict[str, Any]]:
-        return [{"id": 91, "name": "Tournament Participants"}]
-
-    def _fake_none(*_a: Any, **_kw: Any) -> None:
-        return None
-
-    def _fake_links(**_kw: Any) -> dict[str, Any]:
-        return {}
-
-    monkeypatch.setattr(client, "get_playable_catalog", _fake_playable)
-    monkeypatch.setattr(client, "get_categories", _fake_categories)
-    monkeypatch.setattr(client, "get_card", _fake_get_card)
-    monkeypatch.setattr(client, "get_card_stats_with_hp", _fake_none)
-    monkeypatch.setattr(client, "get_card_calculator_passive", _fake_none)
-    monkeypatch.setattr(client, "get_link_skills_lv10", _fake_links)
-
-    pool = load_catalog_pool(client, required_category_names=["Tournament Participants"])
-    assert hydrated_calls == [1030001]
+    with transport.patch_requests(monkeypatch):
+        pool = load_catalog_pool(client, required_category_names=["Tournament Participants"])
+    hydrated_card_urls = [url for url in transport.urls if "card?code=" in url]
+    assert len(hydrated_card_urls) == 1
+    assert "card?code=1030001" in hydrated_card_urls[0]
     assert len(pool) == 1
     assert pool[0].card_id == 1030001

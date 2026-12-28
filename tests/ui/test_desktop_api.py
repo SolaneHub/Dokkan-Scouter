@@ -2,15 +2,13 @@ from __future__ import annotations
 
 import base64
 import json
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import Any
 
 import pytest
 from tests.harness.fake_desktop_engine import FakeDesktopEngine
 
 from dokkan_scouter.ui.desktop_api import DesktopScouterApi
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 @pytest.fixture
@@ -186,70 +184,6 @@ def test_desktop_api_window_controls_and_platform(
     assert api.get_platform_info() == {"os": "linux"}
 
 
-def test_desktop_api_queue_pipeline_and_presets(
-    desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
-) -> None:
-    api, _ = desktop_api
-
-    empty_start = api.start_queue()
-    assert empty_start["ok"] is False
-    assert "empty" in empty_start["error"].lower()
-
-    bad_mode = api.add_queue_job("invalid", "Bad Job", {})
-    assert bad_mode["ok"] is False
-
-    added_eza = api.add_queue_job("eza", "EZA Level 30", {"target": "30"})
-    added_stage = api.add_queue_job(
-        "stage", "Link Level 31-4", {"use_boost": True, "use_meat": True}
-    )
-    added_scan = api.add_queue_job("scan", "Full Box Scan", {"fresh": True})
-    assert added_eza["ok"] is True
-    assert added_stage["ok"] is True
-    assert added_scan["ok"] is True
-
-    j1 = added_eza["job"]["id"]
-    j2 = added_stage["job"]["id"]
-    j3 = added_scan["job"]["id"]
-
-    reordered = api.reorder_queue_jobs([j3, j1, j2])
-    assert [j["id"] for j in reordered["jobs"]] == [j3, j1, j2]
-
-    # Starting queue launches first job in reordered list and tracks sequential state
-    started = api.start_queue()
-    assert started["ok"] is True
-    assert started["running"] is True
-    assert started["active_job_id"] == j3
-    assert started["active_index"] == 0
-    assert started["started_job"]["status"] == "running"
-    assert api.get_bot_status()["running"] is True
-
-    # Saving preset snapshots queue; overwriting updates same name
-    bad_preset = api.save_queue_preset("   ")
-    assert bad_preset["ok"] is False
-    saved = api.save_queue_preset("Daily Routine")
-    assert saved["ok"] is True
-    assert len(saved["presets"]) == 1
-    assert saved["presets"][0]["name"] == "Daily Routine"
-    assert len(saved["presets"][0]["jobs"]) == 3
-
-    removed_missing = api.remove_queue_job("does-not-exist")
-    assert removed_missing["ok"] is False
-
-    removed_active = api.remove_queue_job(j3)
-    assert removed_active["ok"] is True
-    assert removed_active["running"] is False
-    assert removed_active["active_job_id"] is None
-    assert [j["id"] for j in removed_active["jobs"]] == [j1, j2]
-
-    cleared = api.clear_queue()
-    assert cleared["ok"] is True
-    assert cleared["jobs"] == []
-    assert cleared["active_index"] is None
-    assert cleared["running"] is False
-    # Presets remain intact across clear
-    assert len(cleared["presets"]) == 1
-
-
 def test_desktop_api_safety_config_and_diagnostics_bundle(
     desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
 ) -> None:
@@ -293,3 +227,62 @@ def test_desktop_api_safety_config_and_diagnostics_bundle(
     roundtrip = json.loads(json.dumps(bundle))
     assert roundtrip["ok"] is True
     assert roundtrip["safety"]["refill_policy"] == "no_refill"
+
+
+def test_desktop_api_adb_quick_actions_and_error_resilience(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        "dokkan_scouter.core.system_tools.AppPaths.get_base_dir",
+        lambda: str(tmp_path),
+    )
+    engine = FakeDesktopEngine()
+    api = DesktopScouterApi(engine)
+
+    assert api.adb_quick_action("restart_adb")["ok"] is True
+    assert api.adb_quick_action("wake_screen")["ok"] is True
+    assert api.adb_quick_action("tap_center")["ok"] is True
+    snap = api.adb_quick_action("save_snapshot")
+    assert snap["ok"] is True
+    assert "dokkan_snap_" in snap["message"]
+    assert any(Path(tmp_path / "snapshots").glob("dokkan_snap_*.png"))
+
+    bad_action = api.adb_quick_action("invalid_action")
+    assert bad_action["ok"] is False
+    assert "Unknown ADB action" in bad_action["error"]
+
+    # Disconnected device / failing ADB methods return clean {ok: False, error: ...}.
+    def _boom(*_args: Any, **_kwargs: Any) -> Any:
+        msg = "device not found"
+        raise RuntimeError(msg)
+
+    engine.connect_error = RuntimeError("device not found")
+    monkeypatch.setattr(engine.adb, "connect_usb", _boom)
+    monkeypatch.setattr(engine.adb, "build_wireless_qr_payload", _boom)
+    monkeypatch.setattr(engine.adb, "pair_wireless_qr", _boom)
+    monkeypatch.setattr(engine.adb, "enable_wifi_from_usb", _boom)
+    monkeypatch.setattr(engine.adb, "get_device_telemetry", _boom)
+    monkeypatch.setattr(engine.adb, "restart_server", _boom)
+    monkeypatch.setattr(engine, "start_scrcpy", _boom)
+    monkeypatch.setattr(engine, "diagnose_environment", _boom)
+    monkeypatch.setattr(engine, "inspect_current_state", _boom)
+    monkeypatch.setattr(engine, "save_screenshot_to_file", _boom)
+
+    assert api.connect_device()["ok"] is False
+    assert api.connect_device()["devices"] == []
+    assert api.connect_usb()["ok"] is False
+    assert api.connect_usb()["devices"] == []
+    assert api.build_wireless_qr()["ok"] is False
+    assert api.complete_wireless_qr("svc", "123456")["ok"] is False
+    assert api.enable_wifi_adb()["ok"] is False
+    assert api.get_device_telemetry() == {
+        "ok": False,
+        "error": "device not found",
+        "telemetry": {},
+    }
+    assert api.adb_quick_action("restart_adb")["ok"] is False
+    assert api.toggle_scrcpy(True)["ok"] is False
+    assert api.diagnose_environment()["ok"] is False
+    assert api.inspect_screen_state()["ok"] is False
+    assert api.capture_screenshot()["ok"] is False
+    assert api.start_bot("eza", target="30")["ok"] is False

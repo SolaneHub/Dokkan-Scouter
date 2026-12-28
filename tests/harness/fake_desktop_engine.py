@@ -11,6 +11,7 @@ from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
 from dokkan_scouter.ai.models.card_models import DokkanCard
 from dokkan_scouter.ai.models.team_models import RotationPair, TeamRecommendation
+from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
 from dokkan_scouter.automation.vision.game_state import GameState
 from dokkan_scouter.core.bot_engine import BotEngineProtocol
 
@@ -165,11 +166,26 @@ class FakeDesktopTeamBuilder:
 class FakeDesktopEngine:
     """In-memory BotEngineProtocol implementation for Desktop API and HTML flow tests."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        dokkandb: Any | None = None,
+        team_builder: Any | None = None,
+        connect_error: Exception | None = None,
+        load_user_box_error: Exception | None = None,
+        list_devices_error: Exception | None = None,
+    ) -> None:
         self.config: dict[str, Any] = {}
-        self.dokkandb = FakeDesktopDokkanDB()
-        self.team_builder = FakeDesktopTeamBuilder()
+        self.dokkandb: Any = dokkandb if dokkandb is not None else FakeDesktopDokkanDB()
+        self.team_builder: Any = (
+            team_builder if team_builder is not None else FakeDesktopTeamBuilder()
+        )
         self.adb = FakeDesktopADB()
+        self.connect_error = connect_error
+        self.load_user_box_error = load_user_box_error
+        self.list_devices_error = list_devices_error
+        self.start_stage_calls: list[dict[str, Any]] = []
+        self.on_start_stage: Callable[[dict[str, Any]], None] | None = None
         self.pool: list[DokkanCard] = [
             make_test_card(100, "Super Saiyan Goku"),
             make_test_card(101, "Super Saiyan Vegeta"),
@@ -219,9 +235,13 @@ class FakeDesktopEngine:
 
     def load_user_box(self, box_path: str | None = None) -> list[DokkanCard]:
         _ = box_path
+        if self.load_user_box_error is not None:
+            raise self.load_user_box_error
         return list(self.pool)
 
     def list_devices(self) -> list[dict[str, str]]:
+        if self.list_devices_error is not None:
+            raise self.list_devices_error
         return [{"serial": "emulator-5554", "status": "device", "model": "Pixel"}]
 
     def get_status_summary(self) -> dict[str, Any]:
@@ -236,6 +256,8 @@ class FakeDesktopEngine:
         return self._running
 
     def connect(self, serial: str | None = None) -> str:
+        if self.connect_error is not None:
+            raise self.connect_error
         return serial or "emulator-5554"
 
     def start_eza_farm(
@@ -262,7 +284,18 @@ class FakeDesktopEngine:
         filter_ur: bool = False,
         filter_lr: bool = False,
     ) -> bool:
-        _ = (runs, use_boost, use_meat, preferred_difficulty, auto_swap_links, filter_ur, filter_lr)
+        call: dict[str, Any] = {
+            "runs": runs,
+            "use_boost": use_boost,
+            "use_meat": use_meat,
+            "preferred_difficulty": preferred_difficulty,
+            "auto_swap_links": auto_swap_links,
+            "filter_ur": filter_ur,
+            "filter_lr": filter_lr,
+        }
+        self.start_stage_calls.append(call)
+        if self.on_start_stage is not None:
+            self.on_start_stage(call)
         self._running = True
         self._paused = False
         self._state = "RUNNING"
@@ -335,3 +368,125 @@ class FakeDesktopEngine:
 
 
 assert isinstance(FakeDesktopEngine(), BotEngineProtocol)
+
+
+class RealSolverAdapter:
+    """Adapts DokkanConstraintSolver to the TeamBuilder shape used by FakeDesktopEngine."""
+
+    def __init__(self) -> None:
+        self._solver = DokkanConstraintSolver()
+
+    def select_best_team_for_boss(
+        self,
+        candidate_pool: list[Any],
+        boss_stage: Any,
+        **kwargs: Any,
+    ) -> tuple[TeamRecommendation, list[Any]]:
+        res = self._solver.solve(
+            candidate_pool,
+            boss_stage=boss_stage,
+            forced_leader=kwargs.get("forced_leader"),
+            mission_batch=kwargs.get("mission_batch"),
+            friend_pool=kwargs.get("friend_pool"),
+        )
+        cards = res.team_cards
+        rec = TeamRecommendation(
+            leader=res.leader,
+            friend_leader=res.effective_friend_leader,
+            rotation_a=RotationPair(
+                slot1=cards[0],
+                slot2=cards[1],
+                shared_links=["Super Saiyan", "Fierce Battle"],
+                shared_ki_links=["Prepared for Battle"],
+                synergy_score=90.0,
+            ),
+            rotation_b=RotationPair(
+                slot1=cards[2],
+                slot2=cards[3],
+                shared_links=["Fierce Battle"],
+                shared_ki_links=[],
+                synergy_score=82.0,
+            ),
+            floaters=cards[4:6],
+            all_cards=cards,
+            tactical_analysis="Real solver recommendation",
+            boss_stage=boss_stage,
+        )
+        return rec, list(res.shortlist)
+
+
+class ConfigurableDokkanDB(FakeDokkanDBClient):
+    """FakeDokkanDBClient subclass with configurable events, boss info, and missions."""
+
+    def __init__(
+        self,
+        *,
+        active_events: list[dict[str, Any]] | None = None,
+        all_events: list[dict[str, Any]] | None = None,
+        boss_info: dict[str, Any] | None = None,
+        challenge_missions: list[dict[str, Any]] | None = None,
+        event_missions: list[dict[str, Any]] | None = None,
+        fail_events: bool = False,
+        fail_boss_info: bool = False,
+        fail_missions: bool = False,
+    ) -> None:
+        super().__init__()
+        self._active_events = active_events if active_events is not None else []
+        self._all_events = all_events if all_events is not None else []
+        self._boss_info = boss_info
+        self._challenge_missions = challenge_missions if challenge_missions is not None else []
+        self._event_missions = event_missions if event_missions is not None else []
+        self._fail_events = fail_events
+        self._fail_boss_info = fail_boss_info
+        self._fail_missions = fail_missions
+
+    def get_challenge_events(
+        self,
+        region: str = "glb",
+        active_only: bool = False,
+        force_refresh: bool = False,
+    ) -> list[dict[str, Any]]:
+        _ = (region, force_refresh)
+        if self._fail_events:
+            msg = "DokkanDB offline"
+            raise RuntimeError(msg)
+        return list(self._active_events if active_only else self._all_events)
+
+    def get_stage_boss_info(
+        self,
+        event_id: int,
+        stage_id: int,
+        region: str = "glb",
+        force_refresh: bool = False,
+    ) -> dict[str, Any] | None:
+        _ = (event_id, stage_id, region, force_refresh)
+        if self._fail_boss_info:
+            msg = "Boss info timeout"
+            raise TimeoutError(msg)
+        return self._boss_info
+
+    def get_challenge_missions(
+        self,
+        event_name: str | int,
+        region: str = "glb",
+        force_refresh: bool = False,
+        stage_num: int | None = None,
+        event_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        _ = (event_name, region, force_refresh, stage_num, event_id)
+        if self._fail_missions:
+            msg = "Mission fetch failed"
+            raise RuntimeError(msg)
+        return list(self._challenge_missions)
+
+    def get_event_missions(
+        self,
+        event_id: int,
+        region: str = "glb",
+        force_refresh: bool = False,
+    ) -> list[dict[str, Any]]:
+        _ = (event_id, region, force_refresh)
+        if self._fail_missions:
+            msg = "Event mission fetch failed"
+            raise RuntimeError(msg)
+        return list(self._event_missions)
