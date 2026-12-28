@@ -13,7 +13,7 @@ import os
 
 import pytest
 from tests.harness.fake_dokkandb import FakeDokkanDBClient
-from tools.fuzz_team_solver import execute_fuzz_run, run_fuzzer
+from tools.fuzzing.fuzz_team_solver import execute_fuzz_run, run_fuzzer
 
 from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
 

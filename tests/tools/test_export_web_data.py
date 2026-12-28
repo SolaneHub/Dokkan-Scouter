@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from tools import export_web_data
+from tools.generators import export_web_data
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 WEB_DATA_DIR = REPO_ROOT / "web" / "data"

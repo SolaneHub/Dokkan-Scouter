@@ -48,7 +48,7 @@ jobs:
       - name: Check for newly live cards and events
         id: check
         if: ${{ !inputs.force_sync }}
-        run: uv run --no-sync python tools/export_web_data.py --check-updates
+        run: uv run --no-sync python tools/generators/export_web_data.py --check-updates
 
       - name: Record pre-sync bundle counts
         id: before
@@ -67,7 +67,7 @@ jobs:
 
       - name: Export updated cards and events from DokkanDB
         if: ${{ inputs.force_sync || steps.check.outputs.updates_found == 'true' }}
-        run: uv run --no-sync python tools/export_web_data.py --source live
+        run: uv run --no-sync python tools/generators/export_web_data.py --source live
 
       - name: Verify exported JSON bundles
         id: after

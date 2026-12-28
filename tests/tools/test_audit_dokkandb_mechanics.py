@@ -13,7 +13,9 @@ from dokkan_scouter.ai.models.card_models import CardForm, DokkanCard
 from dokkan_scouter.ai.models.skill_models import PassiveTags
 from dokkan_scouter.integrations.dokkandb.cache import DokkanDBCache
 
-_AUDIT_PATH = Path(__file__).resolve().parents[2] / "tools" / "audit_dokkandb_mechanics.py"
+_AUDIT_PATH = (
+    Path(__file__).resolve().parents[2] / "tools" / "fuzzing" / "audit_dokkandb_mechanics.py"
+)
 _SPEC = importlib.util.spec_from_file_location("audit_dokkandb_mechanics", _AUDIT_PATH)
 assert _SPEC is not None
 assert _SPEC.loader is not None

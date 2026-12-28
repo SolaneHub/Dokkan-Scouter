@@ -203,7 +203,7 @@ class TestStageFarmLifecycle:
 
 
 class TestVisionROIBenchmark:
-    """Functional ROI template matching check across 10 iterations (latency is gated by tools/bench_vision.py)."""
+    """Functional ROI template matching check across 10 iterations (latency is gated by tools/benchmarks/bench_vision.py)."""
 
     def test_vision_roi_match_benchmark_10_iterations(self) -> None:
         screen = np.zeros((2400, 1080, 3), dtype=np.uint8)

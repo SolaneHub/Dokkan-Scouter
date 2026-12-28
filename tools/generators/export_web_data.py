@@ -46,7 +46,7 @@ ElementCode = Literal["AGL", "TEQ", "INT", "STR", "PHY"]
 ClassCode = Literal["Super", "Extreme"]
 RarityCode = Literal["LR", "UR"]
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parents[2]
 WEB_DATA_DIR = REPO_ROOT / "web" / "data"
 FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures"
 BOSS_FIXTURE_PATH = FIXTURES_DIR / "boss_stages_fixture.json"

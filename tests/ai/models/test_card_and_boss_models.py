@@ -403,8 +403,8 @@ class TestSchemaSerializationImmutability:
         from pathlib import Path
 
         # Resolve repository root: tests/ai/models -> tests/ai -> tests -> repo root
-        build_file = Path(__file__).resolve().parents[3] / "build_exe.py"
-        assert build_file.exists(), "build_exe.py must exist"
+        build_file = Path(__file__).resolve().parents[3] / "tools" / "build_exe.py"
+        assert build_file.exists(), "tools/build_exe.py must exist"
         tree = ast.parse(build_file.read_text(encoding="utf-8"))
 
         collect_submodules: list[str] = []

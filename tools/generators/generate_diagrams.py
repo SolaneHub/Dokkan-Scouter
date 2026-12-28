@@ -9,7 +9,7 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-DOCS_DIR = Path(__file__).resolve().parents[1] / "docs"
+DOCS_DIR = Path(__file__).resolve().parents[2] / "docs"
 
 PIPELINE_SVG_CONTENT = r"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 430" role="img" aria-label="Dokkan-Scouter 5-Layer Architecture Pipeline: ui/ dispatches through core/BotEngine to stateless automation/tasks/ over ADB and to the pure ai/solver/ backed by integrations/dokkandb/.">
   <style>

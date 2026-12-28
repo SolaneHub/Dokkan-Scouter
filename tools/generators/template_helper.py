@@ -1,8 +1,8 @@
 """
 Helper script to capture screenshots and crop UI templates from connected Android device.
 Usage:
-  python tools/template_helper.py --screenshot
-  python tools/template_helper.py --crop <x> <y> <width> <height> <template_name>
+  python tools/generators/template_helper.py --screenshot
+  python tools/generators/template_helper.py --crop <x> <y> <width> <height> <template_name>
 """
 
 import argparse
@@ -11,8 +11,8 @@ import sys
 
 import cv2
 
-# Add parent dir to sys.path
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+# Add repo root to sys.path
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
 from dokkan_scouter.automation.vision import Vision
 from dokkan_scouter.integrations.adb_client import ADBClient

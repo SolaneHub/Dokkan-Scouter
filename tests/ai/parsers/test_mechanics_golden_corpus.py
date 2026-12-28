@@ -27,7 +27,9 @@ from dokkan_scouter.ai.solver.gimmicks import build_stage_context
 from dokkan_scouter.ai.solver.scoring import evaluate_card
 
 _FIXTURE_PATH = Path(__file__).resolve().parents[2] / "fixtures" / "mechanics_golden_corpus.json"
-_AUDIT_PATH = Path(__file__).resolve().parents[3] / "tools" / "audit_dokkandb_mechanics.py"
+_AUDIT_PATH = (
+    Path(__file__).resolve().parents[3] / "tools" / "fuzzing" / "audit_dokkandb_mechanics.py"
+)
 
 _SPEC = importlib.util.spec_from_file_location("audit_dokkandb_mechanics", _AUDIT_PATH)
 assert _SPEC is not None

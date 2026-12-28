@@ -3,7 +3,7 @@
 Supports five execution granularities:
 - fast:    Ruff lint/format, Pyright (`src/dokkan_scouter`), AST/version/persistence gates, Web JS Syntax, JS UI Harness, fast in-memory tests (SLA < 20.0s)
 - web:     Web JS Syntax, JS UI Harness, version parity + web server + web export tests (SLA < 15.0s)
-- pr:      fast (full workspace Pyright) + bench_solver.py + bench_vision.py + bench_hotpaths.py + build_exe.py --help (SLA < 25.0s)
+- pr:      fast (full workspace Pyright) + bench_solver.py + bench_vision.py + bench_hotpaths.py + tools/build_exe.py --help (SLA < 25.0s)
 - release: pr + CI invariant tests + slow E2E tests (SLA < 60.0s)
 - soak:    slow E2E & fuzz/soak tests (no strict SLA)
 """
@@ -208,22 +208,22 @@ _PR_EXTRA_STEPS: list[MatrixStep] = [
     _CONTRACT_PARITY_STEP,
     MatrixStep(
         "Solver Benchmark",
-        resolve_tool_command("python", "tools/bench_solver.py"),
+        resolve_tool_command("python", "tools/benchmarks/bench_solver.py"),
         env_overrides=_THREAD_GUARDS,
     ),
     MatrixStep(
         "Vision Benchmark",
-        resolve_tool_command("python", "tools/bench_vision.py"),
+        resolve_tool_command("python", "tools/benchmarks/bench_vision.py"),
         env_overrides=_THREAD_GUARDS,
     ),
     MatrixStep(
         "Hot-Path Benchmark",
-        resolve_tool_command("python", "tools/bench_hotpaths.py"),
+        resolve_tool_command("python", "tools/benchmarks/bench_hotpaths.py"),
         env_overrides=_THREAD_GUARDS,
     ),
     MatrixStep(
         "Packaging Smoke Check",
-        resolve_tool_command("python", "build_exe.py", "--help"),
+        resolve_tool_command("python", "tools/build_exe.py", "--help"),
     ),
 ]
 
@@ -256,19 +256,21 @@ _SOAK_STEPS: list[MatrixStep] = [
     ),
     MatrixStep(
         "Team Solver Fuzzer",
-        resolve_tool_command("python", "tools/fuzz_team_solver.py", "--runs", "50", "--seed", "42"),
+        resolve_tool_command(
+            "python", "tools/fuzzing/fuzz_team_solver.py", "--runs", "50", "--seed", "42"
+        ),
         env_overrides=_THREAD_GUARDS,
     ),
     MatrixStep(
         "DokkanDB Offline Fuzzer",
         resolve_tool_command(
-            "python", "tools/fuzz_dokkandb_offline.py", "--runs", "50", "--seed", "42"
+            "python", "tools/fuzzing/fuzz_dokkandb_offline.py", "--runs", "50", "--seed", "42"
         ),
         env_overrides=_THREAD_GUARDS,
     ),
     MatrixStep(
         "DokkanDB Mechanics Audit",
-        resolve_tool_command("python", "tools/audit_dokkandb_mechanics.py", "--strict"),
+        resolve_tool_command("python", "tools/fuzzing/audit_dokkandb_mechanics.py", "--strict"),
         env_overrides=_THREAD_GUARDS,
     ),
 ]

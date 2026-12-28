@@ -195,7 +195,7 @@ def generate_realistic_benchmark_box(size: int = 100) -> tuple[list[DokkanCard],
     Returns `(cards, boss_stage, build_time_ms)`.
     """
     fixture_path = (
-        Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "sample_user_box.json"
+        Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "sample_user_box.json"
     )
     raw_cards: list[dict[str, Any]] = []
     if fixture_path.exists():
