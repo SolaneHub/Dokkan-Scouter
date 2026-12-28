@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -18,9 +19,28 @@ pytestmark = pytest.mark.ci
 SRC_DIR = Path(__file__).resolve().parents[2] / "src" / "dokkan_scouter"
 
 
-def _extract_imported_modules(py_file: Path) -> set[str]:
+@cache
+def _iter_py_files(root: Path) -> tuple[Path, ...]:
+    """Return all Python source files under root in deterministic sorted order."""
+    return tuple(sorted(root.rglob("*.py")))
+
+
+@cache
+def _read_source(file_path: Path) -> str:
+    """Read and cache UTF-8 source text for a file."""
+    return file_path.read_text(encoding="utf-8")
+
+
+@cache
+def _parse_ast(py_file: Path) -> ast.Module:
+    """Parse and cache the AST for a Python source file."""
+    return ast.parse(_read_source(py_file), filename=str(py_file))
+
+
+@cache
+def _extract_imported_modules(py_file: Path) -> frozenset[str]:
     """Return all imported module names from a Python source file, resolving relative imports."""
-    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    tree = _parse_ast(py_file)
     package_parts = py_file.relative_to(SRC_DIR.parent).with_suffix("").parts[:-1]
     imported: set[str] = set()
     for node in ast.walk(tree):
@@ -39,22 +59,22 @@ def _extract_imported_modules(py_file: Path) -> set[str]:
                             imported.add(".".join((*base_parts, alias.name)))
             elif node.module:
                 imported.add(node.module)
-    return imported
+    return frozenset(imported)
 
 
 def test_all_src_files_ast_parseable() -> None:
     """Verify that every Python file in src/dokkan_scouter can be parsed via ast.parse."""
-    py_files = list(SRC_DIR.rglob("*.py"))
+    py_files = _iter_py_files(SRC_DIR)
     assert py_files, "No python files found in src/dokkan_scouter"
     for py_file in py_files:
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        tree = _parse_ast(py_file)
         assert isinstance(tree, ast.Module)
 
 
 def test_pure_ai_layer_isolation() -> None:
     """Verify ai/ never imports automation/, integrations.adb_client, or cv2."""
     ai_dir = SRC_DIR / "ai"
-    for py_file in ai_dir.rglob("*.py"):
+    for py_file in _iter_py_files(ai_dir):
         imported = _extract_imported_modules(py_file)
         forbidden = [
             mod
@@ -79,7 +99,7 @@ def test_integrations_layer_isolation() -> None:
     Only core.system_tools is allowed across integrations/.
     """
     integrations_dir = SRC_DIR / "integrations"
-    for py_file in integrations_dir.rglob("*.py"):
+    for py_file in _iter_py_files(integrations_dir):
         imported = _extract_imported_modules(py_file)
         forbidden: list[str] = []
         for mod in imported:
@@ -98,7 +118,7 @@ def test_integrations_layer_isolation() -> None:
                     forbidden.append(mod)
         assert not forbidden, f"{py_file.name} violates integrations/ boundary: {forbidden}"
         if py_file.as_posix().endswith("integrations/dokkandb/client.py"):
-            source = py_file.read_text(encoding="utf-8")
+            source = _read_source(py_file)
             assert "get_user_box_path" not in source, (
                 "integrations/dokkandb/client.py must not reference get_user_box_path"
             )
@@ -107,7 +127,7 @@ def test_integrations_layer_isolation() -> None:
 def test_core_layer_does_not_import_ui() -> None:
     """Verify core/ does not depend on ui/."""
     core_dir = SRC_DIR / "core"
-    for py_file in core_dir.rglob("*.py"):
+    for py_file in _iter_py_files(core_dir):
         imported = _extract_imported_modules(py_file)
         forbidden = [mod for mod in imported if mod.startswith("dokkan_scouter.ui")]
         assert not forbidden, f"{py_file.name} imports UI modules: {forbidden}"
@@ -116,7 +136,7 @@ def test_core_layer_does_not_import_ui() -> None:
 def test_core_layer_does_not_import_cv2() -> None:
     """Verify core/ never imports cv2 directly (image I/O belongs in automation/vision.py)."""
     core_dir = SRC_DIR / "core"
-    for py_file in core_dir.rglob("*.py"):
+    for py_file in _iter_py_files(core_dir):
         imported = _extract_imported_modules(py_file)
         forbidden = [mod for mod in imported if mod == "cv2" or mod.startswith("cv2.")]
         assert not forbidden, f"{py_file.name} imports forbidden cv2 module: {forbidden}"
@@ -126,7 +146,7 @@ def test_ai_layer_does_not_import_http_clients() -> None:
     """Verify ai/ never imports HTTP client libraries (requests, urllib.request, httpx, aiohttp)."""
     ai_dir = SRC_DIR / "ai"
     forbidden_roots = ("requests", "urllib.request", "httpx", "aiohttp")
-    for py_file in ai_dir.rglob("*.py"):
+    for py_file in _iter_py_files(ai_dir):
         imported = _extract_imported_modules(py_file)
         forbidden = [
             mod
@@ -151,7 +171,7 @@ def test_automation_tasks_do_not_import_cv2() -> None:
 def test_ui_layer_does_not_import_low_level_internals() -> None:
     """Verify ui/ does not import adb_client, vision, game_state, or cv2."""
     ui_dir = SRC_DIR / "ui"
-    for py_file in ui_dir.rglob("*.py"):
+    for py_file in _iter_py_files(ui_dir):
         imported = _extract_imported_modules(py_file)
         forbidden = [
             mod
@@ -171,7 +191,7 @@ def test_ui_layer_does_not_import_low_level_internals() -> None:
 def test_ui_layer_does_not_import_integrations() -> None:
     """Verify ui/ never imports any dokkan_scouter.integrations.* module."""
     ui_dir = SRC_DIR / "ui"
-    for py_file in ui_dir.rglob("*.py"):
+    for py_file in _iter_py_files(ui_dir):
         imported = _extract_imported_modules(py_file)
         forbidden = [
             mod
@@ -192,7 +212,7 @@ def test_ui_layer_does_not_import_ai_parsers_and_no_ai_formatters() -> None:
     )
     forbidden_prefixes = ("dokkan_scouter.ai.parsers",)
     ui_dir = SRC_DIR / "ui"
-    for py_file in ui_dir.rglob("*.py"):
+    for py_file in _iter_py_files(ui_dir):
         imported = _extract_imported_modules(py_file)
         forbidden = [
             mod
@@ -207,7 +227,7 @@ def test_no_i18n_layer_or_locales() -> None:
     """Verify core/i18n.py, assets/locales/, and any dokkan_scouter.core.i18n imports are absent."""
     assert not (SRC_DIR / "core" / "i18n.py").exists(), "core/i18n.py must be removed"
     assert not (SRC_DIR / "assets" / "locales").exists(), "assets/locales/ must be removed"
-    for py_file in SRC_DIR.rglob("*.py"):
+    for py_file in _iter_py_files(SRC_DIR):
         imported = _extract_imported_modules(py_file)
         forbidden = [
             mod
@@ -241,7 +261,7 @@ def test_no_cli_or_wizards_layer() -> None:
         "dokkan_scouter.ui.team_presentation",
     )
     forbidden_prefixes = tuple(f"{m}." for m in forbidden_modules)
-    for py_file in SRC_DIR.rglob("*.py"):
+    for py_file in _iter_py_files(SRC_DIR):
         imported = _extract_imported_modules(py_file)
         forbidden = [
             mod
@@ -260,7 +280,7 @@ def test_automation_layer_isolation() -> None:
         "dokkan_scouter.ai.parsers.dokkandb_parser",
     )
     automation_dir = SRC_DIR / "automation"
-    for py_file in automation_dir.rglob("*.py"):
+    for py_file in _iter_py_files(automation_dir):
         imported = _extract_imported_modules(py_file)
         forbidden = [
             mod
@@ -308,13 +328,13 @@ _MAX_FUNCTION_LOC = 350
 
 def test_no_unbounded_god_modules() -> None:
     """Enforce a hard 1000-LOC cap on all src/dokkan_scouter modules."""
-    py_files = sorted(SRC_DIR.rglob("*.py"))
+    py_files = _iter_py_files(SRC_DIR)
     assert py_files, "No python files found in src/dokkan_scouter"
 
     violations: list[str] = []
     for py_file in py_files:
         rel = py_file.relative_to(SRC_DIR).as_posix()
-        loc = len(py_file.read_text(encoding="utf-8").splitlines())
+        loc = len(_read_source(py_file).splitlines())
         if loc > _DEFAULT_MAX_LOC:
             violations.append(f"{rel}: {loc} LOC > ceiling {_DEFAULT_MAX_LOC}")
 
@@ -343,13 +363,13 @@ def test_no_unbounded_js_god_modules() -> None:
 
 def test_no_unbounded_god_functions() -> None:
     """Enforce a hard 350-LOC cap on every function in src/dokkan_scouter."""
-    py_files = sorted(SRC_DIR.rglob("*.py"))
+    py_files = _iter_py_files(SRC_DIR)
     assert py_files, "No python files found in src/dokkan_scouter"
 
     violations: list[str] = []
     for py_file in py_files:
         rel = py_file.relative_to(SRC_DIR).as_posix()
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        tree = _parse_ast(py_file)
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.end_lineno:
                 loc = node.end_lineno - node.lineno + 1
@@ -383,7 +403,7 @@ def test_pure_ai_has_zero_io_and_zero_upper_or_integration_imports() -> None:
     )
     forbidden_os_methods = frozenset({"system", "popen"})
     violations: list[str] = []
-    for py_file in sorted(ai_dir.rglob("*.py")):
+    for py_file in _iter_py_files(ai_dir):
         rel = py_file.relative_to(SRC_DIR).as_posix()
         imported = _extract_imported_modules(py_file)
         bad_imports = [
@@ -394,7 +414,7 @@ def test_pure_ai_has_zero_io_and_zero_upper_or_integration_imports() -> None:
         if bad_imports:
             violations.append(f"{rel}: forbidden imports {bad_imports}")
 
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        tree = _parse_ast(py_file)
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
@@ -435,9 +455,9 @@ def _has_slots_true(dec: ast.expr) -> bool:
 def test_all_src_dataclasses_use_slots() -> None:
     """Verify every @dataclass in src/dokkan_scouter/ specifies slots=True."""
     violations: list[str] = []
-    for py_file in sorted(SRC_DIR.rglob("*.py")):
+    for py_file in _iter_py_files(SRC_DIR):
         rel = py_file.relative_to(SRC_DIR).as_posix()
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        tree = _parse_ast(py_file)
         for node in ast.walk(tree):
             if isinstance(node, ast.ClassDef):
                 violations.extend(
@@ -452,9 +472,9 @@ def test_all_src_dataclasses_use_slots() -> None:
 def test_no_type_ignore_in_src() -> None:
     """Verify no file in src/dokkan_scouter/ contains '# type: ignore'."""
     violations: list[str] = []
-    for py_file in sorted(SRC_DIR.rglob("*.py")):
+    for py_file in _iter_py_files(SRC_DIR):
         rel = py_file.relative_to(SRC_DIR).as_posix()
-        for lineno, line in enumerate(py_file.read_text(encoding="utf-8").splitlines(), start=1):
+        for lineno, line in enumerate(_read_source(py_file).splitlines(), start=1):
             if "# type: ignore" in line:
                 violations.append(f"{rel}:{lineno}")
 
@@ -465,7 +485,7 @@ def test_ui_layer_does_not_import_automation() -> None:
     """Verify ui/ never imports dokkan_scouter.automation."""
     ui_dir = SRC_DIR / "ui"
     violations: list[str] = []
-    for py_file in sorted(ui_dir.rglob("*.py")):
+    for py_file in _iter_py_files(ui_dir):
         rel = py_file.relative_to(SRC_DIR).as_posix()
         imported = _extract_imported_modules(py_file)
         bad = [
@@ -488,8 +508,8 @@ def test_settings_yaml_has_no_unused_keys() -> None:
     flattened = _flatten_yaml_keys(data)
     leaf_keys = {k.rsplit(".", 1)[-1] for k in flattened}
     src_str_literals: set[str] = set()
-    for py_file in SRC_DIR.rglob("*.py"):
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    for py_file in _iter_py_files(SRC_DIR):
+        tree = _parse_ast(py_file)
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 src_str_literals.add(node.value)
@@ -501,8 +521,8 @@ def test_no_legacy_stage_aliases_in_src() -> None:
     """Verify LEGACY_STAGE_ALIASES is not reintroduced anywhere in src/dokkan_scouter/."""
     violations = [
         str(py_file.relative_to(SRC_DIR))
-        for py_file in SRC_DIR.rglob("*.py")
-        if "LEGACY_STAGE_ALIASES" in py_file.read_text(encoding="utf-8")
+        for py_file in _iter_py_files(SRC_DIR)
+        if "LEGACY_STAGE_ALIASES" in _read_source(py_file)
     ]
     assert not violations, f"LEGACY_STAGE_ALIASES reintroduced in: {violations}"
 
@@ -512,7 +532,7 @@ def test_automation_only_imports_leaf_core_primitives() -> None:
     automation_dir = SRC_DIR / "automation"
     allowed_core = ("dokkan_scouter.core.system_tools",)
     violations: list[str] = []
-    for py_file in automation_dir.rglob("*.py"):
+    for py_file in _iter_py_files(automation_dir):
         imported = _extract_imported_modules(py_file)
         bad = sorted(
             mod
@@ -587,7 +607,7 @@ def test_ai_internal_sublayer_acyclic() -> None:
     for sub_dir, forbidden_prefixes in rules:
         if not sub_dir.exists():
             continue
-        for py_file in sub_dir.rglob("*.py"):
+        for py_file in _iter_py_files(sub_dir):
             imported = _extract_imported_modules(py_file)
             bad = sorted(
                 mod
@@ -607,8 +627,8 @@ def test_ai_has_no_global_client_singletons_or_hotpath_lazy_imports() -> None:
     singleton_violations: list[str] = []
     lazy_import_violations: list[str] = []
 
-    for py_file in ai_dir.rglob("*.py"):
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    for py_file in _iter_py_files(ai_dir):
+        tree = _parse_ast(py_file)
         rel = py_file.relative_to(SRC_DIR)
         is_hotpath_pkg = py_file.is_relative_to(combat_dir) or py_file.is_relative_to(solver_dir)
 
@@ -641,11 +661,11 @@ def test_no_raw_tempfile_writes_outside_system_tools() -> None:
     forbidden_names = frozenset({"mkstemp", "NamedTemporaryFile"})
     violations: list[str] = []
 
-    for py_file in sorted(SRC_DIR.rglob("*.py")):
+    for py_file in _iter_py_files(SRC_DIR):
         if py_file.resolve() in allowed_files:
             continue
         rel = py_file.relative_to(SRC_DIR).as_posix()
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        tree = _parse_ast(py_file)
         for node in ast.walk(tree):
             if (
                 isinstance(node, ast.ImportFrom)
@@ -672,11 +692,11 @@ def test_src_modules_import_future_annotations() -> None:
     """Verify all src/dokkan_scouter/**/*.py modules (except __init__.py <= 10 LOC) import future annotations."""
     violations: list[str] = []
 
-    for py_file in sorted(SRC_DIR.rglob("*.py")):
-        source = py_file.read_text(encoding="utf-8")
+    for py_file in _iter_py_files(SRC_DIR):
+        source = _read_source(py_file)
         if py_file.name == "__init__.py" and len(source.splitlines()) <= 10:
             continue
-        tree = ast.parse(source, filename=str(py_file))
+        tree = _parse_ast(py_file)
         has_future_annotations = any(
             isinstance(node, ast.ImportFrom)
             and node.module == "__future__"
@@ -717,7 +737,7 @@ def test_desktop_ui_includes_resolve_cleanly() -> None:
 def test_desktop_js_bridge_methods_match_api() -> None:
     """Verify every pywebview.api.<method> call in JS exists as a public method on DesktopScouterApi."""
     api_file = SRC_DIR / "ui" / "desktop_api.py"
-    tree = ast.parse(api_file.read_text(encoding="utf-8"), filename=str(api_file))
+    tree = _parse_ast(api_file)
 
     api_methods: set[str] = set()
     for node in tree.body:

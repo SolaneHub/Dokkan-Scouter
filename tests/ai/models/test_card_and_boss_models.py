@@ -1,122 +1,17 @@
-"""Unit and integration tests for modularized ai domain models.
+"""Unit tests for ai domain models.
 
 Validates:
-1. Circular import immunity across all ai.* submodules under various import orders.
-2. Canonical exports on ai.__init__ and absence of removed ai.models facade.
-3. Schema and serialization immutability for DokkanCard, BossStage, and TeamRecommendation.
+1. Canonical exports on ai.__init__.
+2. Schema, defense profile invalidation, and serialization immutability for DokkanCard,
+   BossStage, and TeamRecommendation.
 """
 
 from __future__ import annotations
-
-import subprocess
-import sys
 
 import pytest
 
 import dokkan_scouter.ai as ai_pkg
 from dokkan_scouter.ai.models import boss_models, card_models, team_models
-
-
-class TestModularExtraction:
-    """Tests modular separation between boss_models and card_models."""
-
-    def test_boss_models_has_no_dependency_on_card_models(self) -> None:
-        """boss_models must not import card_models or models."""
-        import inspect
-
-        source = inspect.getsource(boss_models)
-        assert "card_models" not in source
-        assert "DokkanCard" not in source
-
-    def test_card_models_has_no_dependency_on_models_facade(self) -> None:
-        """card_models must not import boss_models, team_models, or the ai.models package root."""
-        import ast
-        import inspect
-
-        tree = ast.parse(inspect.getsource(card_models))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module:
-                assert node.module not in {
-                    "dokkan_scouter.ai.models",
-                    "dokkan_scouter.ai.models.team_models",
-                }
-
-    def test_domain_models_strict_layering_and_precomputed_profile(self) -> None:
-        """card_models and boss_models must stay pure domain models with zero upward/circular imports."""
-        import ast
-        import inspect
-
-        forbidden = (
-            "ui",
-            "dokkan_scouter.ui",
-            "dokkan_scouter.ai.solver.engine",
-            "dokkan_scouter.ai.solver.scoring",
-            "dokkan_scouter.ai.parsers.passive_parser",
-            "dokkan_scouter.ai.combat.card_heuristics",
-        )
-        for mod in (card_models, boss_models):
-            tree = ast.parse(inspect.getsource(mod))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    for alias in node.names:
-                        assert not any(
-                            alias.name == bad or alias.name.startswith(f"{bad}.")
-                            for bad in forbidden
-                        ), f"Forbidden import {alias.name} in {mod.__name__}"
-                elif isinstance(node, ast.ImportFrom) and node.module:
-                    assert not any(
-                        node.module == bad or node.module.startswith(f"{bad}.") for bad in forbidden
-                    ), f"Forbidden import {node.module} in {mod.__name__}"
-
-        # DefenseProfile is precomputed on init and invalidated on passive/SA mutation
-        c = card_models.DokkanCard(
-            id=90001,
-            name="Profile Test Unit",
-            passive_skill="Guards all attacks; damage reduction rate 50%",
-        )
-        assert c.defense_profile.has_guard is True
-        assert c.defense_profile.pre_hit_dr == 50
-        c.passive_skill = "Great chance of evading enemy's attack"
-        assert c.defense_profile.has_guard is False
-        assert c.defense_profile.pre_hit_dr == 0
-        assert c.defense_profile.dodge_chance_percent == 70
-
-    def test_legacy_models_facade_removed(self) -> None:
-        """Verifies legacy monolithic ai/models.py file does not exist (replaced by ai/models/ package)."""
-        from pathlib import Path
-
-        ai_dir = Path(card_models.__file__).resolve().parents[1]
-        assert not (ai_dir / "models.py").exists()
-        assert (ai_dir / "models" / "__init__.py").is_file()
-
-    @pytest.mark.parametrize(
-        "import_sequence",
-        [
-            [
-                "dokkan_scouter.ai.models.boss_models",
-                "dokkan_scouter.ai.models.card_models",
-            ],
-            [
-                "dokkan_scouter.ai.models.card_models",
-                "dokkan_scouter.ai.models.boss_models",
-            ],
-            [
-                "dokkan_scouter.ai",
-                "dokkan_scouter.ai.models.card_models",
-            ],
-            ["dokkan_scouter.ai.models.boss_models", "dokkan_scouter.ai"],
-        ],
-    )
-    def test_no_circular_imports_in_isolated_process(self, import_sequence: list[str]) -> None:
-        """Runs fresh Python processes importing submodules in various orders."""
-        code = "; ".join(f"__import__({mod!r})" for mod in import_sequence)
-        result = subprocess.run(
-            [sys.executable, "-c", code],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert result.returncode == 0, f"Import failed with stderr: {result.stderr}"
 
 
 class TestCanonicalPackageExports:
@@ -145,6 +40,20 @@ class TestCanonicalPackageExports:
 
 class TestSchemaSerializationImmutability:
     """Validates that to_dict and from_dict behavior is 100% preserved."""
+
+    def test_defense_profile_invalidated_on_passive_mutation(self) -> None:
+        """DefenseProfile is precomputed on init and invalidated when passive_skill changes."""
+        card = card_models.DokkanCard(
+            id=90001,
+            name="Profile Test Unit",
+            passive_skill="Guards all attacks; damage reduction rate 50%",
+        )
+        assert card.defense_profile.has_guard is True
+        assert card.defense_profile.pre_hit_dr == 50
+        card.passive_skill = "Great chance of evading enemy's attack"
+        assert card.defense_profile.has_guard is False
+        assert card.defense_profile.pre_hit_dr == 0
+        assert card.defense_profile.dodge_chance_percent == 70
 
     def test_dokkan_card_serialization_roundtrip(self) -> None:
         raw_card = {

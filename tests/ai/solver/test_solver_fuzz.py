@@ -38,7 +38,7 @@ class TestDokkanSolverFuzz:
             f"25 fuzz runs took {elapsed:.3f}s (must complete under {budget:.1f}s)"
         )
 
-    @pytest.mark.fast
+    @pytest.mark.slow
     def test_extreme_small_box_degradation(self) -> None:
         """Boxes with fewer than 6 distinct cards must gracefully degrade without crash."""
         solver = DokkanConstraintSolver(dokkandb=FakeDokkanDBClient())
