@@ -22,13 +22,6 @@ build/
 dist/
 *.spec
 
-# IDE & Editor Settings (preserving project configurations)
-.idea/
-.vscode/
-*.swp
-*.swo
-*~
-
 # Operating System Metadata
 .DS_Store
 Thumbs.db
@@ -40,12 +33,10 @@ ehthumbs.db
 # Temporary Cache & Screenshots (preserve template/asset fixtures)
 cache/
 *.png
-!templates/**/*.png
-!assets/**/*.png
 !docs/**/*.*
 !src/dokkan_scouter/assets/**/*.*
 !web/assets/**/*.*
-!tests/fixtures/**/*.png
+
 # Local User Configurations & Box Caches
 /config/
 *.json.bak

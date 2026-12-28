@@ -49,16 +49,16 @@ The `Vision` module supports automatic multi-scale matching (scales from 0.85x t
 ---
 
 ## 🛠️ Adding New Templates
-Use the helper tool in `tools/template_helper.py`:
+Use the helper tool in `tools/generators/template_helper.py`:
 
 1. **Capture a screenshot of the current device screen:**
    ```bash
-   python tools/template_helper.py --screenshot --out screen.png
+   python tools/generators/template_helper.py --screenshot --out screen.png
    ```
 
 2. **Crop a specific region as a new template:**
    ```bash
-   python tools/template_helper.py --crop <x> <y> <w> <h> <template_name>
+   python tools/generators/template_helper.py --crop <x> <y> <w> <h> <template_name>
    ```
 
 3. Move the newly generated `.png` into its respective categorical subdirectory (`buttons`, `eza`, `popups`, `system`, or `tabs`).
