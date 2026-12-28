@@ -37,8 +37,8 @@
 
 <h2 id="quick-start">🚀 Quick Start</h2>
 
-1. **Download**: Grab the latest release archive (`dokkan-scouter-windows.zip` or `dokkan-scouter-macos.zip`) from [Releases](https://github.com/SolaneHub/Dokkan-Scouter/releases/latest) and extract it.
-2. **Launch**: Run `Dokkan-Scouter` (or `uv run python -m dokkan_scouter` from source).
+1. **Download**: Grab the latest native build (`Dokkan-Scouter.exe` for Windows or `Dokkan-Scouter.dmg` for macOS) from [Releases](https://github.com/SolaneHub/Dokkan-Scouter/releases/latest).
+2. **Launch**: Open `Dokkan-Scouter.exe` on Windows, or drag `Dokkan-Scouter.app` from the `.dmg` into **Applications** on macOS (or run `uv run python -m dokkan_scouter` from source).
 3. **Connect & Farm**: Start your Android emulator (BlueStacks, LDPlayer, MuMu 12) or connect a phone via USB/Wireless ADB. The bot auto-detects your device and opens Desktop Studio.
 
 ---
@@ -82,9 +82,9 @@ Dokkan-Scouter ships two complementary interfaces under the Precision Glass v6 d
 - **Desktop Automation Studio (`dokkan-scouter`)**: Frameless PyWebView desktop application (`ui/desktop_app.py`, `ui/desktop_api.py`, `assets/ui/`) featuring 5 core views and 4 interactive modals connected directly to `BotEngine`.
 - **Local / Static Web App (`--web` / `web/`)**: Client-side Event Clearing & Box Solver app deployable on GitHub Pages or Vercel, or served locally with `dokkan-scouter --web`. Regenerate its deterministic JSON bundles (`web/data/events.json`, `cards.json`) with:
   ```bash
-  uv run python tools/export_web_data.py
+  uv run python tools/generators/export_web_data.py
   # Optionally merge real cards from your local DokkanDB cache / user_box.json:
-  uv run python tools/export_web_data.py --include-local-cache
+  uv run python tools/generators/export_web_data.py --include-local-cache
   ```
 
 ---
@@ -104,10 +104,10 @@ uv run python tools/run_matrix.py --tier fast
 uv run python tools/run_matrix.py --tier release
 
 # Build standalone distribution
-uv run python build_exe.py
+uv run python tools/build_exe.py
 ```
 
-Detailed architectural blueprints and system contracts are documented in [ARCHITECTURE.md](ARCHITECTURE.md). For contributor guidelines and agent directives, refer to [AGENTS.md](AGENTS.md).
+Detailed architectural blueprints and system contracts are documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). For contributor guidelines and agent directives, refer to [AGENTS.md](AGENTS.md).
 
 ---
 
@@ -117,28 +117,28 @@ Release archives are built in clean, isolated virtual machines via GitHub Action
 
 | Artifact | Platform | Verification |
 | :--- | :--- | :--- |
-| **`dokkan-scouter-windows.zip`** | Windows (x64) | SHA-256 + Build Attestation + VirusTotal |
-| **`dokkan-scouter-macos.zip`** | macOS | SHA-256 + Build Attestation + VirusTotal |
+| **`Dokkan-Scouter.exe`** | Windows (x64) | SHA-256 + Build Attestation + VirusTotal |
+| **`Dokkan-Scouter.dmg`** | macOS (`Dokkan-Scouter.app`) | SHA-256 + Build Attestation + VirusTotal |
 
-Verify a downloaded archive locally against the release `SHA256SUMS.txt`:
+Verify a downloaded artifact locally against the release `SHA256SUMS.txt`:
 
 ```powershell
 # Windows (PowerShell)
-Get-FileHash .\dokkan-scouter-windows.zip -Algorithm SHA256
+Get-FileHash .\Dokkan-Scouter.exe -Algorithm SHA256
 ```
 
 ```bash
 # macOS
-shasum -a 256 dokkan-scouter-*.zip
+shasum -a 256 Dokkan-Scouter.dmg
 ```
 
 > [!NOTE]
-> Unsigned PyInstaller binaries can occasionally trigger generic cloud ML heuristics on Windows Defender (e.g. `!ml`). The project is 100% open-source, strictly local, and collects zero telemetry—see [SECURITY.md](SECURITY.md) and [PRIVACY.md](PRIVACY.md).
+> Unsigned PyInstaller binaries can occasionally trigger generic cloud ML heuristics on Windows Defender (e.g. `!ml`). The project is 100% open-source, strictly local, and collects zero telemetry—see [SECURITY.md](SECURITY.md) and [docs/legal/PRIVACY.md](docs/legal/PRIVACY.md).
 
 ---
 
 <h2 id="license">📜 License</h2>
 
-Licensed under the **[MIT License (with Attribution)](LICENSE)**. See [LICENSE](LICENSE), [PRIVACY.md](PRIVACY.md), and [TERMS.md](TERMS.md) for complete details.
+Licensed under the **[MIT License (with Attribution)](LICENSE)**. See [LICENSE](LICENSE), [docs/legal/PRIVACY.md](docs/legal/PRIVACY.md), and [docs/legal/TERMS.md](docs/legal/TERMS.md) for complete details.
 
 *Dragon Ball Z: Dokkan Battle* is a trademark of BIRD STUDIO / SHUEISHA, TOEI ANIMATION, BANDAI NAMCO Entertainment Inc., and Akatsuki Inc. This project is an unofficial community tool.

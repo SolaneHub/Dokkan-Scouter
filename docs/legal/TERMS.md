@@ -1,16 +1,18 @@
 # Terms of Service
 
-**Effective Date:** September 2026  
-**Project:** Dokkan-Scouter (`Dokkan-Scouter`)  
+**Effective Date:** December 2026  
+**Project:** Dokkan-Scouter  
 **Maintainer:** SolaneHub  
 
 ---
 
 ## 1. Acceptance of Terms
-By downloading, running, or distributing **Dokkan-Scouter** ("the Application"), you agree to be bound by these Terms of Service, the Discord Developer Terms of Service (if using the Discord bot integration), and the project's [MIT with Attribution License](LICENSE).
+By downloading, running, or distributing **Dokkan-Scouter** ("the Application"), you agree to be bound by these Terms of Service and the project's [MIT with Attribution License](../../LICENSE).
 
 ## 2. Intended Use
-The Application is a non-intrusive, open-source automation utility designed to automate repetitive endgame routines (Extreme Z-Battle and Chamber of Spirit and Time) via computer vision and standard Android Debug Bridge commands on user-owned accounts and devices.
+The Application is a non-intrusive, open-source companion toolkit consisting of:
+- **Desktop Automation Studio**: Assists with box scanning, Extreme Z-Battle (EZA), and Link Level farming via computer vision and standard Android Debug Bridge (ADB) commands on user-owned accounts and devices.
+- **Web App & Team Solver**: Provides local or static client-side team building, event analysis, and mission planning using public card and event metadata.
 
 ## 3. Disclaimer of Affiliation
 *Dragon Ball Z: Dokkan Battle*, *Dragon Ball*, and related franchises are trademarks and copyrights of BIRD STUDIO / SHUEISHA, TOEI ANIMATION, BANDAI NAMCO Entertainment Inc., and Akatsuki Inc. **Dokkan-Scouter** is an independent, unofficial community fan project and is neither affiliated with, endorsed by, nor sponsored by Bandai Namco Entertainment, Akatsuki, or Bird Studio.

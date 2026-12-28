@@ -2,10 +2,11 @@
 
 ## Supported Versions
 
-| Version | Supported          |
-| ------- | ------------------ |
-| v1.0.x  | :white_check_mark: |
-| < v1.0  | :x:                |
+| Component | Supported |
+| :--- | :--- |
+| Desktop (`v5.x`) | :white_check_mark: (latest release only) |
+| Web (`v1.x`) | :white_check_mark: (latest release only) |
+| Older major versions | :x: |
 
 We strongly advise all users to always run the latest release available on [GitHub Releases](https://github.com/SolaneHub/Dokkan-Scouter/releases).
 
@@ -13,10 +14,11 @@ We strongly advise all users to always run the latest release available on [GitH
 
 ## Binary Integrity & Antivirus Transparency
 
-All executables published under GitHub Releases undergo rigorous automated verification:
-1. **Reproducible GitHub Actions VM**: Binaries are built in isolated Microsoft Azure Windows virtual machines.
-2. **Cryptographic Checksums**: Every release publishes a `SHA256SUMS.txt` file containing the SHA-256 hash of the compiled binaries.
-3. **Sigstore Build Provenance**: GitHub Artifact Attestation links every binary artifact to its exact source commit and runner identity.
+All release archives published under GitHub Releases undergo automated verification:
+1. **Isolated GitHub Actions Runners**: Archives are built in clean, isolated GitHub Actions virtual machines for both **Windows** and **macOS**.
+2. **Cryptographic Checksums**: Every release publishes a `SHA256SUMS.txt` file containing the SHA-256 hash of each compiled archive.
+3. **Sigstore Build Provenance**: GitHub Artifact Attestation links every release artifact to its exact source commit and runner identity.
+4. **VirusTotal Scans**: Release notes include VirusTotal scan links for published build artifacts.
 
 ---
 

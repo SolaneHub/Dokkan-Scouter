@@ -9,12 +9,12 @@ Always verify changes using [`uv`](https://github.com/astral-sh/uv). Never push 
 - **5-Tier Verification Matrix (`tools/run_matrix.py`)**:
   - `uv run python tools/run_matrix.py --tier fast` *(SLA < 20.0s: ruff lint/format, pyright scoped to `src/dokkan_scouter`, AST/version/persistence gates, `Web JS Syntax` (`node --check`), `JS UI Harness` (`node --test`), fast logical tests)*
   - `uv run python tools/run_matrix.py --tier web` *(SLA < 15.0s: `Web JS Syntax` (`node --check`), `JS UI Harness` (`node --test`), `Contract Parity Harness` (`node --test`), version parity + web server + web export tests)*
-  - `uv run python tools/run_matrix.py --tier pr` *(SLA < 25.0s: fast with full workspace pyright + `Contract Parity Harness` + `bench_solver.py` + `bench_vision.py` + `bench_hotpaths.py` + `build_exe.py --help`)*
+  - `uv run python tools/run_matrix.py --tier pr` *(SLA < 25.0s: fast with full workspace pyright + `Contract Parity Harness` + `tools/benchmarks/bench_*.py` + `tools/build_exe.py --help`)*
   - `uv run python tools/run_matrix.py --tier release` *(SLA < 60.0s: pr with full workspace pyright + CI invariant tests + slow E2E tests)*
-  - `uv run python tools/run_matrix.py --tier soak` *(Opt-in: full suite + solver/DokkanDB fuzzers + `audit_dokkandb_mechanics.py --strict`)*
+  - `uv run python tools/run_matrix.py --tier soak` *(Opt-in: full suite + `tools/fuzzing/fuzz_*.py` + `tools/fuzzing/audit_dokkandb_mechanics.py --strict`)*
   - Add `--strict-sla` to fail the run if any tier exceeds its SLA budget.
 - **Architecture Diagrams**:
-  `uv run python tools/generate_diagrams.py` *(regenerates `docs/architecture_pipeline.svg`)*
+  `uv run python tools/generators/generate_diagrams.py` *(regenerates `docs/architecture_pipeline.svg`)*
 
 ## 2. Core Engineering Directives
 

@@ -7,7 +7,7 @@ This document defines the architectural mental model, module hierarchy, state ma
 ## 1. 5-Minute Mental Model
 
 <p align="center">
-  <img src="docs/architecture_pipeline.svg" alt="Dokkan-Scouter 5-Layer Architecture Pipeline" width="100%">
+  <img src="architecture_pipeline.svg" alt="Dokkan-Scouter 5-Layer Architecture Pipeline" width="100%">
 </p>
 
 The application operates as a deterministic, 5-layer automation and team-building pipeline:
@@ -73,17 +73,21 @@ src/dokkan_scouter/
     ├── templates/glb/                 # Resolution-normalized OpenCV match templates
     └── ui/                            # PyWebView desktop frontend (`scouter.html`, `css/`, `js/`, `partials/`)
 
-build_exe.py                           # Standalone PyInstaller build SSOT (no manual .spec files)
-
 tools/
 ├── run_matrix.py                      # Cross-OS 5-tier verification matrix orchestrator (`fast`, `web`, `pr`, `release`, `soak`)
-├── bench_solver.py                    # Deterministic solver latency & damage throughput benchmark
-├── bench_vision.py                    # Deterministic Vision / StateDetector frame latency benchmark
-├── audit_dokkandb_mechanics.py        # Mechanics parser coverage & accuracy auditor (`soak`)
-├── fuzz_team_solver.py                # Seeded deterministic solver fuzzer (`soak`)
-├── fuzz_dokkandb_offline.py           # Seeded offline DokkanDB parser fuzzer (`soak`)
-├── generate_diagrams.py               # Architecture SVG generator (`docs/architecture_pipeline.svg`)
-└── template_helper.py                 # Template capture and crop helper utility
+├── build_exe.py                       # Standalone PyInstaller build SSOT (no manual .spec files)
+├── benchmarks/
+│   ├── bench_hotpaths.py              # ADB persistent shell hot-path throughput benchmark
+│   ├── bench_solver.py                # Deterministic solver latency & damage throughput benchmark
+│   └── bench_vision.py                # Deterministic Vision / StateDetector frame latency benchmark
+├── fuzzing/
+│   ├── audit_dokkandb_mechanics.py    # Mechanics parser coverage & accuracy auditor (`soak`)
+│   ├── fuzz_team_solver.py            # Seeded deterministic solver fuzzer (`soak`)
+│   └── fuzz_dokkandb_offline.py       # Seeded offline DokkanDB parser fuzzer (`soak`)
+└── generators/
+    ├── export_web_data.py             # Deterministic `web/data/*.json` exporter
+    ├── generate_diagrams.py           # Architecture SVG generator (`docs/architecture_pipeline.svg`)
+    └── template_helper.py             # Template capture and crop helper utility
 ```
 
 > [!NOTE]
@@ -114,7 +118,7 @@ The application runtime maintains resilient execution across emulator freezes, a
 2. **Frame Context Caching & Short-Circuit State Detection**:
    - Every detection tick runs inside `with vision.frame_context(screen):`, caching grayscale conversions and scaled image pyramids per frame to avoid redundant OpenCV work.
    - `StateDetector.detect()` evaluates critical interrupts (`STAMINA_EMPTY`, `NETWORK_ERROR`, `DATA_DOWNLOAD`, etc.) first and short-circuits along `_DEFAULT_ORDER`.
-   - Latency is gated in `pr` and `release` by `tools/bench_vision.py` (synthetic 1080×2400 frames).
+   - Latency is gated in `pr` and `release` by `tools/benchmarks/bench_vision.py` (synthetic 1080×2400 frames).
 3. **Lazy RapidOCR Singleton (`SHARED_OCR_CACHE`)**:
    - RapidOCR ONNX Runtime sessions are lazily initialized once per process via `get_shared_ocr()` (`SHARED_OCR_CACHE`), preventing repeated model load overhead and memory bloat across scanner and farming ticks.
 4. **Low-Latency Persistent ADB Shell & Discovery Separation**:
@@ -123,7 +127,7 @@ The application runtime maintains resilient execution across emulator freezes, a
 5. **Deterministic Solver Precomputation & `slots=True` Models**:
    - All domain dataclasses across `src/` use `slots=True` to minimize memory footprint and attribute lookup cost.
    - `DokkanConstraintSolver` precomputes `StageContext` and `SolveEvalCache` once per solve, turning leader-skill coverage checks (`LeaderSkillSpec`) into $O(1)$ set operations.
-   - Latency and throughput are gated in `pr` and `release` by `tools/bench_solver.py` (synthetic box, rich-passive multi-phase boss box, and `calculate_damage_taken` throughput > 100,000 calcs/s).
+   - Latency and throughput are gated in `pr` and `release` by `tools/benchmarks/bench_solver.py` (synthetic box, rich-passive multi-phase boss box, and `calculate_damage_taken` throughput > 100,000 calcs/s).
 6. **Pure `ai/` Layer & Zero-I/O Boundary**:
    - `ai/` contains zero I/O, zero ADB/Vision imports, zero `BLE001` exemptions, and zero mutable global client singletons (`register_shared_*`/`get_shared_*` banned; `stats_engine.py` uses a bounded `OrderedDict` LRU cache with explicit `DokkanDBStatsProtocol` client injection). Internal sublayers are AST-acyclic (`ai/models/` → `ai/parsers/` → `ai/catalogs/` → `ai/combat/` → `ai/solver/`) with zero lazy imports in `ai/combat/` and `ai/solver/` hot paths.
 7. **Atomic Persistence & Corruption Safety**:
@@ -156,10 +160,10 @@ Validated on every `fast` run by `test_settings_yaml_contract()`:
 
 ### 4.3. Vision Asset Contracts (`assets/templates/glb/`)
 - **Inline English CLI**: All user-facing strings are English-only and live inline in source modules (`core/i18n.py` and `assets/locales/` are permanently removed and banned by CI AST gates).
-- **Template Assets**: OpenCV templates under `assets/templates/glb/` are packaged into standalone distributions by `build_exe.py` and smoke-tested on Windows and macOS in `.github/workflows/release.yml`.
+- **Template Assets**: OpenCV templates under `assets/templates/glb/` are packaged into standalone distributions by `tools/build_exe.py` and smoke-tested on Windows and macOS in `.github/workflows/release.yml`.
 
-### 4.4. Standalone Packaging SSOT (`build_exe.py`) & Version Parity
-- **`build_exe.py`**: Exclusive Single Source of Truth for PyInstaller standalone builds (`Dokkan-Scouter`); manual `.spec` files are forbidden. Release builds gate on `needs: [verify]` (`run_matrix.py --tier release --strict-sla`) before packaging and run binary `--help` + asset directory (`templates`, `config`) smoke tests across Windows and macOS.
+### 4.4. Standalone Packaging SSOT (`tools/build_exe.py`) & Version Parity
+- **`tools/build_exe.py`**: Exclusive Single Source of Truth for PyInstaller standalone builds (`Dokkan-Scouter`); manual `.spec` files are forbidden. Release builds gate on `needs: [verify]` (`run_matrix.py --tier release --strict-sla`) before packaging and run binary `--help` + asset directory (`templates`, `config`) smoke tests across Windows and macOS.
 - **4-Way Version Parity**: `pyproject.toml`, `src/dokkan_scouter/_version.py` (`__version__`), `README.md` release badge, and `CHANGELOG.md` latest header must always match, enforced on every `fast` run by `tests/ci/test_version_parity.py`.
 
 ---
@@ -183,19 +187,19 @@ To guarantee fast developer iteration alongside cross-OS CI stability, test exec
 | :--- | :--- | :--- | :---: | :--- |
 | **Tier 1: Fast Track** | `fast` (`not slow and not ci`) | Ruff lint/format, Pyright (`src/dokkan_scouter`), AST/version/persistence gates, `Web JS Syntax` (`node --check`), `JS UI Harness` (`node --test`), and fast logical tests; zero network/ADB I/O. | **< 20s** / 60s | `uv run python tools/run_matrix.py --tier fast` |
 | **Tier 2: Web Gate** | `web` | `Web JS Syntax` (`node --check`), `JS UI Harness` (`node --test`), `Contract Parity Harness` (`node --test`), version parity + web server + web export tests (run on `ubuntu-latest` in `.github/workflows/web-release.yml`). | **< 15s** / 45s | `uv run python tools/run_matrix.py --tier web` |
-| **Tier 3: PR Gate** | `pr` | `fast` (full workspace Pyright) + `Contract Parity Harness` + `bench_solver.py` + `bench_vision.py` + `bench_hotpaths.py` + `build_exe.py --help` (run across `windows-latest` & `macos-latest` in CI). | **< 25s** / 90s | `uv run python tools/run_matrix.py --tier pr` |
+| **Tier 3: PR Gate** | `pr` | `fast` (full workspace Pyright) + `Contract Parity Harness` + `tools/benchmarks/bench_*.py` + `tools/build_exe.py --help` (run across `windows-latest` & `macos-latest` in CI). | **< 25s** / 90s | `uv run python tools/run_matrix.py --tier pr` |
 | **Tier 4: Release Gate** | `release` (`ci` + `slow`) | `pr` + remaining `-m ci` release/artifact tests + `-m slow` multi-cycle E2E tests (run across `windows-latest` & `macos-latest` in CI and `.github/workflows/release.yml`). | **< 60s** / 180s | `uv run python tools/run_matrix.py --tier release` |
-| **Tier 5: Soak (Opt-in)** | `soak` | Full pytest suite + seeded `fuzz_team_solver.py` + `fuzz_dokkandb_offline.py` + `audit_dokkandb_mechanics.py --strict` (scheduled/manual across `macos-latest` & `windows-latest` in `.github/workflows/ci.yml`). | *Opt-in* | `uv run python tools/run_matrix.py --tier soak` |
+| **Tier 5: Soak (Opt-in)** | `soak` | Full pytest suite + seeded `tools/fuzzing/fuzz_*.py` + `tools/fuzzing/audit_dokkandb_mechanics.py --strict` (scheduled/manual across `macos-latest` & `windows-latest` in `.github/workflows/ci.yml`). | *Opt-in* | `uv run python tools/run_matrix.py --tier soak` |
 
 ---
 
 ## 6. Open Architectural Tensions & Trade-offs
 
-1. **UI Template & Coordinate Fragility**: `automation/` relies on normalized coordinates (`settings.yaml`) and GLB OpenCV templates (`assets/templates/glb/`). While `Vision.frame_context(screen)` and `get_shared_ocr()` bound per-tick latency, major game UI updates still require refreshing template crops via `tools/template_helper.py`.
+1. **UI Template & Coordinate Fragility**: `automation/` relies on normalized coordinates (`settings.yaml`) and GLB OpenCV templates (`assets/templates/glb/`). While `Vision.frame_context(screen)` and `get_shared_ocr()` bound per-tick latency, major game UI updates still require refreshing template crops via `tools/generators/template_helper.py`.
 2. **External DokkanDB / DokkanInfo Upstream Drift**: Stage and card metadata depend on third-party JSON endpoints (`integrations/dokkandb/`). Local caching, `dokkaninfo_fallback.py`, and the `soak` mechanics auditor (`audit_dokkandb_mechanics.py --strict`) mitigate upstream changes without eliminating external schema risk.
 3. **Scoped `BLE001` at I/O & Automation Boundaries**: Broad `except Exception` (`BLE001`) is restricted in `pyproject.toml` to I/O, automation, UI, and lifecycle boundaries (`automation/`, `integrations/`, `ui/`, `core/bot_engine.py`, `core/updater.py`, `__main__.py`) so transient emulator or network glitches are handled cleanly without masking bugs, while pure `ai/` enforces zero `BLE001`.
 4. **Strict LOC Caps (`1,000` LOC/file, `350` LOC/function)**: Hard AST caps in `test_architectural_invariants.py` prevent unbounded god-modules and god-functions, trading occasional targeted helper extraction for predictable AI-friendly context windows.
 5. **Target UI Model — Precision Glass v6 Desktop/Web Split & Minimal Dependencies (`9` runtime + `4` dev)**:
    - **Desktop Automation Studio (`--gui`)**: Frameless PyWebView desktop GUI (`ui/desktop_app.py` + `ui/desktop_api.py` + `assets/ui/`) organized into 5 core views and 4 modals, paired with a headless CLI (`ui/cli.py`) for automation and scripting. Legacy Rich/Questionary TUI wizards (`ui/wizards/`) are frozen.
-   - **Static Web App (`web/`)**: Zero-backend static frontend deployable on GitHub Pages or Vercel, fed by normalized JSON bundles in `web/data/` generated by `uv run python tools/export_web_data.py` (supports optional `--include-local-cache` to merge local DokkanDB cache / `user_box.json` cards).
+   - **Static Web App (`web/`)**: Zero-backend static frontend deployable on GitHub Pages or Vercel, fed by normalized JSON bundles in `web/data/` generated by `uv run python tools/generators/export_web_data.py` (supports optional `--include-local-cache` to merge local DokkanDB cache / `user_box.json` cards).
    - Runtime dependencies remain strictly bounded (`numpy`, `pyyaml`, `rich`, `opencv-python-headless`, `requests`, `questionary`, `rapidocr-onnxruntime`, `segno`, `pywebview`).

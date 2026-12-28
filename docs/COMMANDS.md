@@ -55,14 +55,14 @@ dokkan-scouter --version
 
 ---
 
-## 3. Compiling Standalone Executables (`build_exe.py`)
+## 3. Compiling Standalone Executables (`tools/build_exe.py`)
 
 If you modify the source code and wish to recompile the `dist/Dokkan-Scouter` distribution:
 
 ```bash
 # Compile standalone distribution directory (--onedir)
-uv run python build_exe.py
+uv run python tools/build_exe.py
 
 # Or compile into a single standalone executable (--onefile)
-uv run python build_exe.py --onefile
+uv run python tools/build_exe.py --onefile
 ```
