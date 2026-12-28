@@ -1,7 +1,7 @@
 /**
  * Dokkan Scouter — View 03 · Box Roster (#view-box)
  * Search/filter owned, LR/UR, excluded, and element rosters with multi-select
- * bulk ownership toggles. Clicking a CharacterTile opens the Unit Inspector modal.
+ * bulk ownership toggles.
  */
 
 import { getOfficialFrameUrls, toCachedAssetUrl } from "./store.js";
@@ -177,16 +177,6 @@ export function initBoxView(container, store) {
       ...store.box,
       excludedIds: [...excluded],
     });
-  }
-
-  /** @param {Record<string, unknown>} card */
-  function openUnitInspector(card) {
-    globalThis.dispatchEvent(
-      new CustomEvent("scouter:modal", {
-        cancelable: true,
-        detail: { modalType: "unit-inspector", unit: card },
-      }),
-    );
   }
 
   function openImportModal() {

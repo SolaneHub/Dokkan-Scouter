@@ -218,12 +218,6 @@ class WebCard(TypedDict):
     transformations: NotRequired[list[WebTransformation]]
 
 
-class DemoBoxPayload(TypedDict):
-    ownedIds: list[int]
-    excludedIds: list[int]
-    potentialMap: dict[str, int]
-
-
 def _load_json(path: Path) -> Any | None:
     if not path.is_file():
         return None
@@ -1234,32 +1228,10 @@ def _is_playable_ur_lr(raw_card: dict[str, Any]) -> bool:
     return DokkanDBCache.is_tur_or_lr(raw_card)
 
 
-def _export_demo_box_from_file(path: Path, *, map_demo_id: bool) -> DemoBoxPayload:
-    owned_ids: set[int] = set()
-    potential_map: dict[str, int] = {}
-    data = _load_json(path)
-    if isinstance(data, dict):
-        for raw in cast("list[Any]", cast("dict[str, Any]", data).get("cards") or []):
-            if not isinstance(raw, dict):
-                continue
-            raw_card = cast("dict[str, Any]", raw)
-            raw_id = int(raw_card.get("id") or raw_card.get("card_id") or 0)
-            if raw_id <= 0:
-                continue
-            cid = (
-                _DEMO_CARD_ID_MAP.get(raw_id, raw_id)
-                if map_demo_id and raw_id < _MIN_REAL_CARD_ID
-                else raw_id
-            )
-            owned_ids.add(cid)
-            potential_map[str(cid)] = int(raw_card.get("potential_percent") or 55)
-    return {"ownedIds": sorted(owned_ids), "excludedIds": [], "potentialMap": potential_map}
-
-
 def export_cards(
     *, source: ExportSource = "fixtures", cache_dir: Path | None = None
-) -> tuple[list[WebCard], DemoBoxPayload]:
-    """Exports normalized cards and demo box payload for the chosen source."""
+) -> list[WebCard]:
+    """Exports normalized cards for the chosen source."""
     if source == "fixtures":
         cards_by_id: dict[int, WebCard] = {}
         data = _load_json(USER_BOX_FIXTURE_PATH)
@@ -1271,9 +1243,7 @@ def export_cards(
                     )
                 ):
                     cards_by_id[norm["id"]] = norm
-        return sorted(
-            cards_by_id.values(), key=lambda c: (-c["score"], -c["id"])
-        ), _export_demo_box_from_file(USER_BOX_FIXTURE_PATH, map_demo_id=True)
+        return sorted(cards_by_id.values(), key=lambda c: (-c["score"], -c["id"]))
 
     resolved_cache = cache_dir or Path(AppPaths.get_cache_dir())
     link_map, cat_map = _load_id_name_maps(resolved_cache)
@@ -1356,10 +1326,6 @@ def export_cards(
                         if v is not None and not merged.get(k):
                             merged[k] = v
                     raw_by_id[cid] = merged
-        demo_box = _export_demo_box_from_file(local_box_path, map_demo_id=False)
-    else:
-        demo_box = _export_demo_box_from_file(USER_BOX_FIXTURE_PATH, map_demo_id=True)
-
     if not raw_by_id:
         return export_cards(source="fixtures")
 
@@ -1383,7 +1349,7 @@ def export_cards(
         ),
         reverse=True,
     )
-    return cards, demo_box
+    return cards
 
 
 def merge_events_preserving_existing(
@@ -1627,7 +1593,7 @@ def main(argv: list[str] | None = None) -> int:
 
     WEB_DATA_DIR.mkdir(parents=True, exist_ok=True)
     events = export_events(source=source, cache_dir=cache_dir)
-    cards, demo_box = export_cards(source=source, cache_dir=cache_dir)
+    cards = export_cards(source=source, cache_dir=cache_dir)
     if source in ("live", "cache"):
         existing_events = cast(
             "list[WebEvent]", _load_existing_bundle_list(WEB_DATA_DIR / "events.json", "events")
@@ -1646,9 +1612,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
     _write_compact_json(WEB_DATA_DIR / "events.json", {"events": events})
     _write_compact_json(WEB_DATA_DIR / "cards.json", {"cards": cards})
-    _write_compact_json(WEB_DATA_DIR / "demo_box.json", demo_box)
     sys.stdout.write(
-        f"[{source}] Exported {len(events)} events, {len(cards)} cards, and {len(demo_box['ownedIds'])} demo box entries to {WEB_DATA_DIR}\n"
+        f"[{source}] Exported {len(events)} events and {len(cards)} cards to {WEB_DATA_DIR}\n"
     )
     return 0
 

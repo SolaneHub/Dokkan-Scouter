@@ -1,9 +1,31 @@
 /**
- * Dokkan Scouter — Modal 02: Boss & Playbook (max-width: 580px)
+ * Dokkan Scouter — Boss & Playbook Modal (max-width: 580px) & Shared Modal Helpers
  * Renders deterministic tactical playbook rules, recommended loadout, and phase telemetry.
  */
 
-import { elementClass, escapeHtml, formatStat } from "./modal_unit.js";
+/** @param {unknown} value */
+export function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+/** @param {number} num */
+export function formatStat(num) {
+  if (!Number.isFinite(num) || num <= 0) return "—";
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
+  if (num >= 1_000) return `${Math.round(num / 1_000)}K`;
+  return String(Math.round(num));
+}
+
+/** @param {string} element */
+export function elementClass(element) {
+  const normalized = String(element ?? "").toLowerCase();
+  return ["agl", "teq", "int", "str", "phy"].includes(normalized) ? `el-${normalized}` : "";
+}
 
 /**
  * Generates categorized tactical playbook cards from event gimmicks & phases.

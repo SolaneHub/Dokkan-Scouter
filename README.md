@@ -80,7 +80,7 @@ Each mode runs stateless per tick over ADB + OpenCV/RapidOCR:
 Dokkan-Scouter ships two complementary interfaces under the Precision Glass v6 design system:
 
 - **Desktop Automation Studio (`dokkan-scouter`)**: Frameless PyWebView desktop application (`ui/desktop_app.py`, `ui/desktop_api.py`, `assets/ui/`) featuring 5 core views and 4 interactive modals connected directly to `BotEngine`.
-- **Local / Static Web App (`--web` / `web/`)**: Client-side Event Clearing & Box Solver app deployable on GitHub Pages or Vercel, or served locally with `dokkan-scouter --web`. Regenerate its deterministic JSON bundles (`web/data/events.json`, `cards.json`, `demo_box.json`) with:
+- **Local / Static Web App (`--web` / `web/`)**: Client-side Event Clearing & Box Solver app deployable on GitHub Pages or Vercel, or served locally with `dokkan-scouter --web`. Regenerate its deterministic JSON bundles (`web/data/events.json`, `cards.json`) with:
   ```bash
   uv run python tools/export_web_data.py
   # Optionally merge real cards from your local DokkanDB cache / user_box.json:

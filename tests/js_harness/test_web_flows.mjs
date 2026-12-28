@@ -18,14 +18,15 @@ const WEB_DIR = path.join(REPO_ROOT, "web");
 const WEB_HTML = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
 const RAW_EVENTS = JSON.parse(fs.readFileSync(path.join(WEB_DIR, "data", "events.json"), "utf8"));
 const RAW_CARDS = JSON.parse(fs.readFileSync(path.join(WEB_DIR, "data", "cards.json"), "utf8"));
-const DEMO_BOX = JSON.parse(fs.readFileSync(path.join(WEB_DIR, "data", "demo_box.json"), "utf8"));
 
-// Pick a real subset of events and cards (including all demo_box IDs + top cards).
+// Pick a real deterministic subset of events and cards.
 const EVENTS_SUBSET = RAW_EVENTS.events.slice(0, 4);
-const DEMO_ID_SET = new Set((DEMO_BOX.ownedIds ?? []).map(Number));
-const demoCards = RAW_CARDS.cards.filter((c) => DEMO_ID_SET.has(Number(c.id)));
-const extraCards = RAW_CARDS.cards.filter((c) => !DEMO_ID_SET.has(Number(c.id))).slice(0, 20);
-const CARDS_SUBSET = [...demoCards, ...extraCards];
+const CARDS_SUBSET = RAW_CARDS.cards.slice(0, 40);
+const DEMO_BOX = {
+  ownedIds: CARDS_SUBSET.slice(0, 20).map((c) => Number(c.id)),
+  excludedIds: [],
+  potentialMap: Object.fromEntries(CARDS_SUBSET.slice(0, 20).map((c) => [String(c.id), 100])),
+};
 
 function webModuleUrl(filename, query = "") {
   const base = pathToFileURL(path.join(WEB_DIR, "js", filename)).href;
@@ -588,7 +589,7 @@ describe("web/js end-to-end in-memory flows", () => {
     }
   });
 
-  it("opens and closes Unit Inspector modal without ReferenceError", async () => {
+  it("opens DokkanDB when selecting a unit from the ⌘K Command Palette", async () => {
     const dom = createFakeDom({
       html: WEB_HTML,
       url: "http://127.0.0.1:8000/#solver",
@@ -601,29 +602,41 @@ describe("web/js end-to-end in-memory flows", () => {
     dom.installGlobals();
 
     try {
-      const { ScouterStore } = await import(webModuleUrl("store.js", "case=unit-modal"));
-      const { initModals } = await import(webModuleUrl("modals.js", "case=unit-modal"));
+      const { ScouterStore } = await import(webModuleUrl("store.js", "case=cmdk-unit"));
+      const { initModals } = await import(webModuleUrl("modals.js", "case=cmdk-unit"));
 
       const store = new ScouterStore();
       await store.init();
-      initModals(store);
+      const modals = initModals(store);
 
       const unit = CARDS_SUBSET[0];
-      const ev = new globalThis.CustomEvent("scouter:modal", {
-        cancelable: true,
-        detail: { modalType: "unit-inspector", unit },
-      });
-      globalThis.dispatchEvent(ev);
+      modals.openCommandPalette();
+      const input = dom.document.getElementById("cmdk-search");
+      assert.ok(input);
+      input.value = String(unit.name);
+      input.dispatchEvent(new globalThis.Event("input", { bubbles: true }));
 
-      const dialog = dom.document.getElementById("web-modal");
-      assert.ok(dialog);
-      assert.equal(dialog.open, true);
-      assert.ok(dialog.innerHTML.includes(String(unit.name)));
+      const openedUrls = [];
+      const prevOpen = globalThis.open;
+      globalThis.open = (url) => {
+        openedUrls.push(String(url));
+        return null;
+      };
+      try {
+        const unitBtn = [...dom.document.querySelectorAll("#cmdk-results button.cmdk-item")].find(
+          (btn) => btn.querySelector(".cmdk-item-title")?.textContent === String(unit.name),
+        );
+        assert.ok(unitBtn, "Expected matching unit item in ⌘K Command Palette");
+        unitBtn.click();
+      } finally {
+        globalThis.open = prevOpen;
+      }
 
-      const closeBtn = dialog.querySelector("[data-modal-close]");
-      assert.ok(closeBtn);
-      closeBtn.click();
-      assert.equal(dialog.open, false);
+      assert.ok(
+        openedUrls.some((u) => u.endsWith(`/cards/${Number(unit.id)}`)),
+        "Expected selecting a unit in ⌘K to open DokkanDB",
+      );
+      assert.equal(dom.document.querySelector(".v6-unit-modal"), null);
     } finally {
       dom.restoreGlobals();
     }
@@ -755,6 +768,135 @@ describe("web/js end-to-end in-memory flows", () => {
       assert.ok(row);
       assert.equal(row.getAttribute("role"), null);
       assert.ok(row.querySelector("a.event-solve-link"));
+    } finally {
+      dom.restoreGlobals();
+    }
+  });
+
+  it("computes consistent ownedCount in Shareable URL modal when ownedIds is empty", async () => {
+    const dom = createFakeDom({
+      html: WEB_HTML,
+      url: "http://127.0.0.1:8000/#box",
+      fetchHandler: async (url) => {
+        if (url.endsWith("/data/events.json")) return { body: { events: EVENTS_SUBSET } };
+        if (url.endsWith("/data/cards.json")) return { body: { cards: CARDS_SUBSET } };
+        return { status: 404, body: { ok: false } };
+      },
+    });
+    dom.installGlobals();
+
+    try {
+      const { ScouterStore } = await import(webModuleUrl("store.js", "case=share-owned-count"));
+      const { initModals } = await import(webModuleUrl("modals.js", "case=share-owned-count"));
+
+      const store = new ScouterStore();
+      await store.init();
+      const excludedId = Number(CARDS_SUBSET[0].id);
+      store.setBox({ ownedIds: [], excludedIds: [excludedId], potentialMap: {} });
+      store.route = { route: "box", eventId: EVENTS_SUBSET[0].id };
+
+      initModals(store);
+      const expectedOwned = Math.max(0, store.cards.length - store.box.excludedIds.length);
+      globalThis.dispatchEvent(
+        new CustomEvent("scouter:modal", {
+          cancelable: true,
+          detail: { modalType: "share-url" },
+        }),
+      );
+
+      const urlInput = dom.document.getElementById("modal-share-url");
+      assert.ok(urlInput);
+      const parsed = new URL(urlInput.value);
+      const token = parsed.searchParams.get("t");
+      assert.ok(token);
+      const b64 = token.replaceAll("-", "+").replaceAll("_", "/");
+      const decoded = JSON.parse(Buffer.from(b64, "base64").toString("utf8"));
+      assert.equal(decoded.ownedCount, expectedOwned);
+    } finally {
+      dom.restoreGlobals();
+    }
+  });
+
+  it("keeps Stage Missions modal edits in draft state until Apply & Re-Solve", async () => {
+    const solveRequests = [];
+    const targetEvent =
+      EVENTS_SUBSET.find((e) => Array.isArray(e.missions) && e.missions.length > 0) ??
+      EVENTS_SUBSET[0];
+    const firstMissionId = String(targetEvent.missions[0].id);
+
+    const dom = createFakeDom({
+      html: WEB_HTML,
+      url: `http://127.0.0.1:8000/#solver/${encodeURIComponent(targetEvent.id)}`,
+      fetchHandler: async (url, init) => {
+        if (url.endsWith("/data/events.json")) return { body: { events: EVENTS_SUBSET } };
+        if (url.endsWith("/data/cards.json")) return { body: { cards: CARDS_SUBSET } };
+        if (url.startsWith("/api/missions")) {
+          return {
+            body: {
+              ok: true,
+              missions: targetEvent.missions.map((m) => ({
+                id: String(m.id),
+                name: String(m.label ?? m.id),
+                description: String(m.requirement ?? ""),
+              })),
+              batches: [],
+            },
+          };
+        }
+        if (url === "/api/solve") {
+          solveRequests.push(JSON.parse(String(init?.body ?? "{}")));
+          return { body: makePythonSolvePayload(CARDS_SUBSET) };
+        }
+        return { status: 404, body: { ok: false } };
+      },
+    });
+    dom.installGlobals();
+
+    try {
+      const { ScouterStore } = await import(webModuleUrl("store.js", "case=missions-draft"));
+      const { initSolverView } = await import(webModuleUrl("solver.js", "case=missions-draft"));
+      const { initModals } = await import(webModuleUrl("modals.js", "case=missions-draft"));
+      const { getSelectedMissionIds } = await import(
+        webModuleUrl("missions.js", "case=missions-draft")
+      );
+
+      const store = new ScouterStore();
+      await store.init();
+      store.route = { route: "solver", eventId: targetEvent.id };
+
+      initModals(store);
+      const solverContainer = dom.document.getElementById("view-solver");
+      assert.ok(solverContainer);
+      const solverView = initSolverView(solverContainer, store);
+      solverView.render(targetEvent.id);
+      await flushMicrotasks();
+
+      const solvesBeforeModal = solveRequests.length;
+
+      globalThis.dispatchEvent(
+        new CustomEvent("scouter:modal", {
+          cancelable: true,
+          detail: { modalType: "missions", eventId: targetEvent.id },
+        }),
+      );
+      await flushMicrotasks();
+
+      const checkbox = dom.document.querySelector(`[data-mission-check="${firstMissionId}"]`);
+      assert.ok(checkbox);
+      checkbox.checked = true;
+      checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+      await flushMicrotasks();
+
+      assert.equal(solveRequests.length, solvesBeforeModal);
+      assert.equal(getSelectedMissionIds(targetEvent).has(firstMissionId), false);
+
+      const applyBtn = dom.document.getElementById("modal-solve-missions");
+      assert.ok(applyBtn);
+      applyBtn.click();
+      await flushMicrotasks();
+
+      assert.equal(getSelectedMissionIds(targetEvent).has(firstMissionId), true);
+      assert.ok(solveRequests.length > solvesBeforeModal);
     } finally {
       dom.restoreGlobals();
     }

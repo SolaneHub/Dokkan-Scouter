@@ -1,9 +1,8 @@
 /**
- * Dokkan Scouter — 4 Web Glass Modals (#web-modal) & Command Palette (⌘K)
- *   Modal 01: Unit Inspector (max-width: 620px) -> ./modal_unit.js
- *   Modal 02: Boss & Playbook (max-width: 580px) -> ./modal_boss.js
- *   Modal 03: Share Build & Local JSON (max-width: 580px)
- *   Modal 04: Event Missions & Bundles (max-width: 620px)
+ * Dokkan Scouter — 3 Web Glass Modals (#web-modal) & Command Palette (⌘K)
+ *   Modal 01: Boss & Playbook (max-width: 580px) -> ./modal_boss.js
+ *   Modal 02: Share Build & Local JSON (max-width: 580px)
+ *   Modal 03: Event Missions & Bundles (max-width: 620px)
  * Uses native <dialog closedby="any"> with progressive fallback for light dismiss.
  */
 
@@ -13,16 +12,35 @@ import {
   resolveMissionEvent,
   setSelectedMissionIds,
 } from "./missions.js";
-import { renderBossPlaybookModal } from "./modal_boss.js";
-import {
-  elementClass,
-  ensureLightDismissFallback,
-  escapeHtml,
-  renderUnitInspectorModal,
-} from "./modal_unit.js";
+import { elementClass, escapeHtml, renderBossPlaybookModal } from "./modal_boss.js";
 
 /**
- * Initializes the 4 Web Glass modals and the global ⌘K Command Palette.
+ * Installs click backdrop light-dismiss fallback when `closedby` is unsupported.
+ * @param {HTMLDialogElement} dialog
+ */
+function ensureLightDismissFallback(dialog) {
+  if ("closedBy" in HTMLDialogElement.prototype) {
+    return;
+  }
+  dialog.addEventListener("click", (event) => {
+    if (event.target !== dialog) {
+      return;
+    }
+    const rect = dialog.getBoundingClientRect();
+    const isDialogContent =
+      rect.top <= event.clientY &&
+      event.clientY <= rect.top + rect.height &&
+      rect.left <= event.clientX &&
+      event.clientX <= rect.left + rect.width;
+    if (isDialogContent) {
+      return;
+    }
+    dialog.close();
+  });
+}
+
+/**
+ * Initializes the 3 Web Glass modals and the global ⌘K Command Palette.
  * @param {import("./store.js").ScouterStore} store
  */
 export function initModals(store) {
@@ -65,11 +83,6 @@ export function initModals(store) {
 
   const modalCtx = { dialog, store, closeModal, openDialogWithSize };
 
-  /** @param {Record<string, unknown>} unit */
-  function openUnitInspector(unit) {
-    renderUnitInspectorModal(modalCtx, unit);
-  }
-
   /** @param {Record<string, unknown>} event */
   function openBossPlaybook(event) {
     renderBossPlaybookModal(modalCtx, event);
@@ -79,11 +92,15 @@ export function initModals(store) {
    * @param {string} shareUrl
    */
   function renderShareImportModal(shareUrl) {
+    const ownedCount =
+      store.box.ownedIds.length > 0
+        ? store.box.ownedIds.length
+        : Math.max(0, store.cards.length - store.box.excludedIds.length);
     const resolvedUrl =
       shareUrl ||
       store.buildShareUrl({
         eventId: store.route.eventId ?? store.events[0]?.id ?? "",
-        ownedCount: store.box.ownedIds.length,
+        ownedCount,
       });
 
     dialog.innerHTML = `
@@ -216,6 +233,8 @@ export function initModals(store) {
     /** @type {Array<Record<string, unknown>> | null} */
     let pyBundles = cached ? cached.bundles : null;
     let isLoading = !cached;
+    /** @type {Set<string>} */
+    let draftSelectedIds = new Set(getSelectedMissionIds(event));
 
     /** @param {Array<Record<string, unknown>>} list */
     const filterStaticByStage = (list) => {
@@ -253,7 +272,7 @@ export function initModals(store) {
               ),
             }))
             .filter((b) => b.mission_ids.length > 0);
-      const selectedIds = getSelectedMissionIds(event);
+      const selectedIds = draftSelectedIds;
       const selectedMissions = missions.filter((m) => selectedIds.has(String(m?.id ?? "")));
       const totalStones = countDragonStones(selectedMissions);
 
@@ -382,10 +401,8 @@ export function initModals(store) {
           if (!(cb instanceof HTMLInputElement)) return;
           const mId = cb.dataset.missionCheck;
           if (!mId) return;
-          const next = getSelectedMissionIds(event);
-          if (cb.checked) next.add(mId);
-          else next.delete(mId);
-          setSelectedMissionIds(evId, next);
+          if (cb.checked) draftSelectedIds.add(mId);
+          else draftSelectedIds.delete(mId);
           draw();
         });
       }
@@ -395,18 +412,20 @@ export function initModals(store) {
           const bId = btn.getAttribute("data-pick-bundle");
           const bundle = bundles.find((b) => String(b?.id ?? "") === bId);
           if (bundle && Array.isArray(bundle.mission_ids)) {
-            setSelectedMissionIds(evId, bundle.mission_ids.map(String));
+            draftSelectedIds = new Set(bundle.mission_ids.map(String));
             draw();
           }
         });
       }
 
       dialog.querySelector("#modal-clear-missions")?.addEventListener("click", () => {
+        draftSelectedIds = new Set();
         setSelectedMissionIds(evId, []);
         draw();
       });
 
       dialog.querySelector("#modal-solve-missions")?.addEventListener("click", () => {
+        setSelectedMissionIds(evId, draftSelectedIds);
         closeModal();
         store.navigate("solver", evId);
       });
@@ -466,10 +485,7 @@ export function initModals(store) {
   globalThis.addEventListener("scouter:modal", (e) => {
     const ce = /** @type {CustomEvent<Record<string, unknown>>} */ (e);
     const type = String(ce.detail?.modalType ?? "");
-    if (type === "unit-inspector" && ce.detail?.unit) {
-      e.preventDefault();
-      openUnitInspector(/** @type {Record<string, unknown>} */ (ce.detail.unit));
-    } else if (type === "boss-playbook" && ce.detail?.event) {
+    if (type === "boss-playbook" && ce.detail?.event) {
       e.preventDefault();
       openBossPlaybook(/** @type {Record<string, unknown>} */ (ce.detail.event));
     } else if (type === "share-url") {
@@ -556,7 +572,10 @@ export function initModals(store) {
       if (item.kind === "event") {
         store.navigate("solver", String(item.id));
       } else {
-        openUnitInspector(item.payload);
+        const unitId = Number(item.id);
+        if (Number.isFinite(unitId) && unitId > 0) {
+          globalThis.open?.(`https://www.dokkandb.com/cards/${unitId}`, "_blank", "noopener,noreferrer");
+        }
       }
     };
 
@@ -692,7 +711,6 @@ export function initModals(store) {
   });
 
   return {
-    openUnitInspector,
     openBossPlaybook,
     openShareImport: renderShareImportModal,
     openMissions: renderMissionsModal,

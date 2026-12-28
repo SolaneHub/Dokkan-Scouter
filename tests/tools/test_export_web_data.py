@@ -17,19 +17,15 @@ WEB_DATA_DIR = REPO_ROOT / "web" / "data"
 def test_existing_web_data_bundles_valid() -> None:
     events_path = WEB_DATA_DIR / "events.json"
     cards_path = WEB_DATA_DIR / "cards.json"
-    demo_box_path = WEB_DATA_DIR / "demo_box.json"
 
     assert events_path.is_file()
     assert cards_path.is_file()
-    assert demo_box_path.is_file()
 
     events_data = cast("dict[str, Any]", json.loads(events_path.read_text(encoding="utf-8")))
     cards_data = cast("dict[str, Any]", json.loads(cards_path.read_text(encoding="utf-8")))
-    demo_box_data = cast("dict[str, Any]", json.loads(demo_box_path.read_text(encoding="utf-8")))
 
     assert isinstance(events_data.get("events"), list)
     assert isinstance(cards_data.get("cards"), list)
-    assert {"ownedIds", "excludedIds", "potentialMap"}.issubset(demo_box_data.keys())
 
     events = cast("list[dict[str, Any]]", events_data["events"])
     cards = cast("list[dict[str, Any]]", cards_data["cards"])
@@ -80,7 +76,7 @@ def test_export_web_data_fixtures_mode_compact(
     exit_code = export_web_data.main(["--source", "fixtures"])
 
     assert exit_code == 0
-    for filename in ("events.json", "cards.json", "demo_box.json"):
+    for filename in ("events.json", "cards.json"):
         bundle_path = tmp_path / filename
         assert bundle_path.is_file()
         raw = bundle_path.read_text(encoding="utf-8")
@@ -368,12 +364,6 @@ def test_export_web_data_cache_multi_card_and_multi_event(
     assert rz["missions"][0]["requirement"] == "Clear with 6 Pure Saiyans allies"
     assert rz["missions"][0]["reward"] == "5 Dragon Stones"
     assert str(rz["banner_url"]).endswith("/mirror/banners/en/event/eve_listbutton/rz_1737.png")
-
-    demo_box = cast(
-        "dict[str, Any]", json.loads((out_dir / "demo_box.json").read_text(encoding="utf-8"))
-    )
-    assert 1029991 in demo_box["ownedIds"]
-    assert demo_box["potentialMap"]["1029991"] == 79
 
 
 @pytest.mark.fast
