@@ -1,8 +1,9 @@
-"""Cross-OS 4-tier verification matrix orchestrator for Dokkan-Scouter.
+"""Cross-OS 5-tier verification matrix orchestrator for Dokkan-Scouter.
 
-Supports four execution granularities:
-- fast:    Ruff lint/format, Pyright, AST/version/persistence gates, Web JS Syntax, JS UI Harness, fast in-memory tests (SLA < 20.0s)
-- pr:      fast + bench_solver.py + bench_vision.py + bench_hotpaths.py + build_exe.py --help (SLA < 25.0s)
+Supports five execution granularities:
+- fast:    Ruff lint/format, Pyright (`src/dokkan_scouter`), AST/version/persistence gates, Web JS Syntax, JS UI Harness, fast in-memory tests (SLA < 20.0s)
+- web:     Web JS Syntax, JS UI Harness, version parity + web server + web export tests (SLA < 15.0s)
+- pr:      fast (full workspace Pyright) + bench_solver.py + bench_vision.py + bench_hotpaths.py + build_exe.py --help (SLA < 25.0s)
 - release: pr + CI invariant tests + slow E2E tests (SLA < 60.0s)
 - soak:    slow E2E & fuzz/soak tests (no strict SLA)
 """
@@ -44,6 +45,7 @@ class StepResult:
 
 TIER_SLAS: dict[TierName, float | None] = {
     "fast": 20.0,
+    "web": 15.0,
     "pr": 25.0,
     "release": 60.0,
     "soak": None,
@@ -51,6 +53,7 @@ TIER_SLAS: dict[TierName, float | None] = {
 
 CI_TIER_SLAS: dict[TierName, float | None] = {
     "fast": 60.0,
+    "web": 45.0,
     "pr": 90.0,
     "release": 180.0,
     "soak": None,
@@ -116,27 +119,24 @@ def _web_js_syntax_command() -> list[str]:
 
 
 def _js_ui_harness_command() -> list[str]:
-    """Build cross-OS command running `node --test` on `tests/js_harness/test_*.mjs`."""
+    """Build cross-OS command running `node --test` on fast JS UI harness tests."""
     node_exe = shutil.which("node") or "node"
-    harness_files = sorted((_REPO_ROOT / "tests" / "js_harness").glob("test_*.mjs"))
+    harness_dir = _REPO_ROOT / "tests" / "js_harness"
+    harness_files = [
+        harness_dir / "test_desktop_studio_flows.mjs",
+        harness_dir / "test_web_flows.mjs",
+    ]
     return [node_exe, "--test", *[str(p) for p in harness_files]]
 
 
-_COMMON_CHECKS: list[MatrixStep] = [
-    MatrixStep("Ruff Linting", resolve_tool_command("ruff", "check", ".")),
-    MatrixStep("Ruff Formatting", resolve_tool_command("ruff", "format", "--check", ".")),
-    MatrixStep("Pyright Type Check", resolve_tool_command("pyright")),
-    MatrixStep(
-        "Architectural & Version Gates",
-        resolve_tool_command(
-            "pytest",
-            "tests/ci/test_architectural_invariants.py",
-            "tests/ci/test_version_parity.py",
-            "tests/ci/test_persistence_contracts.py",
-            "-q",
-        ),
-        env_overrides=_THREAD_GUARDS,
-    ),
+def _contract_parity_command() -> list[str]:
+    """Build cross-OS command running `node --test` on the Python <-> JS contract bridge."""
+    node_exe = shutil.which("node") or "node"
+    parity_file = _REPO_ROOT / "tests" / "js_harness" / "test_contract_parity.mjs"
+    return [node_exe, "--test", str(parity_file)]
+
+
+_WEB_JS_CHECKS: list[MatrixStep] = [
     MatrixStep(
         "Web JS Syntax",
         _web_js_syntax_command(),
@@ -149,8 +149,59 @@ _COMMON_CHECKS: list[MatrixStep] = [
     ),
 ]
 
+_WEB_STEPS: list[MatrixStep] = [
+    *_WEB_JS_CHECKS,
+    MatrixStep(
+        "Web Verification Tests",
+        resolve_tool_command(
+            "pytest",
+            "tests/ci/test_version_parity.py",
+            "tests/ui/test_web_server.py",
+            "tests/tools/test_export_web_data.py",
+            "-q",
+        ),
+        env_overrides=_THREAD_GUARDS,
+    ),
+]
+
+_FAST_PYRIGHT_STEP = MatrixStep(
+    "Pyright Type Check",
+    resolve_tool_command("pyright", "src/dokkan_scouter"),
+)
+
+_FULL_PYRIGHT_STEP = MatrixStep(
+    "Pyright Type Check",
+    resolve_tool_command("pyright"),
+)
+
+_COMMON_PREFIX_CHECKS: list[MatrixStep] = [
+    MatrixStep("Ruff Linting", resolve_tool_command("ruff", "check", ".")),
+    MatrixStep("Ruff Formatting", resolve_tool_command("ruff", "format", "--check", ".")),
+]
+
+_COMMON_SUFFIX_CHECKS: list[MatrixStep] = [
+    MatrixStep(
+        "Architectural & Version Gates",
+        resolve_tool_command(
+            "pytest",
+            "tests/ci/test_architectural_invariants.py",
+            "tests/ci/test_version_parity.py",
+            "tests/ci/test_persistence_contracts.py",
+            "-q",
+        ),
+        env_overrides=_THREAD_GUARDS,
+    ),
+    *_WEB_JS_CHECKS,
+]
+
 
 _PR_EXTRA_STEPS: list[MatrixStep] = [
+    MatrixStep(
+        "Contract Parity Harness",
+        _contract_parity_command(),
+        env_overrides={**_THREAD_GUARDS, "PYTHON_BIN": sys.executable},
+        requires_node=True,
+    ),
     MatrixStep(
         "Solver Benchmark",
         resolve_tool_command("python", "tools/bench_solver.py"),
@@ -231,23 +282,34 @@ def _pytest_step(name: str, marker_expr: str) -> MatrixStep:
 def get_steps_for_tier(tier: TierName) -> list[MatrixStep]:
     """Return the ordered list of MatrixStep objects for the given tier."""
     if tier == "fast":
-        return [*_COMMON_CHECKS, _pytest_step("Fast Logical Tests", "not slow and not ci")]
+        return [
+            *_COMMON_PREFIX_CHECKS,
+            _FAST_PYRIGHT_STEP,
+            *_COMMON_SUFFIX_CHECKS,
+            _pytest_step("Fast Logical Tests", "not slow and not ci"),
+        ]
+    if tier == "web":
+        return list(_WEB_STEPS)
     if tier == "pr":
         return [
-            *_COMMON_CHECKS,
+            *_COMMON_PREFIX_CHECKS,
+            _FULL_PYRIGHT_STEP,
+            *_COMMON_SUFFIX_CHECKS,
             _pytest_step("Fast Logical Tests", "not slow and not ci"),
             *_PR_EXTRA_STEPS,
         ]
     if tier == "release":
         return [
-            *_COMMON_CHECKS,
+            *_COMMON_PREFIX_CHECKS,
+            _FULL_PYRIGHT_STEP,
+            *_COMMON_SUFFIX_CHECKS,
             _pytest_step("Fast Logical Tests", "not slow and not ci"),
             *_PR_EXTRA_STEPS,
             *_RELEASE_EXTRA_STEPS,
         ]
     if tier == "soak":
         return list(_SOAK_STEPS)
-    raise ValueError(f"Unknown tier: {tier!r}. Expected one of: fast, pr, release, soak.")
+    raise ValueError(f"Unknown tier: {tier!r}. Expected one of: fast, web, pr, release, soak.")
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -258,7 +320,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--tier",
         required=True,
-        choices=["fast", "pr", "release", "soak"],
+        choices=["fast", "web", "pr", "release", "soak"],
         help="Verification tier to execute.",
     )
     parser.add_argument(

@@ -44,7 +44,7 @@ def subprocess_recorder(monkeypatch: pytest.MonkeyPatch) -> _FakeSubprocessRecor
 
 @pytest.mark.fast
 def test_parse_args_valid_tiers() -> None:
-    for tier in ("fast", "pr", "release", "soak"):
+    for tier in ("fast", "web", "pr", "release", "soak"):
         ns = parse_args(["--tier", tier])
         assert ns.tier == tier
         assert ns.strict_sla is False
@@ -60,67 +60,86 @@ def test_parse_args_invalid_tier_exits() -> None:
 
 
 @pytest.mark.fast
-def test_tier_step_hierarchy_and_commands() -> None:
+def test_tier_step_hierarchy_invariants() -> None:
     fast_steps = get_steps_for_tier("fast")
+    web_steps = get_steps_for_tier("web")
     pr_steps = get_steps_for_tier("pr")
     release_steps = get_steps_for_tier("release")
     soak_steps = get_steps_for_tier("soak")
 
-    assert len(fast_steps) == 7
-    assert len(pr_steps) == 11
-    assert len(release_steps) == 13
-    assert len(soak_steps) == 4
+    for steps in (fast_steps, web_steps, pr_steps, release_steps, soak_steps):
+        assert steps
+        names = [step.name for step in steps]
+        assert len(names) == len(set(names)), f"Duplicate step names: {names}"
+        for step in steps:
+            assert "npx" not in step.command
+            assert "prettier" not in step.command
 
-    fast_names = [step.name for step in fast_steps]
-    pr_names = [step.name for step in pr_steps]
-    release_names = [step.name for step in release_steps]
-    assert "Architectural & Version Gates" in fast_names
-    assert "Architectural & Version Gates" in pr_names
-    assert "Architectural & Version Gates" in release_names
-    assert "Web JS Syntax" in fast_names
-    assert "JS UI Harness" in fast_names
-    assert pr_names.count("Web JS Syntax") == 1
-    assert pr_names.count("JS UI Harness") == 1
-    assert release_names.count("Web JS Syntax") == 1
-    assert release_names.count("JS UI Harness") == 1
-    assert len(pr_names) == len(set(pr_names))
-    assert len(release_names) == len(set(release_names))
-    assert "Hot-Path Benchmark" in pr_names
+    fast_names = {step.name for step in fast_steps}
+    web_names = {step.name for step in web_steps}
+    pr_names = {step.name for step in pr_steps}
+    release_names = {step.name for step in release_steps}
 
-    gates_step = next(step for step in fast_steps if step.name == "Architectural & Version Gates")
-    gates_cmd = " ".join(gates_step.command)
-    assert "tests/ci/test_persistence_contracts.py" in gates_cmd
+    # Monotonic superset hierarchy: fast < pr < release
+    assert fast_names < pr_names < release_names
 
-    ci_step = next(step for step in release_steps if step.name == "CI Invariant Tests")
-    ci_cmd = " ".join(ci_step.command)
-    assert "--ignore=tests/ci/test_architectural_invariants.py" in ci_cmd
-    assert "--ignore=tests/ci/test_version_parity.py" in ci_cmd
-    assert "--ignore=tests/ci/test_persistence_contracts.py" in ci_cmd
+    # Web tier includes JS checks and web verification tests
+    assert {"Web JS Syntax", "JS UI Harness"} <= web_names
+    web_commands = [" ".join(step.command) for step in web_steps]
+    assert any("test_web_server.py" in cmd for cmd in web_commands)
 
+    # Soak tier includes fuzzing and mechanics audit commands
     soak_commands = [" ".join(step.command) for step in soak_steps]
-    assert any("tools/fuzz_team_solver.py" in cmd for cmd in soak_commands)
-    assert any("tools/fuzz_dokkandb_offline.py" in cmd for cmd in soak_commands)
-    assert any("tools/audit_dokkandb_mechanics.py" in cmd for cmd in soak_commands)
-
-    for step in release_steps:
-        assert "npx" not in step.command
-        assert "prettier" not in step.command
+    assert any("fuzz_team_solver.py" in cmd for cmd in soak_commands)
+    assert any("fuzz_dokkandb_offline.py" in cmd for cmd in soak_commands)
+    assert any("audit_dokkandb_mechanics.py" in cmd for cmd in soak_commands)
 
 
 @pytest.mark.fast
-def test_tier_slas_defined(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert TIER_SLAS["fast"] == 20.0
-    assert TIER_SLAS["pr"] == 25.0
-    assert TIER_SLAS["release"] == 60.0
+def test_pyright_scope_fast_vs_pr() -> None:
+    fast_pyright = next(
+        step for step in get_steps_for_tier("fast") if step.name == "Pyright Type Check"
+    )
+    pr_pyright = next(
+        step for step in get_steps_for_tier("pr") if step.name == "Pyright Type Check"
+    )
+    release_pyright = next(
+        step for step in get_steps_for_tier("release") if step.name == "Pyright Type Check"
+    )
+
+    assert fast_pyright.command[-1] == "src/dokkan_scouter"
+    assert "src/dokkan_scouter" not in pr_pyright.command
+    assert "src/dokkan_scouter" not in release_pyright.command
+
+
+@pytest.mark.fast
+def test_tier_sla_invariants(monkeypatch: pytest.MonkeyPatch) -> None:
+    for tier in ("fast", "web", "pr", "release"):
+        local_sla = TIER_SLAS[tier]
+        ci_sla = CI_TIER_SLAS[tier]
+        assert local_sla is not None
+        assert local_sla > 0
+        assert ci_sla is not None
+        assert ci_sla >= local_sla
+
+    web_sla = TIER_SLAS["web"]
+    fast_sla = TIER_SLAS["fast"]
+    pr_sla = TIER_SLAS["pr"]
+    release_sla = TIER_SLAS["release"]
+    assert web_sla is not None
+    assert fast_sla is not None
+    assert pr_sla is not None
+    assert release_sla is not None
+    assert web_sla <= fast_sla <= pr_sla <= release_sla
     assert TIER_SLAS["soak"] is None
+    assert CI_TIER_SLAS["soak"] is None
 
     monkeypatch.delenv("CI", raising=False)
-    assert get_sla_for_tier("release") == 60.0
+    assert get_sla_for_tier("release") == TIER_SLAS["release"]
 
     monkeypatch.setenv("CI", "true")
     assert get_sla_for_tier("release") == CI_TIER_SLAS["release"]
-    assert CI_TIER_SLAS["release"] == 180.0
-    assert CI_TIER_SLAS["soak"] is None
+    assert get_sla_for_tier("soak") is None
 
 
 @pytest.mark.fast

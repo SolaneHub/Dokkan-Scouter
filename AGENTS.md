@@ -6,10 +6,11 @@ Imperative directives for LLMs and developers modifying this codebase. Zero ambi
 
 Always verify changes using [`uv`](https://github.com/astral-sh/uv). Never push unverified code.
 
-- **4-Tier Verification Matrix (`tools/run_matrix.py`)**:
-  - `uv run python tools/run_matrix.py --tier fast` *(SLA < 20.0s: ruff lint/format, pyright, AST/version/persistence gates, `Web JS Syntax` (`node --check`), `JS UI Harness` (`node --test`), fast logical tests)*
-  - `uv run python tools/run_matrix.py --tier pr` *(SLA < 25.0s: fast + `bench_solver.py` + `bench_vision.py` + `bench_hotpaths.py` + `build_exe.py --help`)*
-  - `uv run python tools/run_matrix.py --tier release` *(SLA < 60.0s: pr + CI invariant tests + slow E2E tests)*
+- **5-Tier Verification Matrix (`tools/run_matrix.py`)**:
+  - `uv run python tools/run_matrix.py --tier fast` *(SLA < 20.0s: ruff lint/format, pyright scoped to `src/dokkan_scouter`, AST/version/persistence gates, `Web JS Syntax` (`node --check`), `JS UI Harness` (`node --test`), fast logical tests)*
+  - `uv run python tools/run_matrix.py --tier web` *(SLA < 15.0s: `Web JS Syntax` (`node --check`), `JS UI Harness` (`node --test`), version parity + web server + web export tests)*
+  - `uv run python tools/run_matrix.py --tier pr` *(SLA < 25.0s: fast with full workspace pyright + `bench_solver.py` + `bench_vision.py` + `bench_hotpaths.py` + `build_exe.py --help`)*
+  - `uv run python tools/run_matrix.py --tier release` *(SLA < 60.0s: pr with full workspace pyright + CI invariant tests + slow E2E tests)*
   - `uv run python tools/run_matrix.py --tier soak` *(Opt-in: full suite + solver/DokkanDB fuzzers + `audit_dokkandb_mechanics.py --strict`)*
   - Add `--strict-sla` to fail the run if any tier exceeds its SLA budget.
 - **Architecture Diagrams**:
