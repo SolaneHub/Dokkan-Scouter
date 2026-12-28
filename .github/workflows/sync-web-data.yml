@@ -50,15 +50,31 @@ jobs:
         if: ${{ !inputs.force_sync }}
         run: uv run --no-sync python tools/export_web_data.py --check-updates
 
+      - name: Record pre-sync bundle counts
+        id: before
+        if: ${{ inputs.force_sync || steps.check.outputs.updates_found == 'true' }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          events = json.loads(Path("web/data/events.json").read_text(encoding="utf-8"))["events"]
+          cards = json.loads(Path("web/data/cards.json").read_text(encoding="utf-8"))["cards"]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"events={len(events)}\n")
+              out.write(f"cards={len(cards)}\n")
+          PY
+
       - name: Export updated cards and events from DokkanDB
         if: ${{ inputs.force_sync || steps.check.outputs.updates_found == 'true' }}
         run: uv run --no-sync python tools/export_web_data.py --source live
 
       - name: Verify exported JSON bundles
+        id: after
         if: ${{ inputs.force_sync || steps.check.outputs.updates_found == 'true' }}
         run: |
           uv run --no-sync python - <<'PY'
-          import json
+          import json, os
           from pathlib import Path
 
           events = json.loads(Path("web/data/events.json").read_text(encoding="utf-8"))["events"]
@@ -68,14 +84,19 @@ jobs:
               raise SystemExit(
                   f"Sanity check failed: events={len(events)}, with_stages={with_stages}, cards={len(cards)}"
               )
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"events={len(events)}\n")
+              out.write(f"cards={len(cards)}\n")
           print(f"Verified: events={len(events)} ({with_stages} with stages), cards={len(cards)}")
           PY
 
       - name: Commit & push updated bundles (triggers Render redeploy)
         if: ${{ inputs.force_sync || steps.check.outputs.updates_found == 'true' }}
         env:
-          NEW_CARDS: ${{ steps.check.outputs.new_cards || '0' }}
-          NEW_EVENTS: ${{ steps.check.outputs.new_events || '0' }}
+          BEFORE_CARDS: ${{ steps.before.outputs.cards || '0' }}
+          AFTER_CARDS: ${{ steps.after.outputs.cards || '0' }}
+          BEFORE_EVENTS: ${{ steps.before.outputs.events || '0' }}
+          AFTER_EVENTS: ${{ steps.after.outputs.events || '0' }}
           FORCE_SYNC: ${{ inputs.force_sync }}
         run: |
           if git diff --quiet web/data/; then
@@ -85,20 +106,22 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add web/data/events.json web/data/cards.json web/data/demo_box.json
+          DELTA_CARDS=$((AFTER_CARDS - BEFORE_CARDS))
+          DELTA_EVENTS=$((AFTER_EVENTS - BEFORE_EVENTS))
           if [ "$FORCE_SYNC" = "true" ]; then
             MSG="chore(data): refresh DokkanDB catalog & events"
           else
             PARTS=""
-            if [ "${NEW_CARDS:-0}" -gt 0 ]; then
+            if [ "$DELTA_CARDS" -gt 0 ]; then
               LABEL="cards"
-              [ "$NEW_CARDS" -eq 1 ] && LABEL="card"
-              PARTS="+${NEW_CARDS} ${LABEL}"
+              [ "$DELTA_CARDS" -eq 1 ] && LABEL="card"
+              PARTS="+${DELTA_CARDS} ${LABEL}"
             fi
-            if [ "${NEW_EVENTS:-0}" -gt 0 ]; then
+            if [ "$DELTA_EVENTS" -gt 0 ]; then
               LABEL="events"
-              [ "$NEW_EVENTS" -eq 1 ] && LABEL="event"
+              [ "$DELTA_EVENTS" -eq 1 ] && LABEL="event"
               [ -n "$PARTS" ] && PARTS="${PARTS}, "
-              PARTS="${PARTS}+${NEW_EVENTS} ${LABEL}"
+              PARTS="${PARTS}+${DELTA_EVENTS} ${LABEL}"
             fi
             if [ -n "$PARTS" ]; then
               MSG="chore(data): sync DokkanDB (${PARTS})"

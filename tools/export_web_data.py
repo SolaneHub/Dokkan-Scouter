@@ -1468,13 +1468,21 @@ def check_live_updates(
         return False, 0, 0
 
     live_cards = active_client.cache.build_playable_index(raw_catalog)
-    new_card_ids = {
-        cid
-        for raw in live_cards
-        if _is_live_card(raw, now_iso)
-        and (cid := int(raw.get("id") or raw.get("card_id") or 0)) > 0
-        and cid not in existing_card_ids
-    }
+    cards_dir = cache_dir / "cards"
+    new_card_ids: set[int] = set()
+    for raw in live_cards:
+        if not _is_live_card(raw, now_iso):
+            continue
+        cid = int(raw.get("id") or raw.get("card_id") or 0)
+        if cid <= 0 or cid in existing_card_ids:
+            continue
+        # Skip candidates already hydrated in cache that export_cards() filters out (e.g. lv_max < 120 URs).
+        cached_detail = _load_json(cards_dir / f"card_{cid}.json")
+        if isinstance(cached_detail, dict) and not _is_playable_ur_lr(
+            cast("dict[str, Any]", cached_detail)
+        ):
+            continue
+        new_card_ids.add(cid)
 
     challenge_cats = _load_challenge_category_ids(cache_dir)
     new_event_ids = {
