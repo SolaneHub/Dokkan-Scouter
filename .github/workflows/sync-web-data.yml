@@ -130,4 +130,5 @@ jobs:
             fi
           fi
           git commit -m "$MSG"
+          git pull --rebase origin main
           git push origin HEAD:main
