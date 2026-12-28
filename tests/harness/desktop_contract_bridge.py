@@ -27,216 +27,222 @@ from tests.harness.fake_desktop_engine import FakeDesktopEngine  # noqa: E402
 from dokkan_scouter import __version__  # noqa: E402
 from dokkan_scouter.ai.models.boss_models import BossStage  # noqa: E402
 from dokkan_scouter.ai.models.card_models import DokkanCard  # noqa: E402
-from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec  # noqa: E402
 from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver  # noqa: E402
 from dokkan_scouter.ai.solver.scoring import compute_combined_lead_boost  # noqa: E402
 from dokkan_scouter.core.system_tools import AppPaths  # noqa: E402
 from dokkan_scouter.ui.desktop_api import DesktopScouterApi  # noqa: E402
 
-_ELEMENT_MAP: dict[str, int] = {
-    "AGL": 0,
-    "TEQ": 1,
-    "INT": 2,
-    "STR": 3,
-    "PHY": 4,
+_ELEMENT_SHORT: dict[int, str] = {
+    0: "AGL",
+    1: "TEQ",
+    2: "INT",
+    3: "STR",
+    4: "PHY",
 }
 
-_CATEGORY_ID_MAP: dict[str, int] = {
-    "Pure Saiyans": 17,
-    "Super Heroes": 88,
-    "Bond of Parent and Child": 87,
-}
+_FIXTURES_DIR = _REPO_ROOT / "tests" / "fixtures"
+_SAMPLE_BOX_PATH = _FIXTURES_DIR / "sample_user_box.json"
+_BOSS_STAGES_PATH = _FIXTURES_DIR / "boss_stages_fixture.json"
 
 
-def _default_solver_fixture() -> dict[str, Any]:
-    """Deterministic card pool and BossStage fixture shared between Python and JS solvers."""
-    leader_skill = (
-        '"Pure Saiyans" or "Super Heroes" Category Ki +3 and HP, ATK & DEF +170%, '
-        "plus an additional HP, ATK & DEF +30% for characters who also belong to "
-        'the "Bond of Parent and Child" Category'
-    )
-    cards = [
-        {
-            "id": 1001,
-            "name": "Super Saiyan God Goku",
-            "subname": "Apex of Saiyan Power",
-            "element": "PHY",
-            "rarity": "LR",
-            "score": 96,
-            "slot1_def": 1_250_000,
-            "slot2_def": 1_450_000,
-            "defense": 14_200,
-            "leader_skill": leader_skill,
-            "passive_skill": (
-                "ATK & DEF +200%; guards all attacks for 3 turns from start of turn; "
-                "reduces damage received by 30%"
-            ),
-            "categories": ["Pure Saiyans", "Super Heroes", "Bond of Parent and Child"],
-            "links": ["Prepared for Battle", "Fierce Battle", "Over in a Flash"],
-            "kit_tags": ["Slot 1", "Guard", "DR 30%"],
-        },
-        {
-            "id": 1002,
-            "name": "Beast Gohan",
-            "subname": "Unleashed Ultimate Power",
-            "element": "STR",
-            "rarity": "LR",
-            "score": 98,
-            "slot1_def": 1_380_000,
-            "slot2_def": 1_620_000,
-            "defense": 15_100,
-            "leader_skill": leader_skill,
-            "passive_skill": (
-                "ATK & DEF +250%; guards all attacks; reduces damage received by 40% "
-                "for 5 turns from start of turn"
-            ),
-            "categories": ["Super Heroes", "Bond of Parent and Child"],
-            "links": ["Prepared for Battle", "Fierce Battle", "Shocking Speed"],
-            "kit_tags": ["Slot 1", "Guard", "DR 40%"],
-        },
-        {
-            "id": 1003,
-            "name": "Super Saiyan Vegeta",
-            "subname": "Royal Pride Unleashed",
-            "element": "TEQ",
-            "rarity": "UR",
-            "score": 91,
-            "slot1_def": 980_000,
-            "slot2_def": 1_320_000,
-            "defense": 13_400,
-            "leader_skill": '"Pure Saiyans" Category Ki +3 and HP, ATK & DEF +170%',
-            "passive_skill": "ATK & DEF +180%; reduces damage received by 25%; guards all attacks",
-            "categories": ["Pure Saiyans", "Bond of Parent and Child"],
-            "links": ["Prepared for Battle", "Fierce Battle", "Royal Lineage"],
-            "kit_tags": ["Guard", "DR 25%"],
-        },
-        {
-            "id": 1004,
-            "name": "Orange Piccolo",
-            "subname": "Awakened Namekian Might",
-            "element": "TEQ",
-            "rarity": "LR",
-            "score": 94,
-            "slot1_def": 1_190_000,
-            "slot2_def": 1_410_000,
-            "defense": 14_500,
-            "leader_skill": '"Super Heroes" Category Ki +3 and HP, ATK & DEF +170%',
-            "passive_skill": (
-                "ATK & DEF +190%; guards all attacks for 3 turns from start of turn; "
-                "reduces damage received by 20%"
-            ),
-            "categories": ["Super Heroes"],
-            "links": ["Fierce Battle", "Shocking Speed", "Brainiacs"],
-            "kit_tags": ["Slot 1", "Guard", "DR 20%"],
-        },
-        {
-            "id": 1005,
-            "name": "Future Trunks",
-            "subname": "Blade of Hope",
-            "element": "AGL",
-            "rarity": "UR",
-            "score": 87,
-            "slot1_def": 720_000,
-            "slot2_def": 1_120_000,
-            "defense": 12_100,
-            "leader_skill": '"Super Heroes" Category Ki +3 and HP, ATK & DEF +170%',
-            "passive_skill": "ATK & DEF +150%; high chance of evading enemy's attack",
-            "categories": ["Super Heroes", "Bond of Parent and Child"],
-            "links": ["Prepared for Battle", "Fierce Battle", "Dismal Future"],
-            "kit_tags": ["Dodge 50%"],
-        },
-        {
-            "id": 1006,
-            "name": "Super Saiyan Gogeta",
-            "subname": "Fusion of Radiance",
-            "element": "PHY",
-            "rarity": "LR",
-            "score": 93,
-            "slot1_def": 890_000,
-            "slot2_def": 1_480_000,
-            "defense": 14_000,
-            "leader_skill": '"Super Heroes" Category Ki +3 and HP, ATK & DEF +170%',
-            "passive_skill": "ATK & DEF +200%; great chance of evading enemy's attack",
-            "categories": ["Super Heroes", "Pure Saiyans"],
-            "links": ["Prepared for Battle", "Fierce Battle", "Over in a Flash"],
-            "kit_tags": ["Dodge 70%"],
-        },
-        {
-            "id": 1007,
-            "name": "Ultra Instinct Goku",
-            "subname": "Sign of Awakening",
-            "element": "AGL",
-            "rarity": "LR",
-            "score": 95,
-            "slot1_def": 950_000,
-            "slot2_def": 1_390_000,
-            "defense": 14_300,
-            "leader_skill": '"Pure Saiyans" Category Ki +3 and HP, ATK & DEF +170%',
-            "passive_skill": "ATK & DEF +180%; great chance of evading enemy's attack",
-            "categories": ["Pure Saiyans", "Super Heroes"],
-            "links": ["Prepared for Battle", "Fierce Battle", "Over in a Flash"],
-            "kit_tags": ["Slot 1", "Dodge 70%"],
-        },
-        {
-            "id": 1008,
-            "name": "Krillin",
-            "subname": "Earthling Veteran",
-            "element": "INT",
-            "rarity": "UR",
-            "score": 82,
-            "slot1_def": 620_000,
-            "slot2_def": 960_000,
-            "defense": 10_800,
-            "leader_skill": '"Super Heroes" Category Ki +3 and HP, ATK & DEF +170%',
-            "passive_skill": "ATK & DEF +120%; reduces damage received by 20%",
-            "categories": ["Super Heroes"],
-            "links": ["Fierce Battle", "Shocking Speed"],
-            "kit_tags": ["DR 20%"],
-        },
-    ]
-    stage = {
-        "stage_id": 700101,
-        "event_id": 7001,
-        "stage_name": "Parity Test Stage",
-        "event_name": "Contract Parity Event",
-        "phases": [{"atk": 1_200_000, "def": 180_000, "hp": 120_000_000}],
+def _load_real_fixtures() -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Load real card box and multi-phase boss stage fixtures from tests/fixtures/."""
+    raw_box = json.loads(_SAMPLE_BOX_PATH.read_text(encoding="utf-8"))
+    raw_stages = json.loads(_BOSS_STAGES_PATH.read_text(encoding="utf-8"))
+    cards: list[dict[str, Any]] = list(raw_box["cards"])
+    stages_by_slug: dict[str, dict[str, Any]] = {
+        str(stage["slug"]): dict(stage) for stage in raw_stages["stages"]
     }
-    return {"stage": stage, "cards": cards}
+    return cards, stages_by_slug
+
+
+def _to_js_card(raw: dict[str, Any]) -> dict[str, Any]:
+    """Adapt a fixture DokkanCard dict into the shape expected by web/js/solver_engine.js."""
+    elem_raw = raw.get("element", 3)
+    if isinstance(elem_raw, int):
+        elem_code = _ELEMENT_SHORT.get(elem_raw % 10, "STR")
+    else:
+        elem_code = str(elem_raw).upper().removeprefix("SUPER ").removeprefix("EXTREME ")
+    rarity_raw = raw.get("rarity", 4)
+    rarity_label = "LR" if rarity_raw == 5 or str(rarity_raw).upper() == "LR" else "UR"
+
+    raw_base_form = raw.get("base_form")
+    base_form: dict[str, Any] = raw_base_form if isinstance(raw_base_form, dict) else {}
+    raw_passive_tags = base_form.get("passive_tags")
+    passive_tags: dict[str, Any] = raw_passive_tags if isinstance(raw_passive_tags, dict) else {}
+    raw_sa_tags = base_form.get("sa_tags")
+    sa_tags: dict[str, Any] = raw_sa_tags if isinstance(raw_sa_tags, dict) else {}
+
+    has_guard = bool(passive_tags.get("has_guard", False))
+    dr_pct = int(passive_tags.get("dr_base_percent", 0) or 0)
+    dodge_pct = int(passive_tags.get("dodge_chance_percent", 0) or 0)
+    slot1_viable = bool(passive_tags.get("slot1_viable", False))
+    has_support = bool(passive_tags.get("has_support", False))
+    stacks_def = bool(sa_tags.get("stacks_def", False))
+
+    kit_tags: list[str] = []
+    if slot1_viable:
+        kit_tags.append("Slot 1")
+    if has_guard:
+        kit_tags.append("Guard")
+    if dr_pct > 0:
+        kit_tags.append(f"DR {dr_pct}%")
+    if dodge_pct > 0:
+        kit_tags.append(f"Dodge {dodge_pct}%")
+    if has_support:
+        kit_tags.append("Support")
+    if stacks_def:
+        kit_tags.append("DEF Stack")
+
+    base_score = 78 + (10 if rarity_label == "LR" else 0)
+    if has_guard:
+        base_score += 5
+    if dr_pct >= 50:
+        base_score += 4
+    elif dr_pct > 0:
+        base_score += 2
+    if dodge_pct >= 50:
+        base_score += 2
+    if stacks_def:
+        base_score += 1
+    score = min(99, base_score)
+
+    slot1_def = (
+        520_000 + (320_000 if slot1_viable else 0) + (240_000 if has_guard else 0) + dr_pct * 4_500
+    )
+    slot2_def = slot1_def + 220_000 + (140_000 if stacks_def else 0)
+
+    leader_spec = raw.get("leader_spec")
+    return {
+        "id": int(raw["id"]),
+        "name": str(raw["name"]),
+        "subname": str(raw.get("subname", "")),
+        "element": elem_code,
+        "rarity": rarity_label,
+        "score": score,
+        "slot1_def": slot1_def,
+        "slot2_def": slot2_def,
+        "defense": int(raw.get("defense", 14_000 if rarity_label == "LR" else 11_500)),
+        "leader_skill": str(raw.get("leader_skill", "")),
+        "leader_spec": leader_spec if isinstance(leader_spec, dict) else None,
+        "passive_skill": str(raw.get("passive_skill", "")),
+        "categories": [str(c) for c in raw.get("categories", [])],
+        "category_ids": [int(cid) for cid in raw.get("category_ids", [])],
+        "links": [str(lnk) for lnk in raw.get("links", [])],
+        "kit_tags": kit_tags,
+    }
 
 
 def _to_dokkan_card(raw: dict[str, Any]) -> DokkanCard:
-    elem_str = str(raw.get("element", "STR")).upper()
-    rarity_raw = raw.get("rarity", "LR")
-    rarity_int = 5 if str(rarity_raw).upper() == "LR" or rarity_raw == 5 else 4
-    categories = [str(c) for c in raw.get("categories", [])]
-    category_ids = [_CATEGORY_ID_MAP[c] for c in categories if c in _CATEGORY_ID_MAP]
-    leader_skill = str(raw.get("leader_skill", ""))
-    leader_spec: LeaderSkillSpec | None = None
-    if leader_skill:
-        leader_spec = LeaderSkillSpec(
-            main_category_ids=[17, 88],
-            extra_category_ids=[87],
-            base_boost_pct=170.0,
-            extra_boost_pct=30.0,
-        )
-    return DokkanCard(
-        id=int(raw["id"]),
-        name=str(raw["name"]),
-        subname=str(raw.get("subname", "")),
-        element=_ELEMENT_MAP.get(elem_str, 3),
-        element_name=elem_str,
-        rarity=rarity_int,
-        card_class="Super",
-        leader_skill=leader_skill,
-        leader_spec=leader_spec,
-        passive_skill=str(raw.get("passive_skill", "")),
-        categories=categories,
-        category_ids=category_ids,
-        links=[str(lnk) for lnk in raw.get("links", [])],
-        defense=int(raw.get("defense", 12_000)),
-        potential_percent=100,
-        is_rainbow=True,
-    )
+    return DokkanCard.from_dict(raw)
+
+
+def _solve_case(
+    *,
+    case_id: str,
+    description: str,
+    raw_cards: list[dict[str, Any]],
+    raw_stage: dict[str, Any],
+    excluded_ids: list[int] | None = None,
+    required_category: str | None = None,
+) -> dict[str, Any]:
+    """Execute one deterministic parity scenario on DokkanConstraintSolver."""
+    excluded = [int(cid) for cid in (excluded_ids or [])]
+    excluded_set = set(excluded)
+
+    filtered_raw: list[dict[str, Any]] = []
+    for card in raw_cards:
+        cid = int(card["id"])
+        if cid in excluded_set:
+            continue
+        if required_category is not None:
+            cats = {str(c) for c in card.get("categories", [])}
+            if required_category not in cats:
+                continue
+        filtered_raw.append(card)
+
+    cards = [_to_dokkan_card(c) for c in filtered_raw]
+    stage = BossStage.from_dict(raw_stage)
+    solver = DokkanConstraintSolver()
+    result = solver.solve(cards, boss_stage=stage, friend_pool=cards)
+    friend = result.effective_friend_leader
+    team_ids = [c.id for c in result.team_cards]
+    boosts = [compute_combined_lead_boost(c, result.leader, friend) for c in result.team_cards]
+    min_leader_boost_pct = min(min(b) for b in boosts) if boosts else 0.0
+    avg_leader_boost_pct = sum((b[0] + b[1]) / 2.0 for b in boosts) / len(boosts) if boosts else 0.0
+
+    phases = list(raw_stage.get("phases", []))
+    gimmicks = {
+        "cancels_dodge": any(bool(p.get("cancels_dodge", False)) for p in phases),
+        "locks_slots": any(bool(p.get("locks_slots", False)) for p in phases),
+        "has_aoe": any(bool(p.get("has_aoe", False)) for p in phases),
+    }
+
+    return {
+        "case_id": case_id,
+        "description": description,
+        "excluded_ids": excluded,
+        "required_category": required_category,
+        "gimmicks": gimmicks,
+        "fixture": {
+            "stage": raw_stage,
+            "cards": [_to_js_card(c) for c in raw_cards],
+        },
+        "python_result": {
+            "leader_id": result.leader.id,
+            "friend_leader_id": friend.id,
+            "leader_boost_pct": round(float(min_leader_boost_pct), 2),
+            "avg_leader_boost_pct": round(float(avg_leader_boost_pct), 2),
+            "team_card_ids": team_ids,
+            "base_slot1_count": result.base_slot1_count,
+            "rotations": {
+                "rotation_1": team_ids[0:2],
+                "rotation_2": team_ids[2:4],
+                "floaters": team_ids[4:6],
+                "friend": friend.id,
+            },
+            "shortlist_count": len(result.shortlist),
+            "solver_logs": list(result.solver_logs),
+        },
+    }
+
+
+def _default_solver_cases() -> list[dict[str, Any]]:
+    """Build deterministic multi-case parity scenarios from real repo fixtures."""
+    cards, stages_by_slug = _load_real_fixtures()
+    beast_stage = stages_by_slug["smb_beast_gohan"]
+    broly_stage = stages_by_slug["rz_broly"]
+
+    return [
+        _solve_case(
+            case_id="base_multi_phase_gimmicks",
+            description=(
+                "Full sample_user_box.json vs multi-phase Beast Gohan (cancels_dodge + locks_slots)"
+            ),
+            raw_cards=cards,
+            raw_stage=beast_stage,
+        ),
+        _solve_case(
+            case_id="excluded_ids_pivot",
+            description=(
+                "Exclude top Super Heroes leaders/tanks [10001, 10009, 10012] "
+                "and verify clean pivot with zero excluded IDs"
+            ),
+            raw_cards=cards,
+            raw_stage=beast_stage,
+            excluded_ids=[10001, 10009, 10012],
+        ),
+        _solve_case(
+            case_id="restricted_category_pool",
+            description=(
+                "Reduced Pure Saiyans category pool (8 cards) vs multi-phase "
+                "Red Zone Broly (has_aoe + cancels_dodge)"
+            ),
+            raw_cards=cards,
+            raw_stage=broly_stage,
+            required_category="Pure Saiyans",
+        ),
+    ]
 
 
 def run_desktop_contract() -> dict[str, Any]:
@@ -266,6 +272,16 @@ def run_desktop_contract() -> dict[str, Any]:
             }
         )
         diagnostics_bundle = api.export_diagnostics_bundle()
+        solve_error_empty_box = api.solve_stage(
+            event_id=201,
+            stage_id=20101,
+            difficulty=1,
+            stage_name="Stage 3: Beast Gohan",
+            event_name="Supreme Magnificent Battle: Super Hero Edition",
+            mode="scanned",
+            owned_ids_override=set(),
+        )
+        start_bot_unknown_task = api.start_bot("unsupported_mode")
 
     return {
         "version": __version__,
@@ -280,45 +296,33 @@ def run_desktop_contract() -> dict[str, Any]:
         "bot_status": bot_status,
         "safety_updated": safety_updated,
         "diagnostics_bundle": diagnostics_bundle,
+        "solve_error_empty_box": solve_error_empty_box,
+        "start_bot_unknown_task": start_bot_unknown_task,
     }
 
 
 def run_solver_parity(fixture_override: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Run real DokkanConstraintSolver on a deterministic card pool and BossStage fixture."""
-    fixture = fixture_override if fixture_override is not None else _default_solver_fixture()
-    raw_stage = dict(fixture["stage"])
-    cards = [_to_dokkan_card(c) for c in fixture["cards"]]
-    stage = BossStage(
-        stage_id=int(raw_stage["stage_id"]),
-        event_id=int(raw_stage["event_id"]),
-        stage_name=str(raw_stage["stage_name"]),
-        event_name=str(raw_stage["event_name"]),
-    )
+    """Run real DokkanConstraintSolver on deterministic multi-case fixture scenarios."""
+    if fixture_override is not None:
+        case = _solve_case(
+            case_id="custom_override",
+            description="Custom stdin fixture override",
+            raw_cards=list(fixture_override["cards"]),
+            raw_stage=dict(fixture_override["stage"]),
+            excluded_ids=list(fixture_override.get("excluded_ids", [])),
+            required_category=fixture_override.get("required_category"),
+        )
+        return {
+            "cases": [case],
+            "fixture": case["fixture"],
+            "python_result": case["python_result"],
+        }
 
-    solver = DokkanConstraintSolver()
-    result = solver.solve(cards, boss_stage=stage, friend_pool=cards)
-    friend = result.effective_friend_leader
-    team_ids = [c.id for c in result.team_cards]
-    boosts = [compute_combined_lead_boost(c, result.leader, friend) for c in result.team_cards]
-    leader_boost_pct = min(min(b) for b in boosts) if boosts else 0.0
-
+    cases = _default_solver_cases()
     return {
-        "fixture": fixture,
-        "python_result": {
-            "leader_id": result.leader.id,
-            "friend_leader_id": friend.id,
-            "leader_boost_pct": leader_boost_pct,
-            "team_card_ids": team_ids,
-            "base_slot1_count": result.base_slot1_count,
-            "rotations": {
-                "rotation_1": team_ids[0:2],
-                "rotation_2": team_ids[2:4],
-                "floaters": team_ids[4:6],
-                "friend": friend.id,
-            },
-            "shortlist_count": len(result.shortlist),
-            "solver_logs": list(result.solver_logs),
-        },
+        "cases": cases,
+        "fixture": cases[0]["fixture"],
+        "python_result": cases[0]["python_result"],
     }
 
 

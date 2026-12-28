@@ -2,13 +2,25 @@
 
 from __future__ import annotations
 
-from typing import Any
+from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
 from dokkan_scouter.ai.combat.card_heuristics import evaluate_kit_power
+from dokkan_scouter.ai.combat.damage_engine import (
+    estimate_unit_turn_damage,
+    simulate_team_vs_stage,
+)
+from dokkan_scouter.ai.combat.rotations import evaluate_rotation_pair
+from dokkan_scouter.ai.combat.stats_engine import compute_defense_profile
 from dokkan_scouter.ai.models.boss_models import BossEnemy, BossPhase, BossStage
 from dokkan_scouter.ai.models.card_models import DokkanCard
-from dokkan_scouter.ai.parsers.card_mechanics_parser import parse_active_skill_structured
+from dokkan_scouter.ai.parsers.card_mechanics_parser import (
+    infer_form_kind_and_turn,
+    parse_active_skill_structured,
+)
 from dokkan_scouter.ai.parsers.mechanics_extractor import extract_generalized_mechanics
+from dokkan_scouter.ai.parsers.passive_parser import compute_incoming_ally_support
+from dokkan_scouter.ai.parsers.skill_parser import is_entrance_active, parse_entrance_condition
+from dokkan_scouter.ai.parsers.skill_tag_parser import parse_team_conditional_buff_data
 from dokkan_scouter.ai.solver.gimmicks import build_stage_context, evaluate_boss_gimmicks
 
 
@@ -107,6 +119,18 @@ def test_extract_generalized_mechanics_all_archetypes() -> None:
     assert m.stuns_enemy is True
     assert m.lowers_enemy_def is True
 
+    card = DokkanCard(
+        id=910099,
+        name="All-Archetype Unit",
+        element=10,
+        card_class="Super",
+        passive_skill=passive,
+        super_attack=sa,
+    )
+    kit_score, breakdown = evaluate_kit_power(card)
+    assert kit_score > 0.0
+    assert {"scouter", "ally_cover", "sa_nullify", "survive_ko", "action_break"}.issubset(breakdown)
+
 
 def test_active_skill_new_fields_and_eff_131() -> None:
     """Verifies new Active Skill fields and 2026 Reversible Exchange efficacy_type=131."""
@@ -129,6 +153,15 @@ def test_active_skill_new_fields_and_eff_131() -> None:
     assert act.ally_support_pct == 40
     assert act.ally_support_turns == 2
     assert act.is_reversible_exchange is True
+    assert infer_form_kind_and_turn(
+        form_id=4099991,
+        form_index=1,
+        form_name="Ultimate Form",
+        base_card_name="Base Form",
+        active=act,
+        domain=None,
+        standby=None,
+    ) == ("exchange", 3)
 
 
 def test_heuristic_solver_rewards_generalized_mechanics_and_penalizes_decay() -> None:
@@ -208,8 +241,6 @@ def test_heuristic_solver_rewards_generalized_mechanics_and_penalizes_decay() ->
 
 def test_ki_gain_ki_thresholds_and_category_ally_conditionals() -> None:
     """Verifies Ki gain, Ki threshold requirements, and Category/Name ally conditionals."""
-    from dokkan_scouter.ai.parsers.skill_tag_parser import parse_team_conditional_buff_data
-
     passive_ki = (
         "*Basic effect(s)*\n"
         "- Ki +4 and ATK & DEF 250%\n"
@@ -269,11 +300,6 @@ def test_ki_gain_ki_thresholds_and_category_ally_conditionals() -> None:
 
 def test_offensive_damage_and_stage_clear_simulation() -> None:
     """Verifies multiplicative offensive damage estimation and stage clear simulation."""
-    from dokkan_scouter.ai.combat.damage_engine import (
-        estimate_unit_turn_damage,
-        simulate_team_vs_stage,
-    )
-
     lr_nuker = DokkanCard(
         id=910010,
         name="LR Striker",
@@ -326,8 +352,6 @@ def test_offensive_damage_and_stage_clear_simulation() -> None:
 
 def test_slot1_buff_and_on_hit_crit_tank_prefers_slot1_over_slot2_tank() -> None:
     """Units with Slot-1 DR/buff + on-hit DEF/Crit (like SS4 Goku DAIMA) must anchor Slot 1."""
-    from dokkan_scouter.ai.combat.rotations import evaluate_rotation_pair
-
     goku_daima = DokkanCard(
         id=910020,
         name="SS4 Goku (DAIMA)",
@@ -392,9 +416,6 @@ def test_slot1_buff_and_on_hit_crit_tank_prefers_slot1_over_slot2_tank() -> None
 
 def test_entrance_animation_conditions_and_stats_engine_gating() -> None:
     """Verifies generalized Entrance Animation condition parsing, team checks, and stats gating."""
-    from dokkan_scouter.ai.combat.stats_engine import compute_defense_profile
-    from dokkan_scouter.ai.parsers.skill_parser import is_entrance_active, parse_entrance_condition
-
     arinsu = DokkanCard(
         id=1034431,
         name="Dr. Arinsu",
@@ -463,87 +484,52 @@ def test_entrance_animation_conditions_and_stats_engine_gating() -> None:
     assert is_entrance_active(class_or_cat, [class_or_cat, peppy_ally]) is False
     assert is_entrance_active(class_or_cat, [class_or_cat] + [super_unit] * 4) is True
 
-    class _FakeStatsClient:
-        def get_card(
-            self,
-            card_id: int,
-            region: str = "glb",
-            force_refresh: bool = False,
-            cache_only: bool = False,
-        ) -> dict[str, Any]:
-            _ = card_id, region, force_refresh, cache_only
-            return {"id": 1034431, "element": 22, "rarity": 4}
-
-        def get_card_stats_with_hp(
-            self,
-            card_id: int,
-            region: str = "glb",
-            force_refresh: bool = False,
-            cache_only: bool = False,
-        ) -> dict[str, Any]:
-            _ = card_id, region, force_refresh, cache_only
-            return {"def": 7090}
-
-        def get_card_calculator_passive(
-            self,
-            card_id: int,
-            region: str = "glb",
-            force_refresh: bool = False,
-            cache_only: bool = False,
-        ) -> dict[str, Any]:
-            _ = card_id, region, force_refresh, cache_only
-            return {
-                "variants": [
-                    {
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "efficacy_type": 3,
-                                "calc_option": 2,
-                                "probability": 100,
-                                "eff_value1": 250,
-                                "eff_value2": 250,
-                                "turn": 999,
-                                "is_once": 1,
-                                "causality_rows": [{"causality_type": 34, "cau_val2": 93}],
-                            },
-                            {
-                                "exec_timing_type": 1,
-                                "efficacy_type": 13,
-                                "calc_option": 2,
-                                "probability": 100,
-                                "eff_value1": 60,
-                                "turn": 999,
-                                "is_once": 1,
-                                "causality_rows": [{"causality_type": 34, "cau_val2": 93}],
-                            },
-                            {
-                                "exec_timing_type": 1,
-                                "efficacy_type": 3,
-                                "calc_option": 2,
-                                "probability": 100,
-                                "eff_value1": 250,
-                                "eff_value2": 250,
-                                "turn": 1,
-                                "is_once": 0,
-                                "causality_rows": [],
-                            },
-                        ]
-                    }
-                ]
-            }
-
-        def get_link_skills_lv10(
-            self,
-            link_ids: list[int],
-            region: str = "glb",
-            force_refresh: bool = False,
-            cache_only: bool = False,
-        ) -> dict[int, dict[str, Any]]:
-            _ = link_ids, region, force_refresh, cache_only
-            return {}
-
-    fake_client = _FakeStatsClient()
+    fake_client = FakeDokkanDBClient(catalog=[])
+    fake_client.register_card_bundle(
+        1034431,
+        card={"id": 1034431, "element": 22, "rarity": 4},
+        stats={"def": 7090},
+        passive={
+            "variants": [
+                {
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 3,
+                            "calc_option": 2,
+                            "probability": 100,
+                            "eff_value1": 250,
+                            "eff_value2": 250,
+                            "turn": 999,
+                            "is_once": 1,
+                            "causality_rows": [{"causality_type": 34, "cau_val2": 93}],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 13,
+                            "calc_option": 2,
+                            "probability": 100,
+                            "eff_value1": 60,
+                            "turn": 999,
+                            "is_once": 1,
+                            "causality_rows": [{"causality_type": 34, "cau_val2": 93}],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 3,
+                            "calc_option": 2,
+                            "probability": 100,
+                            "eff_value1": 250,
+                            "eff_value2": 250,
+                            "turn": 1,
+                            "is_once": 0,
+                            "causality_rows": [],
+                        },
+                    ]
+                }
+            ]
+        },
+    )
     active_prof = compute_defense_profile(
         1034431,
         lead_pct=220.0,
@@ -565,104 +551,67 @@ def test_entrance_animation_conditions_and_stats_engine_gating() -> None:
 
 def test_slot1_timing11_dr_buildup_and_incoming_ally_support() -> None:
     """Verifies Slot 1 timing=11, Turn-1 temp DR/Guard, DR buildup, and incoming ally support."""
-    from dokkan_scouter.ai.combat.stats_engine import compute_defense_profile
-    from dokkan_scouter.ai.parsers.passive_parser import compute_incoming_ally_support
-
-    class _MockClient:
-        def get_card(
-            self,
-            card_id: int,
-            region: str = "glb",
-            force_refresh: bool = False,
-            cache_only: bool = False,
-        ) -> dict[str, Any]:
-            _ = card_id, region, force_refresh, cache_only
-            return {"id": 999, "element": 13, "rarity": 4}
-
-        def get_card_stats_with_hp(
-            self,
-            card_id: int,
-            region: str = "glb",
-            force_refresh: bool = False,
-            cache_only: bool = False,
-        ) -> dict[str, Any]:
-            _ = card_id, region, force_refresh, cache_only
-            return {"def": 8000}
-
-        def get_card_calculator_passive(
-            self,
-            card_id: int,
-            region: str = "glb",
-            force_refresh: bool = False,
-            cache_only: bool = False,
-        ) -> dict[str, Any]:
-            _ = card_id, region, force_refresh, cache_only
-            return {
-                "variants": [
-                    {
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "efficacy_type": 3,
-                                "calc_option": 2,
-                                "probability": 100,
-                                "eff_value1": 100,
-                                "eff_value2": 100,
-                                "turn": 1,
-                                "is_once": 0,
-                                "causality_rows": [],
-                            },
-                            {
-                                "exec_timing_type": 1,
-                                "efficacy_type": 13,
-                                "calc_option": 2,
-                                "probability": 100,
-                                "eff_value1": 70,
-                                "turn": 1,
-                                "is_once": 1,
-                                "causality_rows": [],
-                            },
-                            {
-                                "exec_timing_type": 11,
-                                "efficacy_type": 13,
-                                "calc_option": 2,
-                                "probability": 100,
-                                "eff_value1": 80,
-                                "turn": 1,
-                                "is_once": 0,
-                                "causality_rows": [{"causality_type": 19, "cau_val1": 0}],
-                            },
-                            {
-                                "exec_timing_type": 5,
-                                "efficacy_type": 98,
-                                "calc_option": 2,
-                                "probability": 100,
-                                "eff_value1": 10,
-                                "eff_value2": 50,
-                                "eff_value3": 2,
-                                "turn": 999,
-                                "is_once": 0,
-                                "causality_rows": [],
-                            },
-                        ]
-                    }
-                ]
-            }
-
-        def get_link_skills_lv10(
-            self,
-            link_ids: list[int],
-            region: str = "glb",
-            force_refresh: bool = False,
-            cache_only: bool = False,
-        ) -> dict[int, dict[str, Any]]:
-            _ = link_ids, region, force_refresh, cache_only
-            return {}
-
+    fake_client = FakeDokkanDBClient(catalog=[])
+    fake_client.register_card_bundle(
+        999,
+        card={"id": 999, "element": 13, "rarity": 4},
+        stats={"def": 8000},
+        passive={
+            "variants": [
+                {
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 3,
+                            "calc_option": 2,
+                            "probability": 100,
+                            "eff_value1": 100,
+                            "eff_value2": 100,
+                            "turn": 1,
+                            "is_once": 0,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 13,
+                            "calc_option": 2,
+                            "probability": 100,
+                            "eff_value1": 70,
+                            "turn": 1,
+                            "is_once": 1,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 11,
+                            "efficacy_type": 13,
+                            "calc_option": 2,
+                            "probability": 100,
+                            "eff_value1": 80,
+                            "turn": 1,
+                            "is_once": 0,
+                            "causality_rows": [{"causality_type": 19, "cau_val1": 0}],
+                        },
+                        {
+                            "exec_timing_type": 5,
+                            "efficacy_type": 98,
+                            "calc_option": 2,
+                            "probability": 100,
+                            "eff_value1": 10,
+                            "eff_value2": 50,
+                            "eff_value3": 2,
+                            "turn": 999,
+                            "is_once": 0,
+                            "causality_rows": [],
+                        },
+                    ]
+                }
+            ]
+        },
+    )
     prof = compute_defense_profile(
         999,
         lead_pct=200.0,
-        client=_MockClient(),
+        client=fake_client,
         fallback_base_def_55=8000,
         ally_support_def_pct=40.0,
     )

@@ -8,7 +8,6 @@ import pytest
 from tests.harness.fake_adb import FakeADBRunner
 from tests.harness.fake_clock import VirtualClock
 
-from dokkan_scouter.core.system_tools import AppPaths
 from dokkan_scouter.integrations import adb_discovery
 from dokkan_scouter.integrations.adb_client import ADBClient
 
@@ -23,7 +22,7 @@ def adb_runner() -> FakeADBRunner:
 
 @pytest.fixture(autouse=True)
 def isolated_app_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setattr(AppPaths, "get_base_dir", lambda: str(tmp_path))
+    monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
     return tmp_path
 
 

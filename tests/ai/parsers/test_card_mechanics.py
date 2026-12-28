@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
+
+from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
 if TYPE_CHECKING:
     import pytest
@@ -10,9 +12,12 @@ if TYPE_CHECKING:
 from dokkan_scouter.ai.combat.stats_engine import (
     StructuredCardMechanics,
     StructuredDefenseProfile,
+    compute_card_mechanics,
+    compute_defense_profile,
     compute_multi_form_profiles,
     hydrate_defense_profiles,
 )
+from dokkan_scouter.ai.combat.synergy import calculate_link_synergy
 from dokkan_scouter.ai.models.boss_models import BossStage
 from dokkan_scouter.ai.models.card_models import CardForm, DokkanCard
 from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec
@@ -22,62 +27,9 @@ from dokkan_scouter.ai.parsers.card_mechanics_parser import (
     parse_domain_structured,
     parse_standby_structured,
     score_structured_mechanics,
+    unit_sa_partner_matches,
 )
 from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
-
-
-class _MultiFormStubClient:
-    """Offline stub client implementing DokkanDBStatsProtocol for multi-form testing."""
-
-    def __init__(
-        self,
-        cards: dict[int, dict[str, Any]],
-        stats: dict[int, dict[str, Any]],
-        passives: dict[int, dict[str, Any]],
-    ) -> None:
-        self._cards = cards
-        self._stats = stats
-        self._passives = passives
-
-    def get_card(
-        self,
-        card_id: int,
-        region: str = "glb",
-        force_refresh: bool = False,
-        cache_only: bool = False,
-    ) -> dict[str, Any] | None:
-        _ = (region, force_refresh, cache_only)
-        return self._cards.get(card_id)
-
-    def get_card_stats_with_hp(
-        self,
-        card_id: int,
-        region: str = "glb",
-        force_refresh: bool = False,
-        cache_only: bool = False,
-    ) -> dict[str, Any] | None:
-        _ = (region, force_refresh, cache_only)
-        return self._stats.get(card_id)
-
-    def get_card_calculator_passive(
-        self,
-        card_id: int,
-        region: str = "glb",
-        force_refresh: bool = False,
-        cache_only: bool = False,
-    ) -> dict[str, Any] | None:
-        _ = (region, force_refresh, cache_only)
-        return self._passives.get(card_id)
-
-    def get_link_skills_lv10(
-        self,
-        link_ids: list[int],
-        region: str = "glb",
-        force_refresh: bool = False,
-        cache_only: bool = False,
-    ) -> dict[int, dict[str, Any]]:
-        _ = (link_ids, region, force_refresh, cache_only)
-        return {}
 
 
 def test_parse_active_skill_taunt_survive_ko_cleanse_giant() -> None:
@@ -226,90 +178,92 @@ def test_parse_standby_and_multi_form_hydration() -> None:
     assert (kind1, turn1) == ("standby", 3)
     assert (kind2, turn2) == ("transformation", 5)
 
-    stub = _MultiFormStubClient(
-        cards={
-            1029091: jiren_raw,
-            4029101: {"id": 4029101, "name": "Jiren", "rarity": 5, "element": 10},
-            4029111: {"id": 4029111, "name": "Jiren (Full Power)", "rarity": 5, "element": 10},
+    stub = FakeDokkanDBClient(catalog=[])
+    stub.register_card_bundle(
+        1029091,
+        card=jiren_raw,
+        stats={"card_id": 1029091, "def_table_max": {"55": 11_125}},
+        passive={
+            "variants": [
+                {
+                    "variant": "base",
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 3,
+                            "calc_option": 2,
+                            "eff_value1": 200,
+                            "eff_value2": 200,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 13,
+                            "calc_option": 2,
+                            "eff_value1": 50,
+                            "causality_rows": [],
+                        },
+                    ],
+                }
+            ]
         },
-        stats={
-            1029091: {"card_id": 1029091, "def_table_max": {"55": 11_125}},
-            # 4029101 intentionally missing stats to verify fallback_base_def_55 inheritance
-            4029111: {"card_id": 4029111, "def_table_max": {"55": 11_125}},
+    )
+    stub.register_card_bundle(
+        4029101,
+        card={"id": 4029101, "name": "Jiren", "rarity": 5, "element": 10},
+        # Intentionally omit stats to verify fallback_base_def_55 inheritance
+        passive={
+            "variants": [
+                {
+                    "variant": "base",
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 3,
+                            "calc_option": 2,
+                            "eff_value1": 200,
+                            "eff_value2": 200,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 13,
+                            "calc_option": 2,
+                            "eff_value1": 30,
+                            "causality_rows": [],
+                        },
+                    ],
+                }
+            ]
         },
-        passives={
-            1029091: {
-                "variants": [
-                    {
-                        "variant": "base",
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "efficacy_type": 3,
-                                "calc_option": 2,
-                                "eff_value1": 200,
-                                "eff_value2": 200,
-                                "causality_rows": [],
-                            },
-                            {
-                                "exec_timing_type": 1,
-                                "efficacy_type": 13,
-                                "calc_option": 2,
-                                "eff_value1": 50,
-                                "causality_rows": [],
-                            },
-                        ],
-                    }
-                ]
-            },
-            4029101: {
-                "variants": [
-                    {
-                        "variant": "base",
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "efficacy_type": 3,
-                                "calc_option": 2,
-                                "eff_value1": 200,
-                                "eff_value2": 200,
-                                "causality_rows": [],
-                            },
-                            {
-                                "exec_timing_type": 1,
-                                "efficacy_type": 13,
-                                "calc_option": 2,
-                                "eff_value1": 30,
-                                "causality_rows": [],
-                            },
-                        ],
-                    }
-                ]
-            },
-            4029111: {
-                "variants": [
-                    {
-                        "variant": "base",
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "efficacy_type": 3,
-                                "calc_option": 2,
-                                "eff_value1": 300,
-                                "eff_value2": 300,
-                                "causality_rows": [],
-                            },
-                            {
-                                "exec_timing_type": 1,
-                                "efficacy_type": 13,
-                                "calc_option": 2,
-                                "eff_value1": 40,
-                                "causality_rows": [],
-                            },
-                        ],
-                    }
-                ]
-            },
+    )
+    stub.register_card_bundle(
+        4029111,
+        card={"id": 4029111, "name": "Jiren (Full Power)", "rarity": 5, "element": 10},
+        stats={"card_id": 4029111, "def_table_max": {"55": 11_125}},
+        passive={
+            "variants": [
+                {
+                    "variant": "base",
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 3,
+                            "calc_option": 2,
+                            "eff_value1": 300,
+                            "eff_value2": 300,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 13,
+                            "calc_option": 2,
+                            "eff_value1": 40,
+                            "causality_rows": [],
+                        },
+                    ],
+                }
+            ]
         },
     )
     assert hydrate_defense_profiles([1029091], include_transformations=True, client=stub) == 3
@@ -405,8 +359,6 @@ def test_solver_uses_unlocked_transformed_form_in_late_phases(
 
 def test_finish_skill_parsed_and_scored_from_standby_form_json() -> None:
     """Finish Skill fields stored on the Standby 40xxxxx form JSON are hydrated and scored."""
-    from dokkan_scouter.ai.combat.stats_engine import compute_card_mechanics
-
     gt_duo_base = {
         "id": 1025771,
         "name": "Goku (GT) & Super Saiyan 4 Vegeta",
@@ -431,11 +383,9 @@ def test_finish_skill_parsed_and_scored_from_standby_form_json() -> None:
             )
         ],
     }
-    stub = _MultiFormStubClient(
-        cards={1025771: gt_duo_base, 4025781: standby_vegeta_form},
-        stats={},
-        passives={},
-    )
+    stub = FakeDokkanDBClient(catalog=[])
+    stub.seed_card(1025771, gt_duo_base)
+    stub.seed_card(4025781, standby_vegeta_form)
     mech = compute_card_mechanics(1025771, client=stub, cache_only=True)
     assert mech is not None
     assert mech.standby is not None
@@ -456,9 +406,6 @@ def test_finish_skill_parsed_and_scored_from_standby_form_json() -> None:
 
 def test_unit_super_attack_separated_from_base_sa_and_requires_partner() -> None:
     """Unit SA effects do not leak into unconditional base SATags and unlock only with valid partner."""
-    from dokkan_scouter.ai.combat.synergy import calculate_link_synergy
-    from dokkan_scouter.ai.parsers.card_mechanics_parser import unit_sa_partner_matches
-
     raw_unit_card = {
         "id": 1028321,
         "name": "Gohan (Beast)",
@@ -531,8 +478,6 @@ def test_unit_super_attack_separated_from_base_sa_and_requires_partner() -> None
 
 def test_ex_super_attack_separated_from_base_sa_and_scored_structurally() -> None:
     """EX Super Attack ('causes ultimate damage') is separated from base 12/18-Ki tags and scored."""
-    from dokkan_scouter.ai.combat.stats_engine import compute_defense_profile
-
     raw_ex_card = {
         "id": 1032811,
         "name": "Tamagami Number One",
@@ -550,26 +495,26 @@ def test_ex_super_attack_separated_from_base_sa_and_scored_structurally() -> Non
     card = DokkanCard.from_dokkandb(raw_ex_card)
     assert card.has_stacking_def is False
     assert card.has_aoe is False
-    stub = _MultiFormStubClient(
-        cards={1032811: raw_ex_card},
-        stats={1032811: {"def_table_max": {"55": 10_000}}},
-        passives={
-            1032811: {
-                "variants": [
-                    {
-                        "variant": "base",
-                        "rows": [
-                            {
-                                "exec_timing_type": 1,
-                                "efficacy_type": 2,
-                                "calc_option": 2,
-                                "eff_value1": 250,
-                                "causality_rows": [],
-                            }
-                        ],
-                    }
-                ]
-            }
+    stub = FakeDokkanDBClient(catalog=[])
+    stub.register_card_bundle(
+        1032811,
+        card=raw_ex_card,
+        stats={"def_table_max": {"55": 10_000}},
+        passive={
+            "variants": [
+                {
+                    "variant": "base",
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 2,
+                            "calc_option": 2,
+                            "eff_value1": 250,
+                            "causality_rows": [],
+                        }
+                    ],
+                }
+            ]
         },
     )
     assert compute_defense_profile(1032811, lead_pct=200.0, client=stub).sa_def_raise_pct == 0.0

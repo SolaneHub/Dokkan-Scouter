@@ -63,28 +63,6 @@ class _SyntheticShellProcess:
         return self._returncode
 
 
-class _DeterministicStubOCR:
-    """Zero-I/O deterministic OCR stub returning synthetic card detail text."""
-
-    def __call__(self, img: Any, **_kwargs: Any) -> tuple[list[list[Any]], None]:
-        h, w = img.shape[:2]
-        # Banner crop is rotated horizontally (~1207x264); badge/level crops are smaller.
-        if w > h * 2:
-            return (
-                [
-                    [[[10, 80], [200, 80], [200, 120], [10, 120]], "Miraculous Awakening", 0.99],
-                    [[[10, 180], [240, 180], [240, 220], [10, 220]], "Super Saiyan Goku", 0.99],
-                ],
-                None,
-            )
-        return (
-            [
-                [[[10, 10], [80, 10], [80, 40], [10, 40]], "SUPER AGL 150/150 20/20", 0.99],
-            ],
-            None,
-        )
-
-
 def _bench_adb_hotpath() -> list[tuple[str, float, float, bool, str]]:
     """Benchmarks ADBClient persistent shell tap_fast, tap_burst, and swipe throughput."""
     from dokkan_scouter.integrations.adb_client import ADBClient
@@ -168,25 +146,11 @@ def _bench_adb_hotpath() -> list[tuple[str, float, float, bool, str]]:
     ]
 
 
-class _SyntheticCatalogSyncer:
-    """In-memory catalog syncer providing deterministic cards for BoxScannerTask."""
-
-    def __init__(self, catalog: list[dict[str, Any]]) -> None:
-        self._catalog = catalog
-
-    def sync_catalog(
-        self,
-        force: bool = False,
-        include_ssr: bool = False,
-        rarities: tuple[int, ...] | None = None,
-    ) -> list[dict[str, Any]]:
-        _ = (force, include_ssr, rarities)
-        return list(self._catalog)
-
-
 def _bench_box_scanner_tick() -> tuple[str, float, float, float, float, bool]:
     """Benchmarks BoxScanner frame-processing & dedup tick median latency."""
     from tests.harness.fake_adb import FakeADBClient
+    from tests.harness.fake_dokkandb import FakeCatalogSyncer
+    from tests.harness.fake_ocr import DeterministicStubOCR
     from tests.harness.fake_vision_frames import create_synthetic_card_detail_frame
 
     from dokkan_scouter.automation.scanner import (
@@ -224,11 +188,11 @@ def _bench_box_scanner_tick() -> tuple[str, float, float, float, float, bool]:
         adb=fake_adb,
         vision=vision,
         config={},
-        syncer=_SyntheticCatalogSyncer(synthetic_catalog),
+        syncer=FakeCatalogSyncer(synthetic_catalog),
         output_file="",
         log_file="",
         fresh_scan=True,
-        ocr_engine=_DeterministicStubOCR(),
+        ocr_engine=DeterministicStubOCR(),
     )
     scanner.init_catalog()
 

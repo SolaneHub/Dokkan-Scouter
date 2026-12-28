@@ -18,6 +18,7 @@ if "audioop" not in sys.modules:
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("OPENCV_FOR_THREADS_NUM", "1")
 
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -142,4 +143,5 @@ def pytest_unconfigure(config: pytest.Config) -> None:
             ocr_cache = getattr(vision_mod, "SHARED_OCR_CACHE", None)
             if isinstance(ocr_cache, dict):
                 ocr_cache.clear()
+
     gc.collect()

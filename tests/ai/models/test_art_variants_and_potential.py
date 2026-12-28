@@ -520,7 +520,6 @@ def test_advance_to_next_card_polling_and_single_tap() -> None:
             self.tap_count = 0
             self.taps = []
             self.w, self.h = 1080, 2400
-            self._ocr = None
             outer_self = self
 
             class ADB:

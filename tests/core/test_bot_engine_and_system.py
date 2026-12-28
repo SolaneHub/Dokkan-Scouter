@@ -1,22 +1,32 @@
 from __future__ import annotations
 
+import glob
+import json
 import os
 import stat
 import sys
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
-    import pytest
+import numpy as np
+import pytest
+import yaml
 from tests.harness.fake_adb import FakeADBClient
+from tests.harness.scenario_runner import FakeVision
 
+from dokkan_scouter.automation.tasks.box_scanner import BoxScannerTask
+from dokkan_scouter.core.bot_engine import BotEngine
+from dokkan_scouter.core.storage.box_store import get_user_box_card_ids, resolve_box_path
 from dokkan_scouter.core.system_tools import (
     AppPaths,
     ToolLocator,
+    atomic_write_json,
+    atomic_write_yaml,
     get_config_path,
     get_resource_path,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 class TestSystemTools:
@@ -27,8 +37,6 @@ class TestSystemTools:
         )
 
     def test_get_config_path(self) -> None:
-        import yaml
-
         cfg_path = get_config_path("config/settings.yaml")
         assert os.path.isfile(cfg_path), (
             f"Config path '{cfg_path}' should resolve to an existing file"
@@ -147,8 +155,6 @@ class TestAppPaths:
     def test_canonical_user_box_resolution_with_runtime_home_override(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        from dokkan_scouter.core.storage.box_store import resolve_box_path
-
         monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
         canonical_user_box = tmp_path / "user_box.json"
         canonical_user_box.write_text('{"cards": []}', encoding="utf-8")
@@ -159,11 +165,6 @@ class TestAppPaths:
     def test_box_scanner_task_runtime_override(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        from tests.harness.fake_adb import FakeADBClient
-        from tests.harness.scenario_runner import FakeVision
-
-        from dokkan_scouter.automation.tasks.box_scanner import BoxScannerTask
-
         monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
 
         def _empty_ocr(_img: Any) -> tuple[None, float]:
@@ -181,8 +182,6 @@ class TestAppPaths:
     def test_dokkandb_client_candidate_paths_honors_apppaths(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        from dokkan_scouter.core.storage.box_store import get_user_box_card_ids
-
         monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
         box_file = tmp_path / "user_box.json"
         box_file.write_text('{"cards": [{"id": 9999999}]}', encoding="utf-8")
@@ -190,20 +189,13 @@ class TestAppPaths:
         ids = get_user_box_card_ids()
         assert 9999999 in ids
 
-    def test_bot_engine_save_screenshot_delegates_to_vision(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        import numpy as np
-
-        from dokkan_scouter.core.bot_engine import BotEngine
-
+    def test_bot_engine_save_screenshot_delegates_to_vision(self, tmp_path: Path) -> None:
         cfg_path = tmp_path / "settings.yaml"
         cfg_path.write_text("bot:\n  loop_delay: 0.5\n", encoding="utf-8")
         engine = BotEngine(config_path=str(cfg_path))
         fake_adb = FakeADBClient(screen_size=(10, 10))
-        sample_frame = np.zeros((10, 10, 3), dtype=np.uint8)
-        fake_adb.set_current_frame(sample_frame)
-        monkeypatch.setattr(engine, "adb", fake_adb)
+        fake_adb.set_current_frame(np.zeros((10, 10, 3), dtype=np.uint8))
+        engine.adb = cast("Any", fake_adb)
 
         out_path = tmp_path / "shot.png"
         result = engine.save_screenshot_to_file(str(out_path))
@@ -214,16 +206,6 @@ class TestAppPaths:
     def test_atomic_write_json_and_yaml_leave_no_tmp_and_preserve_on_error(
         self, tmp_path: Path
     ) -> None:
-        import json
-
-        import pytest
-        import yaml
-
-        from dokkan_scouter.core.system_tools import (
-            atomic_write_json,
-            atomic_write_yaml,
-        )
-
         json_target = tmp_path / "data.json"
         atomic_write_json(json_target, {"ok": True, "count": 2})
         assert json.loads(json_target.read_text(encoding="utf-8")) == {"ok": True, "count": 2}
@@ -242,8 +224,6 @@ class TestAppPaths:
         assert list(tmp_path.glob("*.tmp")) == []
 
     def test_bot_engine_load_config_deep_merges_defaults(self, tmp_path: Path) -> None:
-        from dokkan_scouter.core.bot_engine import BotEngine
-
         # Deep-merges user overrides with defaults
         cfg_path = tmp_path / "settings.yaml"
         cfg_path.write_text("bot:\n  loop_delay: 1.25\n", encoding="utf-8")
@@ -266,8 +246,6 @@ class TestAppPaths:
     def test_bot_engine_load_config_corrupted_yaml_falls_back_to_defaults(
         self, tmp_path: Path, caplog: Any
     ) -> None:
-        from dokkan_scouter.core.bot_engine import BotEngine
-
         cfg_path = tmp_path / "settings.yaml"
         cfg_path.write_text("bot: [unclosed\n", encoding="utf-8")
 
@@ -281,8 +259,6 @@ class TestAppPaths:
     def test_bot_engine_load_config_unreadable_path_falls_back_to_defaults(
         self, tmp_path: Path, caplog: Any
     ) -> None:
-        from dokkan_scouter.core.bot_engine import BotEngine
-
         cfg_path = tmp_path / "settings.yaml"
         cfg_path.mkdir()
 
@@ -296,8 +272,6 @@ class TestAppPaths:
     def test_tool_locator_find_adb_logs_debug_on_glob_oserror(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: Any
     ) -> None:
-        import glob
-
         downloads = tmp_path / "Downloads"
         downloads.mkdir()
         monkeypatch.setenv("HOME", str(tmp_path))

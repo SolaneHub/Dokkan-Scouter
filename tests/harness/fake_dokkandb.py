@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 from tests.harness.fake_http import FakeHTTPResponse
 
+from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
 from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
 
@@ -201,7 +202,12 @@ class FakeDokkanDBClient(DokkanDBClient):
         },
     ]
 
-    def __init__(self, cache_dir: str | None = None, cache_ttl_seconds: int = 43200) -> None:
+    def __init__(
+        self,
+        cache_dir: str | None = None,
+        cache_ttl_seconds: int = 43200,
+        catalog: list[dict[str, Any]] | None = None,
+    ) -> None:
         self.cache_dir = cache_dir or "in_memory_fake_cache"
         self.cache_ttl_seconds = cache_ttl_seconds
         self.banners_dir = f"{self.cache_dir}/banners"
@@ -210,7 +216,11 @@ class FakeDokkanDBClient(DokkanDBClient):
         self.events = copy.deepcopy(self.SAMPLE_EVENTS)
         self.categories = copy.deepcopy(self.SAMPLE_CATEGORIES)
         self.links = copy.deepcopy(self.SAMPLE_LINKS)
-        self.catalog = copy.deepcopy(self.SAMPLE_CARDS_CATALOG)
+        self.catalog = (
+            copy.deepcopy(catalog)
+            if catalog is not None
+            else copy.deepcopy(self.SAMPLE_CARDS_CATALOG)
+        )
 
         # Seeded in-memory tables backing DokkanDBStatsProtocol
         self._cards: dict[int, dict[str, Any]] = {}
@@ -550,6 +560,34 @@ class FakeDokkanDBClient(DokkanDBClient):
         _ = (event_name, region, force_refresh, stage_num, event_id)
         self.calls_log.append("get_challenge_missions")
         return []
+
+
+class FakeCatalogSyncer(DokkanSyncer):
+    """Lightweight in-memory catalog syncer compatible with CatalogSyncerProtocol and DokkanSyncer."""
+
+    def __init__(
+        self,
+        catalog: list[dict[str, Any]],
+        cache_dir: str | None = None,
+    ) -> None:
+        self.catalog = copy.deepcopy(catalog)
+        self.cache_dir = cache_dir or "in_memory_fake_cache"
+        self.thumbs_dir = f"{self.cache_dir}/thumbs"
+        self.cards_dir = f"{self.cache_dir}/cards"
+        self.catalog_cache_file = f"{self.cache_dir}/dokkandb_catalog.json"
+        self.user_box_file = f"{self.cache_dir}/user_box.json"
+        self.categories_cache_file = f"{self.cache_dir}/dokkandb_categories.json"
+        self.client = FakeDokkanDBClient(cache_dir=self.cache_dir, catalog=self.catalog)
+        self._categories_catalog: list[dict[str, Any]] = []
+
+    def sync_catalog(
+        self,
+        force: bool = False,
+        include_ssr: bool = False,
+        rarities: tuple[int, ...] | None = None,
+    ) -> list[dict[str, Any]]:
+        _ = (force, include_ssr, rarities)
+        return copy.deepcopy(self.catalog)
 
 
 def fake_dokkandb_requests_get(url: str, *_args: Any, **_kwargs: Any) -> FakeHTTPResponse:

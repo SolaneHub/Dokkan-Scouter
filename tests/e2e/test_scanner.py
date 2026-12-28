@@ -16,116 +16,16 @@ from typing import Any
 import pytest
 from tests.harness.fake_adb import FakeADBClient
 from tests.harness.fake_clock import VirtualClock
+from tests.harness.fake_dokkandb import FakeCatalogSyncer, FakeDokkanDBClient
+from tests.harness.fake_ocr import FastSyntheticOCR
 from tests.harness.fake_vision_frames import create_synthetic_card_detail_frame
 
 from dokkan_scouter.automation.scanner.detail_evaluator import get_detail_dots_y_ratio
 from dokkan_scouter.automation.tasks.box_scanner import BoxScannerTask
 from dokkan_scouter.automation.vision import Vision
-from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
 from dokkan_scouter.core.storage.box_store import load_existing_box, save_box
-from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
 pytestmark = pytest.mark.slow
-
-
-class FastSyntheticOCR:
-    """Ultra-fast deterministic OCR engine matching synthetic frame metadata without ONNX latency."""
-
-    def __init__(self, card_defs: list[dict[str, Any]]) -> None:
-        self.card_map = {c["tag"]: c for c in card_defs}
-
-    def __call__(self, crop: Any) -> tuple[list[Any] | None, float]:
-        if crop is None or getattr(crop, "size", 0) == 0:
-            return None, 0.0
-
-        h, w = crop.shape[:2]
-
-        # 1. Rotated banner crop (h=264, w=1207)
-        if h == 264 and w == 1207:
-            px = crop[6, 1203]
-            if px[1] == 42 and px[2] == 99:
-                c = self.card_map.get(int(px[0]))
-                if c:
-                    return [
-                        [
-                            [[50.0, 100.0], [200.0, 100.0], [200.0, 140.0], [50.0, 140.0]],
-                            c["subname"],
-                            0.99,
-                        ],
-                        [
-                            [[50.0, 200.0], [300.0, 200.0], [300.0, 250.0], [50.0, 250.0]],
-                            c["name"],
-                            0.99,
-                        ],
-                    ], 0.0
-
-        # 2. Badge crop: 100..150 height, 100..200 width
-        if 100 <= h <= 150 and 100 <= w <= 200:
-            px = crop[3, 4]
-            if px[1] == 42 and px[2] == 99:
-                c = self.card_map.get(int(px[0]))
-                if c:
-                    return [
-                        [
-                            [[10.0, 20.0], [80.0, 20.0], [80.0, 45.0], [10.0, 45.0]],
-                            c["class"],
-                            0.99,
-                        ],
-                        [
-                            [[10.0, 60.0], [80.0, 60.0], [80.0, 95.0], [10.0, 95.0]],
-                            c["element"],
-                            0.99,
-                        ],
-                    ], 0.0
-
-        # 3. Super Attack crop: around 84 height, 151 width
-        if 50 <= h <= 100 and 100 <= w <= 200:
-            return [[[[10.0, 10.0], [80.0, 10.0], [80.0, 30.0], [10.0, 30.0]], "20/20", 0.99]], 0.0
-
-        # 4. Level crop: around 108 height, 324 width
-        if 80 <= h <= 130 and 250 <= w <= 380:
-            return [
-                [[[10.0, 10.0], [80.0, 10.0], [80.0, 30.0], [10.0, 30.0]], "150/150", 0.99]
-            ], 0.0
-
-        # 5. Card details screen top crop (20% height of 1080x2400)
-        if h == 480 and w == 1080:
-            return [
-                [[[10.0, 10.0], [120.0, 10.0], [120.0, 40.0], [10.0, 40.0]], "Growth", 0.99]
-            ], 0.0
-
-        return None, 0.0
-
-
-class FakeDokkanDBClient(DokkanDBClient):
-    """In-memory DokkanDBClient stub returning a fixed catalog without network/disk I/O."""
-
-    def __init__(self, catalog: list[dict[str, Any]], cache_dir: str) -> None:
-        super().__init__(cache_dir=cache_dir)
-        self._fixed_catalog = catalog
-
-    def get_cards_catalog(
-        self, region: str = "glb", force_refresh: bool = False
-    ) -> list[dict[str, Any]]:
-        _ = (region, force_refresh)
-        return list(self._fixed_catalog)
-
-
-class FakeDokkanSyncer(DokkanSyncer):
-    """In-memory DokkanSyncer stub returning a fixed catalog without network calls."""
-
-    def __init__(self, catalog: list[dict[str, Any]], cache_dir: str) -> None:
-        super().__init__(cache_dir=cache_dir)
-        self._fixed_catalog = catalog
-
-    def sync_catalog(
-        self,
-        force: bool = False,
-        include_ssr: bool = False,
-        rarities: tuple[int, ...] | None = None,
-    ) -> list[dict[str, Any]]:
-        _ = (force, include_ssr, rarities)
-        return list(self._fixed_catalog)
 
 
 def test_box_scanner_synthetic_integration_end_to_end() -> None:
@@ -216,8 +116,8 @@ def test_box_scanner_synthetic_integration_end_to_end() -> None:
 
         adb.add_box_transition(1000, 1000, 1080, 1150, callback=on_right_arrow_tap)
 
-        dokkandb = FakeDokkanDBClient(catalog, cache_dir=tmpdir)
-        syncer = FakeDokkanSyncer(catalog, cache_dir=tmpdir)
+        dokkandb = FakeDokkanDBClient(cache_dir=tmpdir, catalog=catalog)
+        syncer = FakeCatalogSyncer(catalog, cache_dir=tmpdir)
 
         scanner = BoxScannerTask(
             adb=adb,

@@ -7,6 +7,7 @@ import os
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
 from dokkan_scouter.ai.combat.card_heuristics import get_defense_profile, is_slot1_viable
 from dokkan_scouter.ai.combat.rotations import optimize_rotations_for_team
@@ -103,13 +104,15 @@ def _solve(pool: list[DokkanCard], st: BossStage | None = None, **k: Any) -> Con
     return DokkanConstraintSolver().solve(pool, st or _st(), **k)
 
 
-class _FakeDB:
-    def __init__(self, d: str = "", *, b: bool = False, calc: Any = None, p: str = "") -> None:
-        self.cache_dir, self._b, self._calc, self._p, self.calls = d, b, calc, p, 0
-        self.last_http_status: int | None = None if b else 200
+class _CatalogDB:
+    def __init__(self, cache_dir: str, *, blocked: bool = False) -> None:
+        self.cache_dir = cache_dir
+        self.blocked = blocked
+        self.calls = 0
+        self.last_http_status: int | None = None if blocked else 200
 
     def get_playable_catalog(self, **_k: object) -> list[dict[str, object]]:
-        if self._b:
+        if self.blocked:
             return [{"id": 1000 + i, "name": f"S{i}"} for i in range(20)]
         return json.loads(
             '[{"id":1,"name":"U","category_ids":[62]},{"id":2,"name":"F","category_ids":[6]}]'
@@ -120,18 +123,22 @@ class _FakeDB:
 
     def get_card(self, cid: int, **_k: object) -> dict[str, Any] | None:
         self.calls += 1
-        if self._b:
+        if self.blocked:
             self.last_http_status = 403
             return None
-        d: dict[str, Any] = {"id": cid, "element": 11, "rarity": 5, "def_max": 8913}
-        d["category_ids"] = [62 if cid == 1 else 6]
-        return {**d, "passive_skill_description": self._p} if self._p else d
+        return {
+            "id": cid,
+            "element": 11,
+            "rarity": 5,
+            "def_max": 8913,
+            "category_ids": [62 if cid == 1 else 6],
+        }
 
     def get_card_stats_with_hp(self, _cid: int, **_k: object) -> dict[str, Any] | None:
-        return {"potential_def_55": 2000} if self._calc else None
+        return None
 
     def get_card_calculator_passive(self, _cid: int, **_k: object) -> Any:
-        return self._calc
+        return None
 
     def get_link_skills_lv10(self, _ids: list[int], **_k: object) -> dict[int, dict[str, Any]]:
         return {}
@@ -200,7 +207,21 @@ def test_mutually_exclusive_before_dr_and_after_guard_never_stack() -> None:
     )
     rows = [dict(zip(_RK, v, strict=True)) for v in raw]
     calc = {"variants": [{"variant": "base", "rows": rows}]}
-    sp = compute_defense_profile(999051, 200.0, client=cast("Any", _FakeDB(calc=calc, p=_UI_P)))
+    fake_db = FakeDokkanDBClient(catalog=[])
+    fake_db.register_card_bundle(
+        999051,
+        card={
+            "id": 999051,
+            "element": 11,
+            "rarity": 5,
+            "def_max": 8913,
+            "category_ids": [6],
+            "passive_skill_description": _UI_P,
+        },
+        stats={"potential_def_55": 2000},
+        passive=calc,
+    )
+    sp = compute_defense_profile(999051, 200.0, client=fake_db)
     assert (sp.pre_hit_dr, sp.post_attack_dr) == (50.0, 15.0)
     assert not sp.pre_hit_guard
     assert sp.post_attack_guard
@@ -348,7 +369,7 @@ def test_no_selection_vs_result_score_divergence() -> None:
 
 def test_load_catalog_pool_aborts_early_on_consecutive_403(tmp_path: Path) -> None:
     assert AppPaths.get_base_dir() != os.path.join(os.path.expanduser("~"), ".dokkan-scouter")
-    db = _FakeDB(str(tmp_path), b=True)
+    db = _CatalogDB(str(tmp_path), blocked=True)
     with pytest.raises(RuntimeError, match="HTTP 403"):
         load_catalog_pool(cast("Any", db))
     assert db.calls == 5
@@ -381,7 +402,12 @@ def test_dokkaninfo_fallback_parses_datajson_into_dokkancard() -> None:
 
 
 def test_stats_engine_returns_empty_profile_when_calc_missing() -> None:
-    sp = compute_defense_profile(999501, lead_pct=200.0, client=cast("Any", _FakeDB()))
+    fake_db = FakeDokkanDBClient(catalog=[])
+    fake_db.seed_card(
+        999501,
+        {"id": 999501, "element": 11, "rarity": 5, "def_max": 8913, "category_ids": [6]},
+    )
+    sp = compute_defense_profile(999501, lead_pct=200.0, client=fake_db)
     assert (sp.base_def_55, sp.pre_attack_def, sp.post_attack_def) == (0, 0.0, 0.0)
 
 
@@ -423,7 +449,7 @@ def test_partial_category_mission_uses_flex_slots_and_non_strict_catalog_pool(
     res = _solve([lead, *u11, *flx], mission_batch=MissionBatch([], [(4, "Universe 11")]))
     assert sum("Universe 11" in c.categories for c in res.team_cards) == 4
     assert {99720, 99721}.issubset({c.id for c in res.team_cards})
-    db = cast("Any", _FakeDB(str(tmp_path)))
+    db = cast("Any", _CatalogDB(str(tmp_path)))
     assert {
         c.id for c in load_catalog_pool(db, category_ids=[62], strict_category_filter=True)
     } == {1}

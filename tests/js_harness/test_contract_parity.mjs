@@ -192,61 +192,174 @@ describe("Contract parity harness (Python <-> JS)", () => {
       assert.ok(calledMethods.includes("bootstrap"));
       assert.ok(calledMethods.includes("get_device_telemetry"));
       assert.ok(calledMethods.includes("diagnose_environment"));
+
+      // Real error/edge-case payloads from DesktopScouterApi
+      const emptyBoxErr = contract.solve_error_empty_box;
+      assert.equal(emptyBoxErr.ok, false);
+      assert.equal(typeof emptyBoxErr.error, "string");
+      assert.ok(emptyBoxErr.error.length > 0, "Expected non-empty error message for empty box");
+      assert.ok(Array.isArray(emptyBoxErr.threats));
+      assert.ok(Array.isArray(emptyBoxErr.phases));
+      assert.ok(Array.isArray(emptyBoxErr.excluded_cards));
+      assert.equal(typeof emptyBoxErr.stage_meta, "object");
+      assert.ok(emptyBoxErr.stage_meta !== null);
+
+      const unknownTaskErr = contract.start_bot_unknown_task;
+      assert.equal(unknownTaskErr.ok, false);
+      assert.equal(typeof unknownTaskErr.error, "string");
+      assert.ok(
+        unknownTaskErr.error.includes("Unknown task type"),
+        `Expected unknown task error, got: ${unknownTaskErr.error}`,
+      );
     } finally {
       env.cleanup();
     }
   });
 
-  it("Python DokkanConstraintSolver and JS solver_engine.js maintain structural parity", async () => {
-    const { fixture, python_result: pyRes } = callBridge("solver-parity");
-    const { solveTeam, computeSquadMetrics } = await import(SOLVER_JS_URL);
+  it("Python DokkanConstraintSolver and JS solver_engine.js maintain multi-case parity", async () => {
+    const bridgePayload = callBridge("solver-parity");
+    const cases = Array.isArray(bridgePayload.cases) ? bridgePayload.cases : [];
+    assert.ok(cases.length >= 3, `Expected >= 3 parity cases, got ${cases.length}`);
 
-    const poolIds = new Set(fixture.cards.map((c) => Number(c.id)));
+    const caseIds = new Set(cases.map((c) => c.case_id));
+    assert.ok(caseIds.has("base_multi_phase_gimmicks"));
+    assert.ok(caseIds.has("excluded_ids_pivot"));
+    assert.ok(caseIds.has("restricted_category_pool"));
 
-    // Python result invariants
-    assert.equal(pyRes.team_card_ids.length, 6);
-    assert.equal(new Set(pyRes.team_card_ids).size, 6);
-    for (const id of pyRes.team_card_ids) {
-      assert.ok(poolIds.has(Number(id)), `Python selected unknown card id ${id}`);
-    }
-    assert.ok(poolIds.has(Number(pyRes.leader_id)));
-    assert.ok(poolIds.has(Number(pyRes.friend_leader_id)));
-    assert.ok(
-      pyRes.leader_boost_pct >= 170,
-      `Expected Python leader boost >= 170%, got ${pyRes.leader_boost_pct}`,
-    );
-    assert.equal(pyRes.rotations.rotation_1.length, 2);
-    assert.equal(pyRes.rotations.rotation_2.length, 2);
-    assert.equal(pyRes.rotations.floaters.length, 2);
+    const { getEligibleCards, solveTeam, computeSquadMetrics } = await import(SOLVER_JS_URL);
 
-    // Minimal store adapter for web/js/solver_engine.js
-    const fakeStore = {
-      countSharedLinks(a, b) {
-        const setA = new Set(Array.isArray(a?.links) ? a.links : []);
-        const listB = Array.isArray(b?.links) ? b.links : [];
-        let shared = 0;
-        for (const lnk of listB) {
-          if (setA.has(lnk)) shared += 1;
+    for (const scenario of cases) {
+      const {
+        case_id: caseId,
+        excluded_ids: excludedIds,
+        required_category: requiredCategory,
+        gimmicks,
+        fixture,
+        python_result: pyRes,
+      } = scenario;
+
+      const fullPoolIds = new Set(fixture.cards.map((c) => Number(c.id)));
+      const excludedSet = new Set((excludedIds ?? []).map(Number));
+      const cardCategoriesMap = new Map(
+        fixture.cards.map((c) => [Number(c.id), new Set(Array.isArray(c.categories) ? c.categories : [])]),
+      );
+
+      const fakeStore = {
+        cards: fixture.cards,
+        box: {
+          ownedIds: [],
+          excludedIds: [...excludedSet],
+        },
+        cardCategoriesMap,
+        countSharedLinks(a, b) {
+          const setA = new Set(Array.isArray(a?.links) ? a.links : []);
+          const listB = Array.isArray(b?.links) ? b.links : [];
+          let shared = 0;
+          for (const lnk of listB) {
+            if (setA.has(lnk)) shared += 1;
+          }
+          return shared;
+        },
+      };
+
+      const stageForJs = requiredCategory
+        ? {
+            ...fixture.stage,
+            missions: [
+              {
+                id: "parity-cat-mission",
+                requirement: `Clear with 6 ${requiredCategory} allies`,
+              },
+            ],
+          }
+        : fixture.stage;
+      const activeMissionIds = requiredCategory ? new Set(["parity-cat-mission"]) : new Set();
+
+      const eligible = getEligibleCards(stageForJs, "lazy", activeMissionIds, false, fakeStore);
+      assert.ok(eligible.length >= 6, `[${caseId}] Expected >= 6 eligible cards, got ${eligible.length}`);
+
+      const eligibleIds = new Set(eligible.map((c) => Number(c.id)));
+      for (const exId of excludedSet) {
+        assert.ok(!eligibleIds.has(exId), `[${caseId}] Excluded card ${exId} leaked into JS pool`);
+      }
+
+      // Python result invariants
+      assert.equal(pyRes.team_card_ids.length, 6, `[${caseId}] Python must return 6 team cards`);
+      assert.equal(
+        new Set(pyRes.team_card_ids).size,
+        6,
+        `[${caseId}] Python team must contain 6 unique unit IDs`,
+      );
+      for (const id of [...pyRes.team_card_ids, pyRes.leader_id, pyRes.friend_leader_id]) {
+        const numId = Number(id);
+        assert.ok(fullPoolIds.has(numId), `[${caseId}] Python selected unknown card id ${numId}`);
+        assert.ok(!excludedSet.has(numId), `[${caseId}] Python selected excluded card id ${numId}`);
+        if (requiredCategory) {
+          assert.ok(
+            cardCategoriesMap.get(numId)?.has(requiredCategory),
+            `[${caseId}] Python card ${numId} missing required category '${requiredCategory}'`,
+          );
         }
-        return shared;
-      },
-    };
+      }
+      assert.ok(Number.isFinite(pyRes.leader_boost_pct), `[${caseId}] Non-finite leader_boost_pct`);
+      assert.ok(
+        pyRes.leader_boost_pct >= 150,
+        `[${caseId}] Expected Python min leader boost >= 150%, got ${pyRes.leader_boost_pct}`,
+      );
+      assert.ok(
+        Number.isFinite(pyRes.avg_leader_boost_pct) && pyRes.avg_leader_boost_pct >= 170,
+        `[${caseId}] Expected Python avg leader boost >= 170%, got ${pyRes.avg_leader_boost_pct}`,
+      );
+      assert.equal(pyRes.rotations.rotation_1.length, 2);
+      assert.equal(pyRes.rotations.rotation_2.length, 2);
+      assert.equal(pyRes.rotations.floaters.length, 2);
 
-    const jsRes = solveTeam(fixture.cards, fakeStore);
-    assert.ok(jsRes && Array.isArray(jsRes.squad));
-    assert.equal(jsRes.squad.length, 7);
+      // JS solver result invariants
+      const jsRes = solveTeam(eligible, fakeStore);
+      assert.ok(jsRes && Array.isArray(jsRes.squad), `[${caseId}] JS solver returned empty result`);
+      assert.equal(jsRes.squad.length, 7, `[${caseId}] JS solver must return 7-unit squad`);
 
-    const jsOwnTeamIds = jsRes.squad.slice(0, 6).map((c) => Number(c.id));
-    assert.equal(new Set(jsOwnTeamIds).size, 6);
-    for (const id of jsOwnTeamIds) {
-      assert.ok(poolIds.has(id), `JS selected unknown card id ${id}`);
+      const jsOwnTeamIds = jsRes.squad.slice(0, 6).map((c) => Number(c.id));
+      const jsFriendId = Number(jsRes.squad[6].id);
+      assert.equal(
+        new Set(jsOwnTeamIds).size,
+        6,
+        `[${caseId}] JS team must contain 6 unique unit IDs`,
+      );
+      for (const id of [...jsOwnTeamIds, jsFriendId]) {
+        assert.ok(fullPoolIds.has(id), `[${caseId}] JS selected unknown card id ${id}`);
+        assert.ok(!excludedSet.has(id), `[${caseId}] JS selected excluded card id ${id}`);
+        if (requiredCategory) {
+          assert.ok(
+            cardCategoriesMap.get(id)?.has(requiredCategory),
+            `[${caseId}] JS card ${id} missing required category '${requiredCategory}'`,
+          );
+        }
+      }
+
+      const metrics = computeSquadMetrics(jsRes.squad, fixture.stage, fakeStore);
+      for (const [key, val] of Object.entries(metrics)) {
+        assert.equal(typeof val, "number", `[${caseId}] Expected numeric metric ${key}`);
+        assert.ok(Number.isFinite(val), `[${caseId}] Expected finite metric ${key}, got ${val}`);
+      }
+      assert.ok(
+        metrics.clearPct >= 45 && metrics.clearPct <= 99,
+        `[${caseId}] clearPct out of range [45, 99]: ${metrics.clearPct}`,
+      );
+
+      if (caseId === "base_multi_phase_gimmicks") {
+        assert.equal(gimmicks.cancels_dodge, true);
+        assert.equal(gimmicks.locks_slots, true);
+        assert.ok(
+          pyRes.base_slot1_count >= 2,
+          `[${caseId}] Expected >= 2 Slot 1 units against locking/dodge-cancel boss, got ${pyRes.base_slot1_count}`,
+        );
+      } else if (caseId === "excluded_ids_pivot") {
+        assert.ok(excludedSet.size > 0);
+      } else if (caseId === "restricted_category_pool") {
+        assert.equal(requiredCategory, "Pure Saiyans");
+        assert.ok(eligible.length <= 10, `[${caseId}] Expected reduced pool, got ${eligible.length}`);
+      }
     }
-
-    const metrics = computeSquadMetrics(jsRes.squad, fixture.stage, fakeStore);
-    for (const [key, val] of Object.entries(metrics)) {
-      assert.equal(typeof val, "number", `Expected numeric metric ${key}`);
-      assert.ok(Number.isFinite(val), `Expected finite metric ${key}, got ${val}`);
-    }
-    assert.ok(metrics.clearPct >= 45 && metrics.clearPct <= 99);
   });
 });

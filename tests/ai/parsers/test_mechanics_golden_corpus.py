@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
 from dokkan_scouter.ai.combat.card_heuristics import (
     get_defense_profile,
@@ -62,65 +63,21 @@ ALL_21_ARCHETYPES: frozenset[str] = frozenset(
 )
 
 
-class _InMemoryStatsClient:
-    """Offline DokkanDBStatsProtocol backed strictly by the frozen golden corpus."""
-
-    def __init__(self, entries: list[dict[str, Any]]) -> None:
-        self._by_id: dict[int, dict[str, Any]] = {int(e["id"]): e for e in entries}
-
-    def get_card(
-        self,
-        card_id: int,
-        region: str = "glb",
-        force_refresh: bool = False,
-        cache_only: bool = False,
-    ) -> dict[str, Any] | None:
-        _ = (region, force_refresh, cache_only)
-        entry = self._by_id.get(card_id)
-        if not entry:
-            return None
-        c = entry["card"]
-        return {"id": c["id"], "rarity": c.get("rarity", 5), "element": c.get("element", -1)}
-
-    def get_card_stats_with_hp(
-        self,
-        card_id: int,
-        region: str = "glb",
-        force_refresh: bool = False,
-        cache_only: bool = False,
-    ) -> dict[str, Any] | None:
-        _ = (region, force_refresh, cache_only)
-        entry = self._by_id.get(card_id)
-        return entry.get("stats_with_hp") if entry else None
-
-    def get_card_calculator_passive(
-        self,
-        card_id: int,
-        region: str = "glb",
-        force_refresh: bool = False,
-        cache_only: bool = False,
-    ) -> dict[str, Any] | None:
-        _ = (region, force_refresh, cache_only)
-        entry = self._by_id.get(card_id)
-        return entry.get("calculator_passive") if entry else None
-
-    def get_link_skills_lv10(
-        self,
-        link_ids: list[int],
-        region: str = "glb",
-        force_refresh: bool = False,
-        cache_only: bool = False,
-    ) -> dict[int, dict[str, Any]]:
-        _ = (link_ids, region, force_refresh, cache_only)
-        return {}
-
-
 @pytest.fixture(scope="module")
-def corpus_data() -> tuple[list[tuple[DokkanCard, dict[str, Any]]], _InMemoryStatsClient]:
+def corpus_data() -> tuple[list[tuple[DokkanCard, dict[str, Any]]], FakeDokkanDBClient]:
     raw = json.loads(_FIXTURE_PATH.read_text(encoding="utf-8"))
     entries: list[dict[str, Any]] = raw["cards"]
     pairs = [(DokkanCard.from_dict(e["card"]), e["calculator_passive"]) for e in entries]
-    return pairs, _InMemoryStatsClient(entries)
+    client = FakeDokkanDBClient(catalog=[])
+    for entry in entries:
+        c = entry["card"]
+        client.register_card_bundle(
+            int(entry["id"]),
+            card={"id": c["id"], "rarity": c.get("rarity", 5), "element": c.get("element", -1)},
+            stats=entry.get("stats_with_hp"),
+            passive=entry.get("calculator_passive"),
+        )
+    return pairs, client
 
 
 def _make_universal_lead(boost_pct: float, cat_ids: list[int]) -> DokkanCard:
@@ -158,7 +115,7 @@ def _build_endgame_stage() -> BossStage:
 
 
 def test_golden_corpus_covers_all_21_archetypes(
-    corpus_data: tuple[list[tuple[DokkanCard, dict[str, Any]]], _InMemoryStatsClient],
+    corpus_data: tuple[list[tuple[DokkanCard, dict[str, Any]]], FakeDokkanDBClient],
 ) -> None:
     pairs, _ = corpus_data
     covered: set[str] = set()
@@ -170,7 +127,7 @@ def test_golden_corpus_covers_all_21_archetypes(
 
 
 def test_golden_corpus_structured_profile_invariants(
-    corpus_data: tuple[list[tuple[DokkanCard, dict[str, Any]]], _InMemoryStatsClient],
+    corpus_data: tuple[list[tuple[DokkanCard, dict[str, Any]]], FakeDokkanDBClient],
 ) -> None:
     _, client = corpus_data
 
@@ -194,7 +151,7 @@ def test_golden_corpus_structured_profile_invariants(
 
 
 def test_golden_corpus_metamorphic_invariants(
-    corpus_data: tuple[list[tuple[DokkanCard, dict[str, Any]]], _InMemoryStatsClient],
+    corpus_data: tuple[list[tuple[DokkanCard, dict[str, Any]]], FakeDokkanDBClient],
 ) -> None:
     pairs, _ = corpus_data
     stage = _build_endgame_stage()

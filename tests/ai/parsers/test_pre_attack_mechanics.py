@@ -152,11 +152,13 @@ def lethal_endgame_stage() -> BossStage:
     )
 
 
-def test_ss3_goku_pre_attack_only_parsing_and_slot1_disqualification(
+def test_ss3_goku_pre_attack_dr_slot1_disqualification_and_rotation(
     ss3_goku_golden_fist: DokkanCard,
+    super_vegito_10th: DokkanCard,
+    goten_int: DokkanCard,
     lethal_endgame_stage: BossStage,
 ) -> None:
-    """Verifies SS3 Goku's pre-attack DR is parsed with Ki 18 threshold and disqualified from Slot 1."""
+    """Verifies SS3 Goku's pre-attack DR (Ki 18) disqualifies Slot 1 while keeping him in the rotation."""
     def_mech = parse_defense_mechanics(ss3_goku_golden_fist)
     assert def_mech["has_pre_attack_only_dr"] is True
     assert def_mech["pre_attack_dr"] == 50
@@ -165,18 +167,8 @@ def test_ss3_goku_pre_attack_only_parsing_and_slot1_disqualification(
     assert def_mech["is_dr_permanent"] is False
 
     solver = DokkanConstraintSolver()
-    # Pre-attack only without persistent Guard cannot be Slot 1 in endgame
-    is_s1 = solver.is_slot1_viable(ss3_goku_golden_fist, boss_stage=lethal_endgame_stage)
-    assert is_s1 is False
+    assert solver.is_slot1_viable(ss3_goku_golden_fist, boss_stage=lethal_endgame_stage) is False
 
-
-def test_ss3_goku_rotation_optimization_with_pre_attack_dr(
-    ss3_goku_golden_fist: DokkanCard,
-    super_vegito_10th: DokkanCard,
-    goten_int: DokkanCard,
-    lethal_endgame_stage: BossStage,
-) -> None:
-    """Verifies optimize_rotations_for_team places all 6 cards including SS3 Goku."""
     team = [
         super_vegito_10th,
         ss3_goku_golden_fist,
