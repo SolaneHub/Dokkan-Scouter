@@ -83,10 +83,14 @@ def test_tier_step_hierarchy_invariants() -> None:
     # Monotonic superset hierarchy: fast < pr < release
     assert fast_names < pr_names < release_names
 
-    # Web tier includes JS checks and web verification tests
-    assert {"Web JS Syntax", "JS UI Harness"} <= web_names
+    # Web tier includes JS checks, contract parity harness, and web verification tests
+    assert {"Web JS Syntax", "JS UI Harness", "Contract Parity Harness"} <= web_names
     web_commands = [" ".join(step.command) for step in web_steps]
     assert any("test_web_server.py" in cmd for cmd in web_commands)
+    assert any("test_contract_parity.mjs" in cmd for cmd in web_commands)
+    assert "Contract Parity Harness" in web_names
+    assert "Contract Parity Harness" in pr_names
+    assert "Contract Parity Harness" in release_names
 
     # Soak tier includes fuzzing and mechanics audit commands
     soak_commands = [" ".join(step.command) for step in soak_steps]
@@ -275,9 +279,10 @@ def test_run_tier_isolates_benchmarks_sequentially(
 
     rc = run_tier("release", strict_sla=False)
     assert rc == 0
-    # CPU-sensitive benchmarks and slow E2E tests always run after parallel steps and in order
-    assert set(subprocess_recorder.recorded_cmds[:2]) == {"a", "b"}
-    assert subprocess_recorder.recorded_cmds[2:] == ["solver", "vision", "hotpaths", "slow_e2e"]
+    # CPU-sensitive benchmarks always run after parallel steps and in order;
+    # Slow E2E Tests runs in parallel with other non-benchmark checks.
+    assert set(subprocess_recorder.recorded_cmds[:3]) == {"a", "b", "slow_e2e"}
+    assert subprocess_recorder.recorded_cmds[3:] == ["solver", "vision", "hotpaths"]
 
 
 @pytest.mark.fast

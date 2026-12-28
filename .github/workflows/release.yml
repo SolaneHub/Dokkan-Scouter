@@ -38,6 +38,11 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
       - name: Install dependencies
         run: uv sync --frozen
 
@@ -83,8 +88,36 @@ jobs:
         shell: pwsh
         run: |
           $distDir = "dist\Dokkan-Scouter"
-          & "$distDir\Dokkan-Scouter.exe" --help
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exePath = "$distDir\Dokkan-Scouter.exe"
+          $tmpHome = Join-Path $env:RUNNER_TEMP "dokkan-scouter-smoke-win"
+          New-Item -ItemType Directory -Force -Path $tmpHome | Out-Null
+          $env:DOKKAN_SCOUTER_HOME = $tmpHome
+          try {
+            & $exePath --help
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            $versionOut = & $exePath --version 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) {
+              Write-Error "--version failed with exit code ${LASTEXITCODE}: $versionOut"
+              exit $LASTEXITCODE
+            }
+            if ($versionOut -notmatch "Dokkan-Scouter v") {
+              Write-Error "Unexpected --version output: $versionOut"
+              exit 1
+            }
+
+            $unknownOut = & $exePath --unknown-flag 2>&1 | Out-String
+            if ($LASTEXITCODE -eq 0) {
+              Write-Error "--unknown-flag unexpectedly exited with 0: $unknownOut"
+              exit 1
+            }
+            if ($unknownOut -match "Traceback \(most recent call last\)") {
+              Write-Error "--unknown-flag emitted a Python traceback: $unknownOut"
+              exit 1
+            }
+          } finally {
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmpHome
+          }
           foreach ($asset in @("templates", "config", "ui")) {
             $candidates = @(
               (Join-Path $distDir "_internal\dokkan_scouter\assets\$asset"),
@@ -102,7 +135,29 @@ jobs:
         if: matrix.os != 'windows-latest'
         run: |
           chmod +x dist/Dokkan-Scouter/Dokkan-Scouter dist/Dokkan-Scouter/Dokkan-Scouter.* 2>/dev/null || true
-          ./dist/Dokkan-Scouter/Dokkan-Scouter --help
+          TMP_HOME="$(mktemp -d)"
+          trap 'rm -rf "$TMP_HOME"' EXIT
+          DOKKAN_SCOUTER_HOME="$TMP_HOME" ./dist/Dokkan-Scouter/Dokkan-Scouter --help
+
+          VERSION_OUT="$(DOKKAN_SCOUTER_HOME="$TMP_HOME" ./dist/Dokkan-Scouter/Dokkan-Scouter --version 2>&1)"
+          if ! printf '%s\n' "$VERSION_OUT" | grep -q "Dokkan-Scouter v"; then
+            echo "Unexpected --version output: $VERSION_OUT" >&2
+            exit 1
+          fi
+
+          set +e
+          UNKNOWN_OUT="$(DOKKAN_SCOUTER_HOME="$TMP_HOME" ./dist/Dokkan-Scouter/Dokkan-Scouter --unknown-flag 2>&1)"
+          UNKNOWN_RC=$?
+          set -e
+          if [ "$UNKNOWN_RC" -eq 0 ]; then
+            echo "--unknown-flag unexpectedly exited with 0: $UNKNOWN_OUT" >&2
+            exit 1
+          fi
+          if printf '%s\n' "$UNKNOWN_OUT" | grep -q "Traceback (most recent call last)"; then
+            echo "--unknown-flag emitted a Python traceback: $UNKNOWN_OUT" >&2
+            exit 1
+          fi
+
           for asset in templates config ui; do
             if [ ! -e "dist/Dokkan-Scouter/_internal/dokkan_scouter/assets/$asset" ] \
               && [ ! -e "dist/Dokkan-Scouter/dokkan_scouter/assets/$asset" ] \

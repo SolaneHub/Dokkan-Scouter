@@ -76,7 +76,7 @@ src/dokkan_scouter/
 build_exe.py                           # Standalone PyInstaller build SSOT (no manual .spec files)
 
 tools/
-├── run_matrix.py                      # Cross-OS 4-tier verification matrix orchestrator (`fast`, `pr`, `release`, `soak`)
+├── run_matrix.py                      # Cross-OS 5-tier verification matrix orchestrator (`fast`, `web`, `pr`, `release`, `soak`)
 ├── bench_solver.py                    # Deterministic solver latency & damage throughput benchmark
 ├── bench_vision.py                    # Deterministic Vision / StateDetector frame latency benchmark
 ├── audit_dokkandb_mechanics.py        # Mechanics parser coverage & accuracy auditor (`soak`)
@@ -164,26 +164,28 @@ Validated on every `fast` run by `test_settings_yaml_contract()`:
 
 ---
 
-## 5. Dry-Run Test Harness & 4-Tier Testing Architecture
+## 5. Dry-Run Test Harness & 5-Tier Testing Architecture
 
 The codebase decouples domain logic and automation flows from physical Android emulators, wall-clock sleeps, and live HTTP APIs through a unified test harness in `tests/harness/`:
 
 - **`FakeADBClient`**: In-memory `ADBProtocol` implementation recording taps, swipes, key events, and serving scripted frames without invoking `adb`.
 - **`VirtualClock`**: Deterministic injectable clock eliminating real `time.sleep` delays in multi-tick farming and scanner loops.
 - **`FakeDokkanDBClient`**: Offline DokkanDB/DokkanInfo stub serving deterministic card, event, and multi-phase boss stage payloads with zero network I/O.
+- **`fake_ocr` (`FastSyntheticOCR`, `DeterministicStubOCR`)**: Deterministic OCR stubs matching synthetic frame metadata without ONNX runtime latency.
 - **`fake_vision_frames`**: Synthetic 1080×2400 OpenCV frame builders (`create_synthetic_stamina_empty_frame`, `create_synthetic_results_frame`, `create_synthetic_battle_frame`, `create_synthetic_team_confirm_frame`, `paste_template_on_canvas`) for deterministic `Vision` / `StateDetector` verification.
 - **`scenario_runner` (`FakeVision`, `FastSyntheticFrame`)**: High-level scenario harness driving multi-tick state transitions for farming tasks.
 
-### The 4-Tier Test Pyramid (`tools/run_matrix.py`)
+### The 5-Tier Test Pyramid (`tools/run_matrix.py`)
 
-To guarantee fast developer iteration alongside cross-OS CI stability, test execution is structured into four deterministic tiers orchestrated by `tools/run_matrix.py` (with non-benchmark steps running in parallel and CPU-sensitive benchmarks executing sequentially in isolation):
+To guarantee fast developer iteration alongside cross-OS CI stability, test execution is structured into five deterministic tiers orchestrated by `tools/run_matrix.py` (with non-benchmark steps running in parallel and CPU-sensitive benchmarks executing sequentially in isolation):
 
 | Tier | Marker / Profile | Scope & Constraints | SLA (Local / CI) | Command |
 | :--- | :--- | :--- | :---: | :--- |
-| **Tier 1: Fast Track** | `fast` (`not slow and not ci`) | Ruff lint/format, Pyright `strict`, AST/version/persistence gates, and fast logical tests; zero network/ADB I/O. | **< 20s** / 60s | `uv run python tools/run_matrix.py --tier fast` |
-| **Tier 2: PR Gate** | `pr` | `fast` + `bench_solver.py` + `bench_vision.py` + `build_exe.py --help` (run across Windows & macOS in CI). | **< 25s** / 90s | `uv run python tools/run_matrix.py --tier pr` |
-| **Tier 3: Release Gate** | `release` (`ci` + `slow`) | `pr` + remaining `-m ci` release/artifact tests + `-m slow` multi-cycle E2E tests (run across Windows & macOS in CI and `.github/workflows/release.yml`). | **< 60s** / 180s | `uv run python tools/run_matrix.py --tier release` |
-| **Tier 4: Soak (Opt-in)** | `soak` | Full pytest suite + seeded `fuzz_team_solver.py` + `fuzz_dokkandb_offline.py` + `audit_dokkandb_mechanics.py --strict`. | *Opt-in* | `uv run python tools/run_matrix.py --tier soak` |
+| **Tier 1: Fast Track** | `fast` (`not slow and not ci`) | Ruff lint/format, Pyright (`src/dokkan_scouter`), AST/version/persistence gates, `Web JS Syntax` (`node --check`), `JS UI Harness` (`node --test`), and fast logical tests; zero network/ADB I/O. | **< 20s** / 60s | `uv run python tools/run_matrix.py --tier fast` |
+| **Tier 2: Web Gate** | `web` | `Web JS Syntax` (`node --check`), `JS UI Harness` (`node --test`), `Contract Parity Harness` (`node --test`), version parity + web server + web export tests (run on `ubuntu-latest` in `.github/workflows/web-release.yml`). | **< 15s** / 45s | `uv run python tools/run_matrix.py --tier web` |
+| **Tier 3: PR Gate** | `pr` | `fast` (full workspace Pyright) + `Contract Parity Harness` + `bench_solver.py` + `bench_vision.py` + `bench_hotpaths.py` + `build_exe.py --help` (run across `windows-latest` & `macos-latest` in CI). | **< 25s** / 90s | `uv run python tools/run_matrix.py --tier pr` |
+| **Tier 4: Release Gate** | `release` (`ci` + `slow`) | `pr` + remaining `-m ci` release/artifact tests + `-m slow` multi-cycle E2E tests (run across `windows-latest` & `macos-latest` in CI and `.github/workflows/release.yml`). | **< 60s** / 180s | `uv run python tools/run_matrix.py --tier release` |
+| **Tier 5: Soak (Opt-in)** | `soak` | Full pytest suite + seeded `fuzz_team_solver.py` + `fuzz_dokkandb_offline.py` + `audit_dokkandb_mechanics.py --strict` (scheduled/manual across `macos-latest` & `windows-latest` in `.github/workflows/ci.yml`). | *Opt-in* | `uv run python tools/run_matrix.py --tier soak` |
 
 ---
 

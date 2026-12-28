@@ -70,6 +70,7 @@ _THREAD_GUARDS: dict[str, str] = {
     "OMP_NUM_THREADS": "1",
     "OPENBLAS_NUM_THREADS": "1",
     "MKL_NUM_THREADS": "1",
+    "OPENCV_FOR_THREADS_NUM": "1",
 }
 
 
@@ -149,8 +150,16 @@ _WEB_JS_CHECKS: list[MatrixStep] = [
     ),
 ]
 
+_CONTRACT_PARITY_STEP = MatrixStep(
+    "Contract Parity Harness",
+    _contract_parity_command(),
+    env_overrides={**_THREAD_GUARDS, "PYTHON_BIN": sys.executable},
+    requires_node=True,
+)
+
 _WEB_STEPS: list[MatrixStep] = [
     *_WEB_JS_CHECKS,
+    _CONTRACT_PARITY_STEP,
     MatrixStep(
         "Web Verification Tests",
         resolve_tool_command(
@@ -196,12 +205,7 @@ _COMMON_SUFFIX_CHECKS: list[MatrixStep] = [
 
 
 _PR_EXTRA_STEPS: list[MatrixStep] = [
-    MatrixStep(
-        "Contract Parity Harness",
-        _contract_parity_command(),
-        env_overrides={**_THREAD_GUARDS, "PYTHON_BIN": sys.executable},
-        requires_node=True,
-    ),
+    _CONTRACT_PARITY_STEP,
     MatrixStep(
         "Solver Benchmark",
         resolve_tool_command("python", "tools/bench_solver.py"),
@@ -397,7 +401,7 @@ def _run_step(step: MatrixStep) -> tuple[StepResult, str, str]:
 
 
 _SEQUENTIAL_STEP_NAMES: frozenset[str] = frozenset(
-    {"Solver Benchmark", "Vision Benchmark", "Hot-Path Benchmark", "Slow E2E Tests"}
+    {"Solver Benchmark", "Vision Benchmark", "Hot-Path Benchmark"}
 )
 
 
