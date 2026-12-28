@@ -239,10 +239,6 @@ def get_ocr_engine() -> Any:
         return None
 
 
-def _get_ocr_engine() -> Any:
-    return get_ocr_engine()
-
-
 def _detect_meat_size_from_text(text: str) -> str | None:
     """Identifies Aged Meat size ('S', 'M', 'L') from an OCR text snippet."""
     up = text.upper()
@@ -358,7 +354,7 @@ def parse_confirm_sta_requirements(
     if ocr is None and not np.any(screen):
         return (None, None, None)
 
-    ocr_engine = ocr if ocr is not None else _get_ocr_engine()
+    ocr_engine = ocr if ocr is not None else get_ocr_engine()
     boxes = _ocr_boxes(ocr_engine, screen)
     if not boxes:
         return (None, None, None)
@@ -742,7 +738,7 @@ def inspect_restore_sta_screen(
     if ocr is None and not np.any(screen):
         return inspection
 
-    ocr_engine = ocr if ocr is not None else _get_ocr_engine()
+    ocr_engine = ocr if ocr is not None else get_ocr_engine()
     boxes = _ocr_boxes(ocr_engine, screen)
     if not boxes:
         return inspection

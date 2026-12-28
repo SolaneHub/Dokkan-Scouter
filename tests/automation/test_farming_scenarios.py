@@ -190,3 +190,51 @@ class TestScenarioFarmingIntegration:
         assert task.runs_completed == 1
         assert elapsed_sec < 0.3, f"Execution took too long: {elapsed_sec:.3f}s >= 0.300s"
         assert any("Stamina depleted" in log for log in runner.status_logs)
+
+    def test_eza_repeat_current_infinite_never_navigates_home(self) -> None:
+        """Infinite EZA repeat clears post-results popups without tapping HOME or bottom nav."""
+        runner = AutomatedScenarioRunner()
+        results_with_ok = runner.create_frame(
+            GameState.RESULTS_SCREEN,
+            {
+                "header_clear": (540, 360, 1.0),
+                "button_ok": (540, 2045, 1.0),
+            },
+        )
+        runner.set_initial_state(GameState.EZA_SELECT)
+        runner.adb.queue_frames(
+            [
+                runner.get_frame_for_state(GameState.FRIEND_SELECT),
+                runner.get_frame_for_state(GameState.TEAM_CONFIRM),
+                runner.get_frame_for_state(GameState.BATTLE_SCREEN),
+                results_with_ok,
+                runner.create_frame(GameState.UNKNOWN),
+                runner.create_frame(GameState.UNKNOWN),
+                runner.get_frame_for_state(GameState.EZA_SELECT),
+            ]
+        )
+
+        task = EZAFarmTask(
+            adb=runner.adb,
+            vision=runner.vision,
+            config=runner.create_default_config(),
+            target_level=None,
+        )
+        runner.adb.add_transition(
+            x=540,
+            y=1800,
+            radius=200,
+            callback=lambda _x, _y: (
+                task.stop()
+                if task.runs_completed >= 1 and task.current_state == GameState.EZA_SELECT
+                else None
+            ),
+        )
+        runner.run_task_until_complete(task)
+
+        assert task.runs_completed == 1
+        assert task.target_level is None
+        coords = [(t["x"], t["y"]) for t in runner.adb.tap_history]
+        assert (int(1080 * 0.095), int(2400 * 0.854)) not in coords
+        assert (540, 2040) not in coords
+        assert (540, 1800) in coords

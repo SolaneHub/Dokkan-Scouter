@@ -206,19 +206,21 @@ class StateDetector:
             if "ok_match" not in cache:
                 cache["ok_match"] = screen_finders.find_ok_button(self.vision, screen)
             ok_match = cache["ok_match"]
-            if "attempt_again_match" not in cache:
-                cache["attempt_again_match"] = screen_finders.find_attempt_again_button(
-                    self.vision, screen, ok_match=ok_match
+            results_match = ok_match is not None
+            if not results_match:
+                if "attempt_again_match" not in cache:
+                    cache["attempt_again_match"] = screen_finders.find_attempt_again_button(
+                        self.vision, screen, ok_match=ok_match
+                    )
+                results_match = cache["attempt_again_match"] is not None
+            if not results_match:
+                if "close_match" not in cache:
+                    cache["close_match"] = self.vision.find_template(screen, "button_close")
+                results_match = (
+                    cache["close_match"] is not None
+                    or self.vision.find_template(screen, "header_clear") is not None
+                    or self.vision.find_template(screen, "header_rewards") is not None
                 )
-            if "close_match" not in cache:
-                cache["close_match"] = self.vision.find_template(screen, "button_close")
-            results_match = (
-                ok_match is not None
-                or cache["attempt_again_match"] is not None
-                or cache["close_match"] is not None
-                or self.vision.find_template(screen, "header_clear") is not None
-                or self.vision.find_template(screen, "header_rewards") is not None
-            )
             if results_match:
                 self._populate_common_popup_buttons(screen, meta, cache=cache)
                 return True
@@ -226,19 +228,42 @@ class StateDetector:
 
         if state == GameState.BATTLE_SCREEN:
             battle_menu = self.vision.find_template(screen, "button_battle_menu", threshold=0.75)
-            auto_battle = (
-                self.vision.find_template(screen, "btn_auto_battle_on", threshold=0.75)
-                or self.vision.find_template(screen, "btn_auto_battle_off", threshold=0.75)
-                or self.vision.find_template(screen, "button_auto_battle", threshold=0.75)
-                or self.vision.find_template(screen, "battle_auto_on")
-                or self.vision.find_template(screen, "battle_auto_off")
-            )
-            item_button = self.vision.find_template(screen, "button_item", threshold=0.75)
-            speed_toggle = self.vision.find_template(
-                screen, "battle_speed_2x"
-            ) or self.vision.find_template(screen, "battle_speed_1x")
+            auto_battle: tuple[int, int, float] | None = None
+            checked_primary_auto = False
+            item_button: tuple[int, int, float] | None = None
+            speed_toggle: tuple[int, int, float] | None = None
+
+            if battle_menu is None:
+                checked_primary_auto = True
+                auto_battle = self.vision.find_template(
+                    screen, "btn_auto_battle_on", threshold=0.75
+                ) or self.vision.find_template(screen, "btn_auto_battle_off", threshold=0.75)
+            if battle_menu is None and auto_battle is None:
+                item_button = self.vision.find_template(screen, "button_item", threshold=0.75)
+            if battle_menu is None and auto_battle is None and item_button is None:
+                speed_toggle = self.vision.find_template(
+                    screen, "battle_speed_2x"
+                ) or self.vision.find_template(screen, "battle_speed_1x")
+
             if not (battle_menu or auto_battle or item_button or speed_toggle):
                 return False
+
+            if auto_battle is None:
+                if not checked_primary_auto:
+                    auto_battle = self.vision.find_template(
+                        screen, "btn_auto_battle_on", threshold=0.75
+                    ) or self.vision.find_template(screen, "btn_auto_battle_off", threshold=0.75)
+                if auto_battle is None:
+                    auto_battle = (
+                        self.vision.find_template(screen, "button_auto_battle", threshold=0.75)
+                        or self.vision.find_template(screen, "battle_auto_on")
+                        or self.vision.find_template(screen, "battle_auto_off")
+                    )
+            if speed_toggle is None:
+                speed_toggle = self.vision.find_template(
+                    screen, "battle_speed_2x"
+                ) or self.vision.find_template(screen, "battle_speed_1x")
+
             if auto_battle:
                 meta["auto_button"] = (auto_battle[0], auto_battle[1])
             if speed_toggle:

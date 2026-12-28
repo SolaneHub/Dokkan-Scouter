@@ -102,6 +102,27 @@ class TestVisionPyramidDownscaling:
         assert 1800 <= y <= 1880
         assert score >= 0.8
 
+    def test_state_detector_battle_screen_auto_battle_top_and_bottom_hud_bands(
+        self, shared_vision: Vision
+    ) -> None:
+        detector = StateDetector(shared_vision)
+
+        for y_pos in (2108, 240):
+            canvas = np.zeros((2400, 1080, 3), dtype=np.uint8)
+            paste_template_on_canvas(canvas, "btn_auto_battle_on", 675, y_pos, vision=shared_vision)
+            state, meta = detector.detect(canvas)
+            assert state == GameState.BATTLE_SCREEN
+            assert "auto_button" in meta
+            assert abs(meta["auto_button"][1] - y_pos) <= 10
+
+        canvas_mid = np.zeros((2400, 1080, 3), dtype=np.uint8)
+        paste_template_on_canvas(canvas_mid, "btn_auto_battle_on", 675, 1200, vision=shared_vision)
+        with shared_vision.frame_context(canvas_mid):
+            state_mid, meta_mid = detector.detect(canvas_mid)
+        assert state_mid == GameState.BATTLE_SCREEN
+        assert "auto_button" in meta_mid
+        assert abs(meta_mid["auto_button"][1] - 1200) <= 10
+
 
 class TestFarmingBoostAndFriendReset:
     """Tests boost depletion handling, friend reset on confirm, and stamina protection."""

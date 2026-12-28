@@ -315,43 +315,29 @@ class Vision:
         "button_quest": (0.30, 0.60),
     }
 
-    def find_template(
+    # Multi-band vertical ROIs for HUD elements that can appear in top or bottom bars
+    # (skips the middle 55% of tall screens while reusing cached_half from frame_context).
+    TEMPLATE_MULTI_VERTICAL_ROIS: ClassVar[dict[str, tuple[tuple[float, float], ...]]] = {
+        "btn_auto_battle_on": ((0.0, 0.20), (0.75, 0.98)),
+        "btn_auto_battle_off": ((0.0, 0.20), (0.75, 0.98)),
+    }
+
+    def _match_template_in_band(
         self,
         screen: np.ndarray,
-        template_name: str,
-        threshold: float | None = None,
-        scales: list[float] | None = None,
+        template: np.ndarray,
+        clean_name: str,
+        y_offset: int,
+        y_end: int,
+        thresh: float,
+        scales: list[float],
+        cached_half: np.ndarray | None,
+        *,
+        allow_full_fallback: bool,
     ) -> tuple[int, int, float] | None:
-        """
-        Locates a template on the screen using multi-scale template matching.
-        Returns: (center_x, center_y, max_val) or None
-        """
-        if scales is None:
-            scales = [0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15]
-        template = self.load_template(template_name)
-        if template is None:
-            return None
-
-        # Ensure contiguous screen array for zero-overhead OpenCV processing
-        if not screen.flags.c_contiguous:
-            screen = np.ascontiguousarray(screen)
-
-        thresh = threshold if threshold is not None else self.default_threshold
         t_h, t_w = template.shape[:2]
         s_h, s_w = screen.shape[:2]
-
-        # Prior vertical ROI optimization: crop vertical scan area if known a priori
-        clean_name = os.path.splitext(os.path.basename(template_name))[0]
-        y_offset = 0
-        search_img = screen
-        if s_h >= 1600 and clean_name in self.TEMPLATE_VERTICAL_ROIS:
-            ymin_r, ymax_r = self.TEMPLATE_VERTICAL_ROIS[clean_name]
-            y1 = max(0, int(s_h * ymin_r))
-            y2 = min(s_h, int(s_h * ymax_r))
-            if (y2 - y1) >= t_h and s_w >= t_w:
-                search_img = screen[y1:y2, :]
-                y_offset = y1
-
+        search_img = screen if (y_offset == 0 and y_end == s_h) else screen[y_offset:y_end, :]
         curr_h, curr_w = search_img.shape[:2]
 
         # 0. Fast downscaled grayscale pyramid candidate check on large frames (< 5ms)
@@ -371,9 +357,6 @@ class Vision:
                 and tmpl_s.shape[0] <= curr_h // 2
                 and tmpl_s.shape[1] <= curr_w // 2
             ):
-                cached_half = (
-                    self._active_frame_half if self._active_frame_id == id(screen) else None
-                )
                 if cached_half is not None:
                     if curr_h < s_h:
                         y1_h = y_offset // 2
@@ -427,19 +410,54 @@ class Vision:
             best_loc = None
 
         # Fallback to full screen if ROI search missed with scale 1.0 (e.g. unexpected layout / test canvas)
-        if best_val < 0.65 and y_offset > 0 and t_w <= s_w and t_h <= s_h:
-            res_full = cv2.matchTemplate(screen, template, cv2.TM_CCOEFF_NORMED)
-            _, max_f, _, loc_f = cv2.minMaxLoc(res_full)
-            if max_f >= thresh:
-                center_x = loc_f[0] + t_w // 2
-                center_y = loc_f[1] + t_h // 2
-                return (int(center_x), int(center_y), float(max_f))
-            if max_f > best_val:
-                best_val = max_f
-                best_loc = loc_f
-                search_img = screen
-                curr_h, curr_w = s_h, s_w
-                y_offset = 0
+        if allow_full_fallback and best_val < 0.65 and y_offset > 0 and t_w <= s_w and t_h <= s_h:
+            if cached_half is not None and t_w >= 30 and t_h >= 30:
+                if clean_name not in self._template_small_cache:
+                    resized_t = cv2.resize(
+                        template, (t_w // 2, t_h // 2), interpolation=cv2.INTER_LINEAR
+                    )
+                    self._template_small_cache[clean_name] = (
+                        cv2.cvtColor(resized_t, cv2.COLOR_BGR2GRAY)
+                        if resized_t.ndim == 3
+                        else resized_t
+                    )
+                tmpl_s = self._template_small_cache[clean_name]
+                if (
+                    tmpl_s is not None
+                    and cached_half.shape[0] >= tmpl_s.shape[0]
+                    and cached_half.shape[1] >= tmpl_s.shape[1]
+                ):
+                    res_fs = cv2.matchTemplate(cached_half, tmpl_s, cv2.TM_CCOEFF_NORMED)
+                    _, max_fs, _, loc_fs = cv2.minMaxLoc(res_fs)
+                    if max_fs >= thresh - 0.20:
+                        cand_x = loc_fs[0] * 2
+                        cand_y = loc_fs[1] * 2
+                        pad = 16
+                        sub_x1 = max(0, cand_x - pad)
+                        sub_y1 = max(0, cand_y - pad)
+                        sub_x2 = min(s_w, cand_x + t_w + pad)
+                        sub_y2 = min(s_h, cand_y + t_h + pad)
+                        patch = screen[sub_y1:sub_y2, sub_x1:sub_x2]
+                        if patch.shape[0] >= t_h and patch.shape[1] >= t_w:
+                            res_p = cv2.matchTemplate(patch, template, cv2.TM_CCOEFF_NORMED)
+                            _, max_f, _, loc_f = cv2.minMaxLoc(res_p)
+                            if max_f >= thresh:
+                                center_x = sub_x1 + loc_f[0] + t_w // 2
+                                center_y = sub_y1 + loc_f[1] + t_h // 2
+                                return (int(center_x), int(center_y), float(max_f))
+            else:
+                res_full = cv2.matchTemplate(screen, template, cv2.TM_CCOEFF_NORMED)
+                _, max_f, _, loc_f = cv2.minMaxLoc(res_full)
+                if max_f >= thresh:
+                    center_x = loc_f[0] + t_w // 2
+                    center_y = loc_f[1] + t_h // 2
+                    return (int(center_x), int(center_y), float(max_f))
+                if max_f > best_val:
+                    best_val = max_f
+                    best_loc = loc_f
+                    search_img = screen
+                    curr_h, curr_w = s_h, s_w
+                    y_offset = 0
 
         best_w, best_h = t_w, t_h
 
@@ -473,6 +491,111 @@ class Vision:
             return (int(center_x), int(center_y), float(best_val))
 
         return None
+
+    def find_template(
+        self,
+        screen: np.ndarray,
+        template_name: str,
+        threshold: float | None = None,
+        scales: list[float] | None = None,
+    ) -> tuple[int, int, float] | None:
+        """
+        Locates a template on the screen using multi-scale template matching.
+        Returns: (center_x, center_y, max_val) or None
+        """
+        if scales is None:
+            scales = [0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15]
+        template = self.load_template(template_name)
+        if template is None:
+            return None
+
+        cached_half = self._active_frame_half if self._active_frame_id == id(screen) else None
+        # Ensure contiguous screen array for zero-overhead OpenCV processing
+        if not screen.flags.c_contiguous:
+            screen = np.ascontiguousarray(screen)
+
+        thresh = threshold if threshold is not None else self.default_threshold
+        t_h, t_w = template.shape[:2]
+        s_h, s_w = screen.shape[:2]
+        clean_name = os.path.splitext(os.path.basename(template_name))[0]
+
+        # Prior vertical ROI optimization: scan only known HUD bands on tall screens
+        if s_h >= 1600 and clean_name in self.TEMPLATE_MULTI_VERTICAL_ROIS:
+            for ymin_r, ymax_r in self.TEMPLATE_MULTI_VERTICAL_ROIS[clean_name]:
+                y1 = max(0, int(s_h * ymin_r))
+                y2 = min(s_h, int(s_h * ymax_r))
+                if (y2 - y1) < t_h or s_w < t_w:
+                    continue
+                match = self._match_template_in_band(
+                    screen,
+                    template,
+                    clean_name,
+                    y1,
+                    y2,
+                    thresh,
+                    scales,
+                    cached_half,
+                    allow_full_fallback=False,
+                )
+                if match is not None:
+                    return match
+            if cached_half is not None and t_w >= 30 and t_h >= 30 and t_w <= s_w and t_h <= s_h:
+                if clean_name not in self._template_small_cache:
+                    resized_t = cv2.resize(
+                        template, (t_w // 2, t_h // 2), interpolation=cv2.INTER_LINEAR
+                    )
+                    self._template_small_cache[clean_name] = (
+                        cv2.cvtColor(resized_t, cv2.COLOR_BGR2GRAY)
+                        if resized_t.ndim == 3
+                        else resized_t
+                    )
+                tmpl_s = self._template_small_cache[clean_name]
+                if (
+                    tmpl_s is not None
+                    and cached_half.shape[0] >= tmpl_s.shape[0]
+                    and cached_half.shape[1] >= tmpl_s.shape[1]
+                ):
+                    res_fs = cv2.matchTemplate(cached_half, tmpl_s, cv2.TM_CCOEFF_NORMED)
+                    _, max_fs, _, loc_fs = cv2.minMaxLoc(res_fs)
+                    if max_fs >= thresh - 0.20:
+                        cand_x = loc_fs[0] * 2
+                        cand_y = loc_fs[1] * 2
+                        pad = 16
+                        sub_x1 = max(0, cand_x - pad)
+                        sub_y1 = max(0, cand_y - pad)
+                        sub_x2 = min(s_w, cand_x + t_w + pad)
+                        sub_y2 = min(s_h, cand_y + t_h + pad)
+                        patch = screen[sub_y1:sub_y2, sub_x1:sub_x2]
+                        if patch.shape[0] >= t_h and patch.shape[1] >= t_w:
+                            res_p = cv2.matchTemplate(patch, template, cv2.TM_CCOEFF_NORMED)
+                            _, max_f, _, loc_f = cv2.minMaxLoc(res_p)
+                            if max_f >= thresh:
+                                center_x = sub_x1 + loc_f[0] + t_w // 2
+                                center_y = sub_y1 + loc_f[1] + t_h // 2
+                                return (int(center_x), int(center_y), float(max_f))
+            return None
+
+        y_offset = 0
+        y_end = s_h
+        if s_h >= 1600 and clean_name in self.TEMPLATE_VERTICAL_ROIS:
+            ymin_r, ymax_r = self.TEMPLATE_VERTICAL_ROIS[clean_name]
+            y1 = max(0, int(s_h * ymin_r))
+            y2 = min(s_h, int(s_h * ymax_r))
+            if (y2 - y1) >= t_h and s_w >= t_w:
+                y_offset = y1
+                y_end = y2
+
+        return self._match_template_in_band(
+            screen,
+            template,
+            clean_name,
+            y_offset,
+            y_end,
+            thresh,
+            scales,
+            cached_half,
+            allow_full_fallback=True,
+        )
 
     def find_all_templates(
         self,
