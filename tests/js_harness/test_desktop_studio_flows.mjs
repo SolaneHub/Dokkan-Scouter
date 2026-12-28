@@ -18,7 +18,7 @@ const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const UI_DIR = path.join(REPO_ROOT, "src", "dokkan_scouter", "assets", "ui");
 const DESKTOP_API_PY = path.join(REPO_ROOT, "src", "dokkan_scouter", "ui", "desktop_api.py");
 
-const JS_LOAD_ORDER = ["core.js", "adb.js", "automation_studio.js", "modals.js"];
+const JS_LOAD_ORDER = ["core.js", "adb.js", "automation_studio.js", "queue_studio.js", "modals.js"];
 
 /**
  * Extracts public method names defined on `class DesktopScouterApi` in desktop_api.py.
