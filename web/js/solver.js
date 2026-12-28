@@ -1,20 +1,24 @@
 /**
  * Dokkan Scouter — View 02 · Solver (#view-solver)
- * Orchestrates Python /api/solve requests (with AbortController & timeout),
+ * Orchestrates Python /api/solve requests (./solver_api.js),
  * local JS solver fallback (./solver_engine.js), and view rendering (./solver_render.js).
  */
 
 import { getSelectedMissionIds, setSelectedMissionIds, subscribeMissions } from "./missions.js";
 import {
+  createSolverApiClient,
+  extractPythonLoadout,
+  mapPythonSolveSquad,
+  mapPythonTacticalNotes,
+} from "./solver_api.js";
+import {
   POOLS,
-  SOLVE_TIMEOUT_MS,
   computeSquadMetrics,
   escapeHtml,
   extractRequiredCategory,
   formatDef,
   getEligibleCards,
   nextHipoValue,
-  normalizePythonSlot,
   solveTeam,
 } from "./solver_engine.js";
 import {
@@ -31,37 +35,36 @@ import {
  * @param {import("./store.js").ScouterStore} store
  */
 export function initSolverView(container, store) {
+  /** @type {Record<string, string>} */
+  let linkEffectsMap = {};
+  let linkEffectsRequested = false;
+
+  const ensureLinkEffects = () => {
+    if (linkEffectsRequested || typeof fetch !== "function") return;
+    linkEffectsRequested = true;
+    fetch("./data/link_skills.json")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data || typeof data !== "object") return;
+        linkEffectsMap = /** @type {Record<string, string>} */ (data);
+        for (const el of container.querySelectorAll(".rot-link-badge[data-link-name]")) {
+          const name = el.getAttribute("data-link-name") || "";
+          const desc = linkEffectsMap[name];
+          if (desc) {
+            el.setAttribute("data-effect", desc);
+            el.removeAttribute("title");
+            const tipEl = el.querySelector(".rot-link-tooltip");
+            if (tipEl) tipEl.textContent = desc;
+          }
+        }
+      })
+      .catch(() => {});
+  };
+
   /** @type {"lazy" | "bis" | "box"} */
   let activePool = "lazy";
-  /** @type {string | null} */
-  let lastPythonKey = null;
   /** @type {string} */
   let lastExcludedKey = [...store.box.excludedIds].sort((a, b) => a - b).join(",");
-  /** @type {Record<string, unknown> | null} */
-  let pythonSolveResult = null;
-  let pythonSolveSeq = 0;
-  let pythonBackendAvailable = true;
-  /** @type {AbortController | null} */
-  let activeSolveController = null;
-
-  function abortInFlightSolve() {
-    if (activeSolveController) {
-      activeSolveController.abort(
-        new DOMException("Superseded by newer solve request", "AbortError"),
-      );
-      activeSolveController = null;
-    }
-  }
-
-  subscribeMissions(() => {
-    abortInFlightSolve();
-    lastPythonKey = null;
-    manualSquad = null;
-    isComputing = false;
-    if (selectedEventId && store.route.route === "solver") {
-      render(selectedEventId);
-    }
-  });
   /** @type {string | null} */
   let selectedEventId = null;
   /** @type {string | null} */
@@ -75,59 +78,20 @@ export function initSolverView(container, store) {
   let manualSquad = null;
   /** @type {number | null} */
   let selectedUnitId = null;
-  /** @type {string | null} */
-  let solverError = null;
-  /** @type {boolean} */
-  let isComputing = false;
-  /** @type {boolean} */
-  let isWarmingUp = false;
   let ignoreCategoryConstraint = false;
 
-  const WARMUP_POLL_MS = 2_000;
-  const WARMUP_MAX_MS = 120_000;
+  const api = createSolverApiClient({
+    store,
+    onUpdate: () => render(selectedEventId),
+  });
 
-  /**
-   * Fetches `/api/health` once and returns its JSON payload or null.
-   * @param {AbortSignal} signal
-   */
-  async function fetchHealth(signal) {
-    try {
-      const res = await fetch("./api/health", { signal });
-      if (!res.ok) return null;
-      return await res.json();
-    } catch {
-      return null;
+  subscribeMissions(() => {
+    api.invalidate();
+    manualSquad = null;
+    if (selectedEventId && store.route.route === "solver") {
+      render(selectedEventId);
     }
-  }
-
-  /**
-   * Waits for the Python backend catalog warmup to finish via `/api/health` polling.
-   * @param {AbortSignal} signal
-   * @param {number} seq
-   */
-  async function waitForCatalogReady(signal, seq) {
-    const deadline = Date.now() + WARMUP_MAX_MS;
-    while (!signal.aborted && seq === pythonSolveSeq && Date.now() < deadline) {
-      const health = await fetchHealth(signal);
-      if (signal.aborted || seq !== pythonSolveSeq) return false;
-      if (!health || typeof health.catalog_ready !== "boolean") return true;
-      store.catalogReady = health.catalog_ready;
-      if (health.catalog_ready) return true;
-      if (!health.catalog_warming) return true;
-      await new Promise((resolve) => {
-        const timer = globalThis.setTimeout(resolve, WARMUP_POLL_MS);
-        signal.addEventListener(
-          "abort",
-          () => {
-            globalThis.clearTimeout(timer);
-            resolve(undefined);
-          },
-          { once: true },
-        );
-      });
-    }
-    return !signal.aborted && seq === pythonSolveSeq;
-  }
+  });
 
   /** @param {string | null} preferredId */
   function resolveEvent(preferredId) {
@@ -155,174 +119,6 @@ export function initSolverView(container, store) {
     return getSelectedMissionIds(event);
   }
 
-  /**
-   * Calls the real Python `DokkanConstraintSolver` via POST /api/solve.
-   * Uses AbortController for in-flight cancellation + explicit timeout, and
-   * falls back silently to the local JS solver when served statically without Python.
-   * @param {Record<string, unknown>} event
-   * @param {string} effectiveStageId
-   * @param {string} key
-   * @param {number} stageNum
-   */
-  async function fetchPythonSolve(event, effectiveStageId, key, stageNum) {
-    if (!pythonBackendAvailable) return;
-    abortInFlightSolve();
-    const controller = new AbortController();
-    activeSolveController = controller;
-    const seq = ++pythonSolveSeq;
-    isComputing = true;
-    solverError = null;
-    render(selectedEventId);
-
-    const activeMissionList = [...getActiveMissionIds(event)];
-    let waitedForWarmup = false;
-    /** @type {ReturnType<typeof setTimeout> | null} */
-    let fallbackTimer = null;
-
-    const createAttemptSignal = () => {
-      let timedOut = false;
-      if (fallbackTimer !== null) {
-        globalThis.clearTimeout(fallbackTimer);
-        fallbackTimer = null;
-      }
-      if (
-        typeof AbortSignal !== "undefined" &&
-        typeof AbortSignal.timeout === "function" &&
-        typeof AbortSignal.any === "function"
-      ) {
-        return {
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(SOLVE_TIMEOUT_MS)]),
-          didTimeout: () => timedOut,
-        };
-      }
-      const attemptController = new AbortController();
-      controller.signal.addEventListener(
-        "abort",
-        () => attemptController.abort(controller.signal.reason),
-        { once: true },
-      );
-      fallbackTimer = globalThis.setTimeout(() => {
-        timedOut = true;
-        attemptController.abort(new DOMException("Solver request timed out", "TimeoutError"));
-      }, SOLVE_TIMEOUT_MS);
-      return {
-        signal: attemptController.signal,
-        didTimeout: () => timedOut,
-      };
-    };
-
-    const requestBody = JSON.stringify({
-      eventId: event.id,
-      stageId: selectedDiffStageId || effectiveStageId || 0,
-      difficulty: selectedDifficulty || 5,
-      stageName: String(event.stage ?? "Stage 1"),
-      eventName: String(event.name ?? "Event"),
-      mode: activePool,
-      ownedIds: store.box.ownedIds,
-      excludedIds: store.box.excludedIds,
-      potentialMap: store.box.potentialMap,
-      missionIds: activeMissionList,
-      stageNum,
-    });
-
-    try {
-      if (store.catalogReady === false) {
-        waitedForWarmup = true;
-        isWarmingUp = true;
-        render(selectedEventId);
-        const ready = await waitForCatalogReady(controller.signal, seq);
-        if (!ready || seq !== pythonSolveSeq) return;
-        isWarmingUp = false;
-        render(selectedEventId);
-      }
-
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        const attemptHandle = createAttemptSignal();
-        try {
-          const res = await fetch("/api/solve", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal: attemptHandle.signal,
-            body: requestBody,
-          });
-          if (seq !== pythonSolveSeq) return;
-          if (res.status === 404 || res.status === 405 || res.status === 501) {
-            pythonBackendAvailable = false;
-            pythonSolveResult = null;
-            isComputing = false;
-            render(selectedEventId);
-            return;
-          }
-          if (res.status >= 500) {
-            lastPythonKey = key;
-            pythonSolveResult = null;
-            solverError = `Python solver returned HTTP ${res.status}. Click Retry Solve to try again.`;
-            return;
-          }
-          const data = await res.json();
-          if (seq !== pythonSolveSeq) return;
-          store.catalogReady = true;
-          if (data && data.ok === true && Array.isArray(data.rot1) && Array.isArray(data.rot2)) {
-            lastPythonKey = key;
-            pythonSolveResult = data;
-            solverError = null;
-          } else {
-            lastPythonKey = key;
-            pythonSolveResult = null;
-            solverError =
-              typeof data?.error === "string" && data.error.trim()
-                ? data.error.trim()
-                : "No valid team could satisfy the active stage and mission constraints.";
-          }
-          return;
-        } catch (err) {
-          if (seq !== pythonSolveSeq) return;
-          const errName = err && typeof err === "object" && "name" in err ? String(err.name) : "";
-          const isTimeout = attemptHandle.didTimeout() || errName === "TimeoutError";
-          if (isTimeout && attempt === 0 && !waitedForWarmup) {
-            const health = await fetchHealth(controller.signal);
-            if (seq !== pythonSolveSeq) return;
-            if (health && health.catalog_warming === true && health.catalog_ready === false) {
-              waitedForWarmup = true;
-              isWarmingUp = true;
-              store.catalogReady = false;
-              render(selectedEventId);
-              const ready = await waitForCatalogReady(controller.signal, seq);
-              if (!ready || seq !== pythonSolveSeq) return;
-              isWarmingUp = false;
-              render(selectedEventId);
-              continue;
-            }
-          }
-          if (isTimeout) {
-            lastPythonKey = key;
-            pythonSolveResult = null;
-            solverError = `Solver request timed out after ${Math.round(SOLVE_TIMEOUT_MS / 1000)}s. Click Retry Solve to try again.`;
-            return;
-          }
-          if (controller.signal.aborted || errName === "AbortError") {
-            return;
-          }
-          pythonBackendAvailable = false;
-          pythonSolveResult = null;
-          return;
-        }
-      }
-    } finally {
-      if (fallbackTimer !== null) {
-        globalThis.clearTimeout(fallbackTimer);
-      }
-      if (activeSolveController === controller) {
-        activeSolveController = null;
-      }
-      if (seq === pythonSolveSeq) {
-        isComputing = false;
-        isWarmingUp = false;
-        render(selectedEventId);
-      }
-    }
-  }
-
   /** @param {Record<string, unknown>} card */
   function inspectUnit(card) {
     const id = Number(card?.id);
@@ -343,10 +139,11 @@ export function initSolverView(container, store) {
       return;
     }
 
-    if (solverError && !resolveEvent(routeEventId)) {
-      container.innerHTML = `<div class="v6-card state-card"><h2 class="state-title">Solver Error</h2><p class="state-desc">${escapeHtml(solverError)}</p><button type="button" class="btn-primary" id="btn-solver-retry">Retry Solve</button></div>`;
+    if (api.error && !resolveEvent(routeEventId)) {
+      container.innerHTML = `<div class="v6-card state-card"><h2 class="state-title">Solver Error</h2><p class="state-desc">${escapeHtml(api.error)}</p><button type="button" class="btn-primary" id="btn-solver-retry">Retry Solve</button></div>`;
       container.querySelector("#btn-solver-retry")?.addEventListener("click", () => {
-        abortInFlightSolve(); lastPythonKey = null; pythonBackendAvailable = true; pythonSolveResult = null; manualSquad = null; solverError = null; isComputing = false;
+        api.resetForRetry();
+        manualSquad = null;
         render(selectedEventId ?? routeEventId);
       });
       return;
@@ -365,8 +162,8 @@ export function initSolverView(container, store) {
     }
 
     if (selectedEventId !== String(rawEvent.id)) {
-      abortInFlightSolve();
-      isComputing = false;
+      api.abort();
+      api.clearTransient();
       selectedEventId = String(rawEvent.id);
       const rawStages = Array.isArray(rawEvent.stages) ? rawEvent.stages : [];
       selectedStageId = rawStages.length > 0 ? String(rawStages[0]?.stage_id ?? "") : null;
@@ -443,12 +240,20 @@ export function initSolverView(container, store) {
     );
     const reqCat = ignoreCategoryConstraint ? null : extractRequiredCategory(event, missionIds);
     const activeStageIdx = stages.findIndex((s) => String(s?.stage_id ?? "") === effectiveStageId);
+    const effectiveSidNum = Number(effectiveStageId);
+    const stageNumFromId =
+      Number.isFinite(effectiveSidNum) && effectiveSidNum >= 10000
+        ? Math.floor((effectiveSidNum % 10000) / 10)
+        : 0;
     const stageLabelMatch = String(event.stage ?? "").match(/stage\s+(\d+)/i);
-    const stageNumFromStage = stageLabelMatch
-      ? Number(stageLabelMatch[1])
-      : activeStageIdx >= 0
-        ? activeStageIdx + 1
-        : 1;
+    const stageNumFromStage =
+      stageNumFromId > 0
+        ? stageNumFromId
+        : stageLabelMatch
+          ? Number(stageLabelMatch[1])
+          : activeStageIdx >= 0
+            ? activeStageIdx + 1
+            : 1;
 
     const excludedCount = store.box.excludedIds.length;
     const ownedCount = Math.max(0, store.cards.length - excludedCount);
@@ -515,12 +320,12 @@ export function initSolverView(container, store) {
             <div class="solver-title-row">
               <h1 class="solver-title">${escapeHtml(event.name)}</h1>
               <div class="solver-select-inline-group">
-                <select class="solver-select" id="solver-event-select" aria-label="Select event">
+                <select class="solver-select" id="solver-event-select" aria-label="Select event" title="${escapeHtml(event.name)}">
                   ${eventOptionsHtml}
                 </select>
                 ${
-                  stages.length > 1
-                    ? `<select class="solver-select" id="solver-stage-select" aria-label="Select stage">${stageOptionsHtml}</select>`
+                  stages.length > 0
+                    ? `<select class="solver-select" id="solver-stage-select" aria-label="Select stage" title="${escapeHtml(String(event.stage ?? ""))}">${stageOptionsHtml}</select>`
                     : ""
                 }
                 ${
@@ -542,11 +347,12 @@ export function initSolverView(container, store) {
       </header>
     `;
 
-    if (solverError) {
-      container.innerHTML = `<div class="solver-shell">${buildSubheaderHtml()}<div class="solver-body"><div class="v6-card state-card"><h2 class="state-title">Solver Error</h2><p class="state-desc">${escapeHtml(solverError)}</p><button type="button" class="btn-primary" id="btn-solver-retry">Retry Solve</button></div></div></div>`;
+    if (api.error) {
+      container.innerHTML = `<div class="solver-shell">${buildSubheaderHtml()}<div class="solver-body"><div class="v6-card state-card"><h2 class="state-title">Solver Error</h2><p class="state-desc">${escapeHtml(api.error)}</p><button type="button" class="btn-primary" id="btn-solver-retry">Retry Solve</button></div></div></div>`;
       bindControls(event, []);
       container.querySelector("#btn-solver-retry")?.addEventListener("click", () => {
-        abortInFlightSolve(); lastPythonKey = null; pythonBackendAvailable = true; pythonSolveResult = null; manualSquad = null; solverError = null; isComputing = false;
+        api.resetForRetry();
+        manualSquad = null;
         render(selectedEventId ?? routeEventId);
       });
       return;
@@ -556,50 +362,32 @@ export function initSolverView(container, store) {
     if (currentExcludedKey !== lastExcludedKey) {
       lastExcludedKey = currentExcludedKey;
       manualSquad = null;
-      lastPythonKey = null;
+      api.lastKey = null;
     }
 
     const missionKey = [...missionNumSet].sort().join(",");
     const solveKey = `${selectedEventId}:${effectiveStageId}:${selectedDiffStageId ?? ""}:${activePool}:${store.box.ownedIds.length}:${currentExcludedKey}:${missionKey}`;
-    if (pythonBackendAvailable && lastPythonKey !== solveKey && !manualSquad) {
-      lastPythonKey = solveKey;
-      pythonSolveResult = null;
-      void fetchPythonSolve(event, effectiveStageId, solveKey, stageNumFromStage);
+    if (api.available && api.lastKey !== solveKey && !manualSquad) {
+      void api.solve({
+        event,
+        stageId: selectedDiffStageId || effectiveStageId || 0,
+        difficulty: selectedDifficulty || 5,
+        mode: activePool,
+        missionIds: [...getActiveMissionIds(event)],
+        stageNum: stageNumFromStage,
+        key: solveKey,
+      });
       return;
     }
 
-    if (isComputing) {
-      container.innerHTML = `<div class="solver-shell">${buildSubheaderHtml()}<div class="solver-body">${renderSolverLoaderHtml({ isWarmingUp })}</div></div>`;
+    if (api.isComputing) {
+      container.innerHTML = `<div class="solver-shell">${buildSubheaderHtml()}<div class="solver-body">${renderSolverLoaderHtml({ isWarmingUp: api.isWarmingUp })}</div></div>`;
       bindControls(event, []);
       return;
     }
 
     /** @type {{ squad: Array<Record<string, unknown>> } | null} */
-    let solved = null;
-    if (pythonSolveResult && pythonSolveResult.ok === true && !manualSquad) {
-      const pyRot1 = Array.isArray(pythonSolveResult.rot1)
-        ? pythonSolveResult.rot1.map((s) => normalizePythonSlot(s, store))
-        : [];
-      const pyRot2 = Array.isArray(pythonSolveResult.rot2)
-        ? pythonSolveResult.rot2.map((s) => normalizePythonSlot(s, store))
-        : [];
-      const pyFloaters = Array.isArray(pythonSolveResult.floaters)
-        ? pythonSolveResult.floaters.map((s) => normalizePythonSlot(s, store))
-        : [];
-      if (pyRot1.length >= 2 && pyRot2.length >= 2 && pyFloaters.length >= 3) {
-        solved = {
-          squad: [
-            pyRot1[0],
-            pyRot1[1],
-            pyRot2[0],
-            pyRot2[1],
-            pyFloaters[0],
-            pyFloaters[1],
-            pyFloaters[2],
-          ],
-        };
-      }
-    }
+    let solved = !manualSquad ? mapPythonSolveSquad(api.result, store) : null;
     if (!solved) {
       const eligible = getEligibleCards(
         event,
@@ -667,26 +455,8 @@ export function initSolverView(container, store) {
       phases[0] ?? null,
     );
     const gimmicks = Array.isArray(event.gimmicks) ? event.gimmicks.map(String) : [];
-    const pyNotes = Array.isArray(pythonSolveResult?.tactical_notes)
-      ? pythonSolveResult.tactical_notes.slice(0, 6).map((n) => ({
-          tone:
-            n?.severity === "critical" || n?.severity === "bad"
-              ? "is-error"
-              : n?.severity === "warn" || n?.severity === "warning"
-                ? "is-warn"
-                : "is-ok",
-          title: String(n?.title ?? n?.category ?? "Tactical Note"),
-          detail: String(n?.detail ?? ""),
-        }))
-      : null;
-
-    const pyLoadout =
-      pythonSolveResult &&
-      pythonSolveResult.loadout &&
-      typeof pythonSolveResult.loadout === "object"
-        ? /** @type {Record<string, unknown>} */ (pythonSolveResult.loadout)
-        : null;
-    const railLoadoutHtml = renderRailLoadoutHtml(pyLoadout);
+    const pyNotes = mapPythonTacticalNotes(api.result);
+    const railLoadoutHtml = renderRailLoadoutHtml(extractPythonLoadout(api.result));
 
     const tacticalRules =
       pyNotes && pyNotes.length > 0
@@ -714,18 +484,27 @@ export function initSolverView(container, store) {
             },
           ];
 
-    const r1LinksCount = Array.isArray(pythonSolveResult?.rot1_shared_links)
-      ? pythonSolveResult.rot1_shared_links.length
-      : metrics.r1Links;
-    const r2LinksCount = Array.isArray(pythonSolveResult?.rot2_shared_links)
-      ? pythonSolveResult.rot2_shared_links.length
-      : metrics.r2Links;
-    const r1KiCount = Array.isArray(pythonSolveResult?.rot1_shared_ki_links)
-      ? Math.max(1, pythonSolveResult.rot1_shared_ki_links.length * 2)
-      : Math.min(4, Math.max(1, Math.floor(r1LinksCount / 2)));
-    const r2KiCount = Array.isArray(pythonSolveResult?.rot2_shared_ki_links)
-      ? Math.max(1, pythonSolveResult.rot2_shared_ki_links.length * 2)
-      : Math.min(4, Math.max(1, Math.floor(r2LinksCount / 2)));
+    const getSharedLinks = (apiList, a, b) => {
+      if (Array.isArray(apiList)) return apiList.filter(Boolean);
+      const aLinks = Array.isArray(a?.links) ? a.links : [];
+      const bSet = new Set(Array.isArray(b?.links) ? b.links : []);
+      return aLinks.filter((l) => bSet.has(l));
+    };
+    ensureLinkEffects();
+    const renderLinkBadges = (links) => {
+      if (!links.length) return `<span class="rot-links-empty">No active links</span>`;
+      return links
+        .map((name) => {
+          const desc = linkEffectsMap[name] || "";
+          const effectAttr = desc ? ` data-effect="${escapeHtml(desc)}"` : "";
+          const safeName = escapeHtml(name);
+          const safeDesc = escapeHtml(desc);
+          return `<span class="rot-link-badge" tabindex="0" data-link-name="${safeName}"${effectAttr} aria-label="${safeName}${desc ? `: ${safeDesc}` : ""}"><img class="rot-link-badge-bg" src="https://www.dokkandb.com/assets/images/lv10.png" alt="" aria-hidden="true" decoding="async" referrerpolicy="no-referrer" /><span class="rot-link-level" aria-hidden="true"><span class="rot-link-level-cap">Lv</span><span class="rot-link-level-val">10</span></span><span class="rot-link-badge-label">${safeName}</span><span class="rot-link-tooltip" role="tooltip">${safeDesc}</span></span>`;
+        })
+        .join("");
+    };
+    const r1SharedLinks = getSharedLinks(api.result?.rot1_shared_links, r1s1, r1s2);
+    const r2SharedLinks = getSharedLinks(api.result?.rot2_shared_links, r2s1, r2s2);
 
     container.innerHTML = `
       <div class="solver-shell">
@@ -737,9 +516,9 @@ export function initSolverView(container, store) {
 
             <div class="solver-area-rotations">
               <section class="v6-card rotation-card" aria-label="Rotation 1">
-                <div class="card-header">
-                  <h2 class="card-title">ROTATION 1 · CORE GUARD</h2>
-                  <span class="rot-links-meta">${r1LinksCount} / 7 links · +${r1KiCount} Ki</span>
+                <div class="card-header rot-card-header">
+                  <h2 class="card-title">ROTATION 1</h2>
+                  <div class="rot-links-badges">${renderLinkBadges(r1SharedLinks)}</div>
                 </div>
                 <div class="rotation-pair">
                   ${renderUnitTile(r1s1, "SLOT 1", false, 0, store, selectedUnitId)}
@@ -748,9 +527,9 @@ export function initSolverView(container, store) {
               </section>
 
               <section class="v6-card rotation-card" aria-label="Rotation 2">
-                <div class="card-header">
-                  <h2 class="card-title">ROTATION 2 · NUKE &amp; TANK</h2>
-                  <span class="rot-links-meta">${r2LinksCount} / 7 links · +${r2KiCount} Ki</span>
+                <div class="card-header rot-card-header">
+                  <h2 class="card-title">ROTATION 2</h2>
+                  <div class="rot-links-badges">${renderLinkBadges(r2SharedLinks)}</div>
                 </div>
                 <div class="rotation-pair">
                   ${renderUnitTile(r2s1, "SLOT 1", false, 2, store, selectedUnitId)}
@@ -836,10 +615,48 @@ export function initSolverView(container, store) {
       });
     }
 
-    // Open card on DokkanDB (rotation tiles, floater tiles)
+    // Discreet ↗ button opens card on DokkanDB without toggling ownership
+    for (const extBtn of container.querySelectorAll("[data-open-dokkandb]")) {
+      const openExt = (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        const id = Number(extBtn.getAttribute("data-open-dokkandb"));
+        const card = store.getCardById(id);
+        if (card) inspectUnit(card);
+      };
+      extBtn.addEventListener("click", openExt);
+      extBtn.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") openExt(e);
+      });
+    }
+
+    // Clicking own card directly toggles Owned <-> Excluded & re-solves (same UX as Box)
+    for (const ownBtn of container.querySelectorAll("[data-toggle-own]")) {
+      ownBtn.addEventListener("click", (e) => {
+        if (
+          e.target instanceof HTMLElement &&
+          e.target.closest("[data-cycle-hipo], [data-open-dokkandb]")
+        ) {
+          return;
+        }
+        const id = Number(ownBtn.getAttribute("data-toggle-own"));
+        const excluded = new Set(store.box.excludedIds.map(Number));
+        if (excluded.has(id)) excluded.delete(id);
+        else excluded.add(id);
+        manualSquad = null;
+        store.setBox({ ...store.box, excludedIds: [...excluded] });
+      });
+    }
+
+    // Friend Leader card opens DokkanDB directly
     for (const btn of container.querySelectorAll("[data-inspect-id]")) {
       btn.addEventListener("click", (e) => {
-        if (e.target instanceof HTMLElement && e.target.closest("[data-cycle-hipo]")) return;
+        if (
+          e.target instanceof HTMLElement &&
+          e.target.closest("[data-cycle-hipo], [data-open-dokkandb]")
+        ) {
+          return;
+        }
         const id = Number(btn.getAttribute("data-inspect-id"));
         const card = store.getCardById(id);
         if (card) {
@@ -857,9 +674,7 @@ export function initSolverView(container, store) {
     const evSelect = container.querySelector("#solver-event-select");
     evSelect?.addEventListener("change", () => {
       if (evSelect instanceof HTMLSelectElement) {
-        abortInFlightSolve();
-        isComputing = false;
-        solverError = null;
+        api.clearTransient();
         selectedEventId = evSelect.value;
         selectedStageId = null;
         selectedDiffStageId = null;
@@ -874,9 +689,7 @@ export function initSolverView(container, store) {
     const stageSelect = container.querySelector("#solver-stage-select");
     stageSelect?.addEventListener("change", () => {
       if (stageSelect instanceof HTMLSelectElement) {
-        abortInFlightSolve();
-        isComputing = false;
-        solverError = null;
+        api.clearTransient();
         selectedStageId = stageSelect.value;
         selectedDiffStageId = null;
         activeBundleId = null;
@@ -890,9 +703,7 @@ export function initSolverView(container, store) {
     const diffSelect = container.querySelector("#solver-diff-select");
     diffSelect?.addEventListener("change", () => {
       if (diffSelect instanceof HTMLSelectElement) {
-        abortInFlightSolve();
-        isComputing = false;
-        solverError = null;
+        api.clearTransient();
         selectedDiffStageId = diffSelect.value;
         const opt = diffSelect.selectedOptions[0];
         selectedDifficulty = Number(opt?.dataset?.diff ?? 5) || 5;
@@ -909,9 +720,7 @@ export function initSolverView(container, store) {
       tab.addEventListener("click", () => {
         const pool = tab.getAttribute("data-pool-tab");
         if (pool === "lazy" || pool === "bis" || pool === "box") {
-          abortInFlightSolve();
-          isComputing = false;
-          solverError = null;
+          api.clearTransient();
           activePool = pool;
           manualSquad = null;
           render(selectedEventId);
@@ -920,7 +729,7 @@ export function initSolverView(container, store) {
     }
 
     container.querySelector("#btn-boss-playbook")?.addEventListener("click", () => {
-      openBossPlaybookModal(event, pythonSolveResult);
+      openBossPlaybookModal(event, api.result);
     });
 
     container.querySelector("#btn-share-url")?.addEventListener("click", () => {
@@ -929,11 +738,16 @@ export function initSolverView(container, store) {
 
     container.querySelector("#btn-change-missions")?.addEventListener("click", () => {
       const rawStages = Array.isArray(event.stages) ? event.stages : [];
-      const stIdx = rawStages.findIndex(
-        (s) => String(s?.stage_id ?? "") === String(event.active_stage_id ?? selectedStageId ?? ""),
-      );
+      const activeSidStr = String(event.active_stage_id ?? selectedStageId ?? "");
+      const activeSidNum = Number(activeSidStr);
+      const sidStageNum =
+        Number.isFinite(activeSidNum) && activeSidNum >= 10000
+          ? Math.floor((activeSidNum % 10000) / 10)
+          : 0;
+      const stIdx = rawStages.findIndex((s) => String(s?.stage_id ?? "") === activeSidStr);
       const stMatch = String(event.stage ?? "").match(/stage\s+(\d+)/i);
-      const stageNum = stMatch ? Number(stMatch[1]) : stIdx >= 0 ? stIdx + 1 : 0;
+      const stageNum =
+        sidStageNum > 0 ? sidStageNum : stMatch ? Number(stMatch[1]) : stIdx >= 0 ? stIdx + 1 : 0;
       const ev = new CustomEvent("scouter:modal", {
         cancelable: true,
         detail: {

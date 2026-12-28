@@ -607,8 +607,49 @@
 }
 
 /* Modal 04: Stage Missions & Bundles — 1:1 Figma 15:2 */
+.v6-modal[open]:has(.v6-missions-modal) {
+  max-inline-size: min(680px, calc(100dvw - 32px));
+  border-radius: var(--radius-xl, 20px);
+  background-color: var(--bg-elevated, #13161b);
+  border: 1px solid var(--border-subtle, #22262f);
+  box-shadow: 0 24px 64px -16px rgba(0, 0, 0, 0.55), inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+}
+
 .v6-missions-modal {
+  padding: 24px;
   gap: 18px;
+}
+
+.v6-missions-modal .v6-modal-title {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.5px;
+  line-height: 1.25;
+}
+
+.v6-missions-modal .v6-modal-close {
+  inline-size: 32px;
+  block-size: 32px;
+  border-radius: var(--radius-sm, 6px);
+  background-color: var(--bg-hover, #191d24);
+  border: 1px solid var(--border-subtle, #22262f);
+}
+
+.v6-missions-modal .v6-unit-footer {
+  padding: 0;
+  border-block-start: 0;
+  background-color: transparent;
+  margin-block-start: 0;
+}
+
+.v6-missions-modal .v6-btn-partners {
+  block-size: 36px;
+  padding: 9px 16px;
+  border-radius: var(--radius-md, 10px);
+  background-color: var(--accent-orange, #f97316);
+  color: var(--text-on-accent, #08090a);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .v6-missions-sub {
@@ -817,6 +858,7 @@
   font-size: 12px;
   font-weight: 400;
   color: var(--text-secondary);
+  text-align: start;
   cursor: pointer;
   transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
 }
@@ -864,7 +906,7 @@
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  max-block-size: 280px;
+  max-block-size: min(380px, 52dvh);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -930,10 +972,10 @@
 .v6-mission-title {
   font-size: 13px;
   font-weight: 400;
+  line-height: 1.35;
   color: var(--text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .v6-mission-row.is-checked .v6-mission-title {
@@ -1580,24 +1622,6 @@
 /* =====================================================================
    Responsive Breakpoints
    ===================================================================== */
-
-/* LG <= 1279px */
-@media (max-width: 1279px) {
-  .box-layout {
-    grid-template-columns: minmax(0, 1fr) 290px;
-  }
-}
-
-/* MD <= 900px: Link Inspector stacks cleanly below grid */
-@media (max-width: 900px) {
-  .box-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .link-inspector {
-    position: static;
-  }
-}
 
 /* SM <= 639px */
 @media (max-width: 639px) {

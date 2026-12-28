@@ -75,6 +75,7 @@ export function initBoxView(container, store) {
   let stateFilter = "all";
   let rarityFilter = "";
   let elementFilter = "";
+  let hipoFilter = "";
   let categoryFilter = "";
   let visibleLimit = BATCH_SIZE;
   /** @type {number | null} */
@@ -87,12 +88,12 @@ export function initBoxView(container, store) {
 
   /** @param {number} unitId */
   function selectUnit(unitId) {
-    selectedId = unitId;
-    openCardOnDokkanDb(unitId);
+    toggleOwnedExcluded(unitId);
   }
 
   /** @param {number} unitId */
   function cycleUnitHipo(unitId) {
+    if (store.box.excludedIds.map(Number).includes(unitId)) return;
     const current = Number(store.box.potentialMap?.[String(unitId)] ?? 55);
     const next = nextHipoValue(current);
     store.setBox({
@@ -129,6 +130,28 @@ export function initBoxView(container, store) {
     store.setBox({
       ...store.box,
       excludedIds: [...excluded],
+    });
+  }
+
+  /**
+   * Bulk-updates Hidden Potential percentage for all currently multi-selected owned cards.
+   * @param {number} pct
+   */
+  function applyBulkHipo(pct) {
+    if (multiSelectedIds.size === 0) return;
+    const excluded = new Set(store.box.excludedIds.map(Number));
+    const nextPotential = { ...store.box.potentialMap };
+    let changed = false;
+    for (const id of multiSelectedIds) {
+      if (excluded.has(id)) continue;
+      nextPotential[String(id)] = pct;
+      changed = true;
+    }
+    if (!changed) return;
+    multiSelectedIds.clear();
+    store.setBox({
+      ...store.box,
+      potentialMap: nextPotential,
     });
   }
 
@@ -194,6 +217,10 @@ export function initBoxView(container, store) {
       if (stateFilter === "excluded" && !excludedSet.has(id)) continue;
       if (rarityFilter && rarity !== rarityFilter) continue;
       if (elementFilter && el !== elementFilter) continue;
+      if (hipoFilter) {
+        const potPct = Number(store.box.potentialMap?.[String(id)] ?? 55);
+        if (String(potPct) !== hipoFilter) continue;
+      }
       if (categoryFilter) {
         const cats = store.cardCategoriesMap.get(id);
         if (!cats || !cats.has(categoryFilter)) continue;
@@ -230,19 +257,22 @@ export function initBoxView(container, store) {
           : "";
     const imgSrc = toCachedAssetUrl(rawImgSrc);
     const frameUrls = getOfficialFrameUrls(el, cardClass, rarity);
-    const statusDot = isExcluded
-      ? `<span class="char-tile-status-dot is-excluded" title="Excluded"></span>`
-      : "";
     const isVariant = Boolean(card.is_art_variant);
-    const baseCardId = Number(card.base_card_id ?? 0);
+    const isSeza = Boolean(card.is_seza);
+    const isEza = !isSeza && Boolean(card.is_eza);
     const variantIds = Array.isArray(card.variant_card_ids)
       ? card.variant_card_ids.map(Number).filter((n) => n > 0)
       : [];
     const hasAltVariants = !isVariant && variantIds.length > 0;
-    const variantBadge = isVariant
-      ? `<span class="char-tile-variant-badge ${multiSelectMode ? "is-shifted" : ""}" title="Alternative Art Variant${baseCardId > 0 ? ` of #${baseCardId}` : ""}">ALT</span>`
-      : hasAltVariants
-        ? `<span class="char-tile-variant-badge is-base ${multiSelectMode ? "is-shifted" : ""}" title="Base card · Alt Art Variant ${variantIds.map((v) => `#${v}`).join(", ")}">BASE</span>`
+    const sezaEffect = isSeza
+      ? `<span class="char-tile-seza-frame" aria-hidden="true"></span><span class="char-tile-seza-effect" aria-hidden="true"></span>`
+      : "";
+    const lrLightning =
+      rarity === "LR" ? `<span class="char-tile-lr-lightning" aria-hidden="true"></span>` : "";
+    const sezaBadgeImg = isSeza
+      ? `<img class="char-tile-seza-badge" src="https://www.dokkandb.com/assets/images/seza-badge-ai-soft-global-small-v1-150.png" alt="SEZA" width="60" height="39" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
+      : isEza
+        ? `<img class="char-tile-seza-badge" src="https://www.dokkandb.com/assets/images/eza-badge-ai-soft-global-small-v1-150.png" alt="EZA" width="60" height="39" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
         : "";
     const multiCheck = multiSelectMode
       ? `<span class="char-tile-check ${isMultiSelected ? "is-checked" : ""}" aria-hidden="true">${isMultiSelected ? "✓" : ""}</span>`
@@ -250,14 +280,14 @@ export function initBoxView(container, store) {
 
     return `
       <article
-        class="char-tile ${!multiSelectMode && isSelected ? "is-selected" : ""} ${isMultiSelected ? "is-multi-selected" : ""} ${isExcluded ? "is-excluded" : ""}"
+        class="char-tile ${!multiSelectMode && isSelected ? "is-selected" : ""} ${isMultiSelected ? "is-multi-selected" : ""} ${isExcluded ? "is-excluded" : ""} ${isSeza ? "is-seza" : ""}"
         data-el="${escapeHtml(el)}"
         data-tile-id="${id}"
         role="listitem"
         tabindex="0"
         aria-selected="${multiSelectMode ? (isMultiSelected ? "true" : "false") : isSelected ? "true" : "false"}"
-        aria-label="${escapeHtml(card.name)} ${escapeHtml(el)} ${escapeHtml(rarity)} ${potPct}%${isVariant ? " Alternative Art Variant" : hasAltVariants ? " Base Card with Alt Art Variant" : ""}"
-        title="${escapeHtml(card.name)}${isVariant ? " (Alt Art Variant)" : hasAltVariants ? " (Base Card)" : ""} — Open on DokkanDB"
+        aria-label="${escapeHtml(card.name)} ${escapeHtml(el)} ${escapeHtml(rarity)}${isSeza ? " SEZA" : ""} ${potPct}%${isVariant ? " Alternative Art Variant" : hasAltVariants ? " Base Card with Alt Art Variant" : ""}"
+        title="${escapeHtml(card.name)}${isSeza ? " (Super EZA)" : ""} — Click to ${isExcluded ? "mark Owned" : "mark Excluded"}"
       >
         <div class="char-tile-icon" aria-hidden="true">
           <span class="char-tile-fallback">
@@ -269,6 +299,8 @@ export function initBoxView(container, store) {
               ? `<img class="char-tile-bg" src="${escapeHtml(frameUrls.bgUrl)}" alt="" width="126" height="126" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
               : ""
           }
+          ${sezaEffect}
+          ${lrLightning}
           ${
             imgSrc
               ? `<img class="char-tile-art" src="${escapeHtml(imgSrc)}" alt="" width="158" height="158" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
@@ -280,18 +312,28 @@ export function initBoxView(container, store) {
                  <img class="char-tile-type" src="${escapeHtml(frameUrls.typeUrl)}" alt="" width="54" height="54" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
               : ""
           }
+          ${sezaBadgeImg}
         </div>
         ${multiCheck}
-        ${variantBadge}
-        ${statusDot}
+        <button
+          type="button"
+          class="char-tile-ext-btn"
+          data-open-dokkandb="${id}"
+          title="Open ${escapeHtml(card.name)} details"
+          aria-label="Open ${escapeHtml(card.name)} details"
+        >↗</button>
         <button
           type="button"
           class="char-tile-hipo-btn ${potPct >= 100 ? "is-rainbow" : ""}"
           data-cycle-hipo="${id}"
-          title="Click to cycle Hidden Potential (${potPct}%)"
-          aria-label="Cycle ${escapeHtml(card.name)} Hidden Potential from ${potPct}%"
+          data-hipo="${potPct}"
+          ${isExcluded ? "disabled" : ""}
+          title="${isExcluded ? "Hidden Potential disabled (card not owned)" : `Click to cycle Hidden Potential (${potPct}%)`}"
+          aria-label="${isExcluded ? `${escapeHtml(card.name)} Hidden Potential disabled (not owned)` : `Cycle ${escapeHtml(card.name)} Hidden Potential from ${potPct}%`}"
         >
-          ${potPct}%${potPct >= 100 ? "★" : ""}
+          <img class="char-tile-hipo-star char-tile-hipo-star-base" src="https://www.dokkandb.com/assets/images/rainbow-star.png" alt="" aria-hidden="true" width="50" height="61" decoding="async" referrerpolicy="no-referrer" />
+          <img class="char-tile-hipo-star char-tile-hipo-star-fill" src="https://www.dokkandb.com/assets/images/rainbow-star.png" alt="${potPct >= 100 ? "100% Rainbow" : `${potPct}% Hidden Potential`}" width="50" height="61" decoding="async" referrerpolicy="no-referrer" />
+          ${potPct < 100 ? `<span class="char-tile-hipo-pct">${potPct}%</span>` : ""}
         </button>
         <div class="char-tile-caption">
           <span class="char-tile-name">${escapeHtml(card.name)}</span>
@@ -331,8 +373,16 @@ export function initBoxView(container, store) {
 
     for (const btn of root.querySelectorAll("[data-cycle-hipo]")) {
       btn.addEventListener("click", (e) => {
+        if (btn.hasAttribute("disabled")) return;
         e.stopPropagation();
         cycleUnitHipo(Number(btn.getAttribute("data-cycle-hipo")));
+      });
+    }
+
+    for (const btn of root.querySelectorAll("[data-open-dokkandb]")) {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openCardOnDokkanDb(Number(btn.getAttribute("data-open-dokkandb")));
       });
     }
 
@@ -357,10 +407,6 @@ export function initBoxView(container, store) {
 
     const excludedSet = new Set(store.box.excludedIds.map(Number));
     const filtered = getFilteredCards(excludedSet);
-    if (selectedId === null) {
-      const initialCard = filtered[0] ?? store.cards[0] ?? null;
-      if (initialCard) selectedId = Number(initialCard.id);
-    }
     const visibleCards = filtered.slice(0, visibleLimit);
     const remaining = Math.max(0, filtered.length - visibleCards.length);
 
@@ -396,15 +442,48 @@ export function initBoxView(container, store) {
         ? document.activeElement.selectionStart
         : null;
 
+    let ownedSelectedCount = 0;
+    if (multiSelectMode) {
+      for (const id of multiSelectedIds) {
+        if (!excludedSet.has(id)) ownedSelectedCount += 1;
+      }
+    }
+    const hipoBtnsHtml = HIPO_OPTIONS.map(
+      (pct) => `
+        <button
+          type="button"
+          class="box-bulk-hipo-btn ${pct >= 100 ? "is-rainbow" : ""}"
+          data-bulk-hipo="${pct}"
+          ${ownedSelectedCount === 0 ? "disabled" : ""}
+          title="${ownedSelectedCount === 0 ? "Select owned cards to set Hidden Potential" : `Set ${ownedSelectedCount} owned card${ownedSelectedCount === 1 ? "" : "s"} to ${pct}%`}"
+        >${pct}%${pct >= 100 ? "★" : ""}</button>
+      `,
+    ).join("");
+
+    const hasActiveFilters = Boolean(
+      query.trim() || stateFilter !== "all" || rarityFilter || elementFilter || hipoFilter || categoryFilter,
+    );
+    const resetBtnHtml = hasActiveFilters
+      ? `<button type="button" class="filter-pill box-reset-btn" id="btn-box-reset-filters" title="Reset all filters and search">Reset</button>`
+      : "";
+
     const bulkBarHtml = multiSelectMode
       ? `
-        <section class="box-bulk-bar" aria-label="Bulk ownership actions">
-          <span class="box-bulk-count">${multiSelectedIds.size} selected</span>
-          <div class="box-bulk-actions">
+        <section class="box-bulk-bar" aria-label="Bulk selection actions">
+          <div class="box-bulk-group box-bulk-group-meta">
+            <span class="box-bulk-count">${multiSelectedIds.size} selected</span>
             <button type="button" class="filter-pill" id="btn-bulk-select-visible">Select shown (${visibleCards.length})</button>
             <button type="button" class="filter-pill" id="btn-bulk-clear" ${multiSelectedIds.size === 0 ? "disabled" : ""}>Clear</button>
+          </div>
+          <div class="box-bulk-divider" aria-hidden="true"></div>
+          <div class="box-bulk-group" role="group" aria-label="Bulk ownership actions">
             <button type="button" class="char-state-btn is-owned" id="btn-bulk-mark-owned" ${multiSelectedIds.size === 0 ? "disabled" : ""}>Mark Owned</button>
             <button type="button" class="char-state-btn is-excluded" id="btn-bulk-mark-excluded" ${multiSelectedIds.size === 0 ? "disabled" : ""}>Mark Excluded</button>
+          </div>
+          <div class="box-bulk-divider" aria-hidden="true"></div>
+          <div class="box-bulk-group box-bulk-hipo-group" role="group" aria-label="Bulk Hidden Potential">
+            <span class="box-bulk-label">HiPo</span>
+            ${hipoBtnsHtml}
           </div>
         </section>
       `
@@ -492,12 +571,25 @@ export function initBoxView(container, store) {
           </label>
 
           <label class="box-category-field">
+            <span class="sr-only">Filter by Hidden Potential</span>
+            <select class="box-category-select" id="box-hipo-select" aria-label="Filter by Hidden Potential">
+              <option value="">All HiPo</option>
+              ${HIPO_OPTIONS.map(
+                (pct) =>
+                  `<option value="${pct}" ${hipoFilter === String(pct) ? "selected" : ""}>${pct}%${pct >= 100 ? " ★" : ""}</option>`,
+              ).join("")}
+            </select>
+          </label>
+
+          <label class="box-category-field">
             <span class="sr-only">Filter by category</span>
             <select class="box-category-select" id="box-category-select" aria-label="Filter by category">
               <option value="">All Categories (${store.allCategories.length})</option>
               ${categoryOptionsHtml}
             </select>
           </label>
+
+          ${resetBtnHtml}
         </section>
 
         ${bulkBarHtml}
@@ -537,6 +629,12 @@ export function initBoxView(container, store) {
     container.querySelector("#btn-bulk-mark-excluded")?.addEventListener("click", () => {
       applyBulkOwnership(true);
     });
+    for (const btn of container.querySelectorAll("[data-bulk-hipo]")) {
+      btn.addEventListener("click", () => {
+        if (btn.hasAttribute("disabled")) return;
+        applyBulkHipo(Number(btn.getAttribute("data-bulk-hipo")));
+      });
+    }
     container.querySelector("#btn-export-box")?.addEventListener("click", () => {
       store.downloadBoxJson("box.json");
     });
@@ -583,12 +681,30 @@ export function initBoxView(container, store) {
         resetBatchAndRender();
       }
     });
+    const hipoSelect = container.querySelector("#box-hipo-select");
+    hipoSelect?.addEventListener("change", () => {
+      hipoFilter = String(/** @type {{ value?: string }} */ (hipoSelect).value ?? "");
+      resetBatchAndRender();
+    });
     const categorySelect = container.querySelector("#box-category-select");
     categorySelect?.addEventListener("change", () => {
       if (categorySelect instanceof HTMLSelectElement) {
         categoryFilter = categorySelect.value;
         resetBatchAndRender();
       }
+    });
+    container.querySelector("#btn-box-reset-filters")?.addEventListener("click", () => {
+      if (searchTimer !== null) {
+        globalThis.clearTimeout(searchTimer);
+        searchTimer = null;
+      }
+      query = "";
+      stateFilter = "all";
+      rarityFilter = "";
+      elementFilter = "";
+      hipoFilter = "";
+      categoryFilter = "";
+      resetBatchAndRender();
     });
 
     // Bind Load more button (appends next batch incrementally without re-creating existing DOM nodes)

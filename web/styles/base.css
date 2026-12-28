@@ -173,12 +173,14 @@ button {
   justify-content: space-between;
   gap: 12px;
   min-inline-size: 196px;
-  padding: 6px 10px;
+  block-size: 36px;
+  padding: 0 10px;
   background-color: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   color: var(--text-muted);
   font-size: 13px;
+  line-height: 1;
   white-space: nowrap;
   transition: border-color 140ms ease, color 140ms ease;
 }
@@ -222,14 +224,17 @@ button {
 .box-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  padding: 8px 14px;
+  block-size: 36px;
+  padding: 0 12px;
   background-color: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   color: var(--text-primary);
   font-weight: 600;
   font-size: 13px;
+  line-height: 1;
   white-space: nowrap;
   transition: background-color 140ms ease, border-color 140ms ease;
 }
@@ -246,10 +251,16 @@ button {
   justify-content: center;
   inline-size: 36px;
   block-size: 36px;
+  padding: 0;
+  flex-shrink: 0;
   border-radius: var(--radius-sm);
   background-color: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
+}
+
+.menu-button svg {
+  display: block;
 }
 
 .mobile-menu[popover] {
@@ -318,6 +329,8 @@ button {
   inset-block-end: 0;
   z-index: 40;
   block-size: var(--bottom-bar-height);
+  padding: 5px 8px;
+  gap: 4px;
   background-color: var(--bg-surface);
   border-block-start: 1px solid var(--border-subtle);
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -328,15 +341,33 @@ button {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 3px;
+  border-radius: 10px;
   font-size: 11px;
   font-weight: 500;
-  color: var(--text-secondary);
+  color: var(--text-muted);
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.bottom-tab-icon {
+  display: block;
+  flex-shrink: 0;
+}
+
+.bottom-tab-link .tab-tint {
+  fill: transparent;
 }
 
 .bottom-tab-link[aria-current="page"],
 .bottom-tab-link.is-active {
   color: var(--accent-orange);
+  font-weight: 600;
+  background-color: rgba(249, 115, 22, 0.12);
+}
+
+.bottom-tab-link[aria-current="page"] .tab-tint,
+.bottom-tab-link.is-active .tab-tint {
+  fill: rgba(249, 115, 22, 0.2);
 }
 
 /* Element Badge Helpers */
@@ -439,22 +470,35 @@ button {
     gap: 8px;
   }
 
+  .brand-name {
+    font-size: 14px;
+  }
+
+  .brand-version {
+    display: none;
+  }
+
   .header-actions {
     gap: 6px;
   }
 
   .search-trigger {
     min-inline-size: 0;
-    padding: 6px 8px;
+    inline-size: 36px;
+    block-size: 36px;
+    padding: 0;
+    justify-content: center;
     font-size: 12px;
   }
 
-  .search-trigger .search-kbd {
+  .search-trigger .search-kbd,
+  .search-trigger > span > span {
     display: none;
   }
 
   .box-pill {
-    padding: 6px 10px;
+    block-size: 36px;
+    padding: 0 11px;
     font-size: 12px;
   }
 
@@ -464,6 +508,24 @@ button {
 
   .shell-card {
     padding: 16px;
+  }
+}
+
+@media (max-width: 375px) {
+  .brand-name {
+    font-size: 12.5px;
+  }
+
+  .box-pill {
+    block-size: 34px;
+    padding: 0 9px;
+    font-size: 11.5px;
+  }
+
+  .search-trigger,
+  .menu-button {
+    inline-size: 34px;
+    block-size: 34px;
   }
 }
 

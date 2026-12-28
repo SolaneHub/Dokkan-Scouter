@@ -200,6 +200,35 @@ describe("web/js end-to-end in-memory flows", () => {
       assert.equal(store.box.excludedIds.includes(idA), false);
       assert.equal(store.box.excludedIds.includes(idB), false);
 
+      // Bulk-set HiPo to 100% for multiple owned cards
+      boxContainer.querySelector(`[data-tile-id="${idA}"]`)?.click();
+      boxContainer.querySelector(`[data-tile-id="${idB}"]`)?.click();
+      const hipo100Btn = boxContainer.querySelector('[data-bulk-hipo="100"]');
+      assert.ok(hipo100Btn);
+      hipo100Btn.click();
+      assert.equal(store.box.potentialMap?.[String(idA)], 100);
+      assert.equal(store.box.potentialMap?.[String(idB)], 100);
+
+      // Filter by HiPo = 100%
+      const hipoSelect = boxContainer.querySelector("#box-hipo-select");
+      assert.ok(hipoSelect);
+      hipoSelect.value = "100";
+      hipoSelect.dispatchEvent({ type: "change" });
+      const filtered100Ids = boxContainer
+        .querySelectorAll("[data-tile-id]")
+        .map((el) => Number(el.getAttribute("data-tile-id")));
+      assert.ok(filtered100Ids.includes(idA));
+      assert.ok(filtered100Ids.includes(idB));
+      assert.ok(
+        filtered100Ids.every((cid) => Number(store.box.potentialMap?.[String(cid)] ?? 55) === 100),
+      );
+      // Reset all filters immediately
+      const resetFiltersBtn = boxContainer.querySelector("#btn-box-reset-filters");
+      assert.ok(resetFiltersBtn, "Expected Reset button while HiPo filter is active");
+      resetFiltersBtn.click();
+      assert.equal(boxContainer.querySelector("#btn-box-reset-filters"), null);
+      assert.equal(boxContainer.querySelectorAll("[data-tile-id]").length, CARDS_SUBSET.length);
+
       // Exit multi-select mode
       boxContainer.querySelector("#btn-box-multiselect")?.click();
       assert.equal(boxContainer.querySelector(".box-bulk-bar"), null);
@@ -208,7 +237,7 @@ describe("web/js end-to-end in-memory flows", () => {
     }
   });
 
-  it("displays ALT and BASE badges on art variant pairs in box and inspector modal", async () => {
+  it("omits ALT/BASE overlay badges on box tiles and cycles HiPo inline", async () => {
     const cardsWithVariant = CARDS_SUBSET.map((c, idx) =>
       idx === 0
         ? { ...c, is_art_variant: true, base_card_id: 1012901 }
@@ -242,13 +271,11 @@ describe("web/js end-to-end in-memory flows", () => {
       const boxView = initBoxView(boxContainer, store);
       boxView.render();
 
-      const variantBadge = boxContainer.querySelector(".char-tile-variant-badge:not(.is-base)");
-      assert.ok(variantBadge, "Expected .char-tile-variant-badge on art variant tile");
-      assert.equal(variantBadge.textContent?.trim(), "ALT");
-
-      const baseBadge = boxContainer.querySelector(".char-tile-variant-badge.is-base");
-      assert.ok(baseBadge, "Expected .char-tile-variant-badge.is-base on base counterpart tile");
-      assert.equal(baseBadge.textContent?.trim(), "BASE");
+      assert.equal(
+        boxContainer.querySelector(".char-tile-variant-badge"),
+        null,
+        "Box tiles must not render ALT/BASE overlay badges",
+      );
 
       // Link Inspector side panel is removed from Box
       assert.equal(boxContainer.querySelector(".link-inspector"), null);
@@ -260,7 +287,17 @@ describe("web/js end-to-end in-memory flows", () => {
       const afterPct = Number(store.box.potentialMap?.[String(targetId)] ?? 55);
       assert.notEqual(afterPct, beforePct, "Expected inline HiPo click to cycle potential %");
 
-      // Clicking card opens DokkanDB directly instead of opening modal
+      // Clicking card directly toggles Owned <-> Excluded in 1 click
+      const toggleId = cardsWithVariant[1].id;
+      const wasExcluded = store.box.excludedIds.includes(toggleId);
+      boxContainer.querySelector(`[data-tile-id="${toggleId}"]`)?.click();
+      assert.equal(
+        store.box.excludedIds.includes(toggleId),
+        !wasExcluded,
+        "Expected clicking Box tile to toggle Owned/Excluded",
+      );
+
+      // Discreet external link button opens DokkanDB without toggling ownership
       const openedUrls = [];
       const prevOpen = globalThis.open;
       globalThis.open = (url) => {
@@ -268,13 +305,18 @@ describe("web/js end-to-end in-memory flows", () => {
         return null;
       };
       try {
-        boxContainer.querySelector(`[data-tile-id="${cardsWithVariant[1].id}"]`)?.click();
+        boxContainer.querySelector(`[data-open-dokkandb="${toggleId}"]`)?.click();
       } finally {
         globalThis.open = prevOpen;
       }
       assert.ok(
-        openedUrls.some((u) => u.endsWith(`/cards/${cardsWithVariant[1].id}`)),
-        "Expected clicking Box tile to open card on DokkanDB",
+        openedUrls.some((u) => u.endsWith(`/cards/${toggleId}`)),
+        "Expected clicking ↗ button to open card on DokkanDB",
+      );
+      assert.equal(
+        store.box.excludedIds.includes(toggleId),
+        !wasExcluded,
+        "Expected ↗ button not to toggle ownership",
       );
       assert.equal(dom.document.querySelector(".v6-unit-modal"), null);
     } finally {

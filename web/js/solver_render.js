@@ -210,44 +210,65 @@ export function renderUnitTile(card, roleLabel, compact, slotIdx, store, selecte
   const displayName = String(card.name ?? "");
   const isLeader = Boolean(card.is_leader);
   const isFriend = Boolean(card.is_friend);
-  const isVariant = Boolean(card.is_art_variant);
-  const hasAltVariants =
-    !isVariant && Array.isArray(card.variant_card_ids) && card.variant_card_ids.length > 0;
+  const isSeza = Boolean(card.is_seza);
+  const isExcluded = !isFriend && store.box.excludedIds.map(Number).includes(id);
   const crownBadgeHtml = isLeader
-    ? `<span class="v6-role-badge is-leader">LEADER</span>`
+    ? `<img class="v6-role-badge-img" src="${escapeHtml(toCachedAssetUrl("layout/en/image/character_folder/cha_icon_leader.png"))}" alt="LEADER" width="55" height="25" decoding="async" referrerpolicy="no-referrer" />`
     : isFriend
-      ? `<span class="v6-role-badge is-friend">FRIEND</span>`
+      ? `<img class="v6-role-badge-img" src="${escapeHtml(toCachedAssetUrl("layout/en/image/character_folder/cha_icon_friend.png"))}" alt="FRIEND" width="55" height="25" decoding="async" referrerpolicy="no-referrer" />`
       : "";
-  const variantBadgeHtml = isVariant
-    ? `<span class="badge-variant is-compact" title="Alternative Art Variant">ALT</span>`
-    : hasAltVariants
-      ? `<span class="badge-variant is-base is-compact" title="Base card with Alternative Art Variant">BASE</span>`
-      : "";
-  const artTagHtml = isLeader
-    ? `<span class="v6-art-corner-tag is-leader">LEAD</span>`
-    : isFriend
-      ? `<span class="v6-art-corner-tag is-friend">FRIEND</span>`
-      : "";
+  const extBtnHtml = `<span
+      role="button"
+      tabindex="0"
+      class="char-tile-ext-btn v6-unit-ext-btn"
+      data-open-dokkandb="${id}"
+      title="Open ${escapeHtml(displayName)} details"
+      aria-label="Open ${escapeHtml(displayName)} details"
+    >↗</span>`;
+  const sezaEffectHtml = isSeza
+    ? `<span class="char-tile-seza-frame" aria-hidden="true"></span><span class="char-tile-seza-effect" aria-hidden="true"></span>`
+    : "";
+  const lrLightningHtml =
+    rarity === "LR" ? `<span class="char-tile-lr-lightning" aria-hidden="true"></span>` : "";
+  const hipoStarHtml = `
+    <span
+      role="button"
+      tabindex="0"
+      class="char-tile-hipo-btn v6-unit-hipo-star-btn ${potPct >= 100 ? "is-rainbow" : ""}"
+      data-cycle-hipo="${id}"
+      data-hipo="${potPct}"
+      title="Click to cycle Hidden Potential (${potPct}%)"
+      aria-label="Cycle ${escapeHtml(displayName)} Hidden Potential from ${potPct}%"
+    >
+      <img class="char-tile-hipo-star char-tile-hipo-star-base" src="https://www.dokkandb.com/assets/images/rainbow-star.png" alt="" aria-hidden="true" width="28" height="34" decoding="async" referrerpolicy="no-referrer" />
+      <img class="char-tile-hipo-star char-tile-hipo-star-fill" src="https://www.dokkandb.com/assets/images/rainbow-star.png" alt="${potPct >= 100 ? "100% Rainbow" : `${potPct}% Hidden Potential`}" width="28" height="34" decoding="async" referrerpolicy="no-referrer" />
+      ${potPct < 100 ? `<span class="char-tile-hipo-pct">${potPct}%</span>` : ""}
+    </span>
+  `;
   const specialCardCls = isLeader ? "is-leader-card" : isFriend ? "is-friend-card" : "";
 
   if (compact) {
     return `
         <button
           type="button"
-          class="v6-floater-card ${specialCardCls} ${selectedUnitId === id ? "is-selected" : ""}"
+          class="v6-floater-card ${specialCardCls} ${isExcluded ? "is-excluded" : ""} ${selectedUnitId === id ? "is-selected" : ""}"
           data-el="${escapeHtml(el)}"
-          data-inspect-id="${id}"
+          ${isFriend ? `data-inspect-id="${id}"` : `data-toggle-own="${id}"`}
           data-slot-index="${slotIdx}"
-          aria-label="Inspect ${escapeHtml(displayName)}${isLeader ? " (Leader)" : isFriend ? " (Friend Leader)" : ""}"
+          title="${isFriend ? `Open ${escapeHtml(displayName)} details` : isExcluded ? `Click to mark ${escapeHtml(displayName)} as Owned` : `Click to mark ${escapeHtml(displayName)} as Not Owned & re-solve`}"
+          aria-label="${isFriend ? `Open ${escapeHtml(displayName)} (Friend Leader) details` : `${isExcluded ? "Mark Owned" : "Exclude"} ${escapeHtml(displayName)}`}"
         >
-          <span class="v6-unit-art is-floater" aria-hidden="true">
-            <span class="v6-unit-icon">
-              <span class="v6-unit-fallback">${escapeHtml(monogram(card))}</span>
+          <span class="v6-unit-art is-floater">
+            ${extBtnHtml}
+            <span class="v6-unit-icon ${isSeza ? "is-seza" : ""}" data-el="${escapeHtml(el)}">
+              <span class="v6-unit-fallback" aria-hidden="true">${escapeHtml(monogram(card))}</span>
               ${
                 frameUrls
                   ? `<img class="v6-unit-bg" src="${escapeHtml(frameUrls.bgUrl)}" alt="" width="56" height="56" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
                   : ""
               }
+              ${sezaEffectHtml}
+              ${lrLightningHtml}
               ${
                 url
                   ? `<img class="v6-unit-img" src="${escapeHtml(url)}" alt="" width="70" height="70" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
@@ -259,22 +280,13 @@ export function renderUnitTile(card, roleLabel, compact, slotIdx, store, selecte
                      <img class="v6-unit-type" src="${escapeHtml(frameUrls.typeUrl)}" alt="" width="24" height="24" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
                   : ""
               }
+              ${hipoStarHtml}
+              ${crownBadgeHtml}
             </span>
-            ${artTagHtml}
           </span>
           <span class="v6-unit-info is-floater">
             <span class="v6-unit-role-row">
               <span class="v6-unit-role">${escapeHtml(roleLabel)}</span>
-              <span
-                role="button"
-                tabindex="0"
-                class="v6-unit-hipo-btn ${potPct >= 100 ? "is-rainbow" : ""}"
-                data-cycle-hipo="${id}"
-                title="Click to cycle Hidden Potential (${potPct}%)"
-                aria-label="Cycle ${escapeHtml(displayName)} Hidden Potential from ${potPct}%"
-              >${potPct}%${potPct >= 100 ? "★" : ""}</span>
-              ${crownBadgeHtml}
-              ${variantBadgeHtml}
             </span>
             <span class="v6-unit-name">${escapeHtml(displayName)}</span>
             <span class="v6-unit-kit">${escapeHtml(tags)}</span>
@@ -286,20 +298,24 @@ export function renderUnitTile(card, roleLabel, compact, slotIdx, store, selecte
   return `
       <button
         type="button"
-        class="v6-rot-card ${specialCardCls} ${selectedUnitId === id ? "is-selected" : ""}"
+        class="v6-rot-card ${specialCardCls} ${isExcluded ? "is-excluded" : ""} ${selectedUnitId === id ? "is-selected" : ""}"
         data-el="${escapeHtml(el)}"
-        data-inspect-id="${id}"
+        ${isFriend ? `data-inspect-id="${id}"` : `data-toggle-own="${id}"`}
         data-slot-index="${slotIdx}"
-        aria-label="Inspect ${escapeHtml(displayName)}${isLeader ? " (Leader)" : isFriend ? " (Friend Leader)" : ""}"
+        title="${isFriend ? `Open ${escapeHtml(displayName)} details` : isExcluded ? `Click to mark ${escapeHtml(displayName)} as Owned` : `Click to mark ${escapeHtml(displayName)} as Not Owned & re-solve`}"
+        aria-label="${isFriend ? `Open ${escapeHtml(displayName)} (Friend Leader) details` : `${isExcluded ? "Mark Owned" : "Exclude"} ${escapeHtml(displayName)}`}"
       >
-        <span class="v6-unit-art" aria-hidden="true">
-          <span class="v6-unit-icon">
-            <span class="v6-unit-fallback">${escapeHtml(monogram(card))}</span>
+        <span class="v6-unit-art">
+          ${extBtnHtml}
+          <span class="v6-unit-icon ${isSeza ? "is-seza" : ""}" data-el="${escapeHtml(el)}">
+            <span class="v6-unit-fallback" aria-hidden="true">${escapeHtml(monogram(card))}</span>
             ${
               frameUrls
                 ? `<img class="v6-unit-bg" src="${escapeHtml(frameUrls.bgUrl)}" alt="" width="72" height="72" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
                 : ""
             }
+            ${sezaEffectHtml}
+            ${lrLightningHtml}
             ${
               url
                 ? `<img class="v6-unit-img" src="${escapeHtml(url)}" alt="" width="90" height="90" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
@@ -311,22 +327,13 @@ export function renderUnitTile(card, roleLabel, compact, slotIdx, store, selecte
                    <img class="v6-unit-type" src="${escapeHtml(frameUrls.typeUrl)}" alt="" width="31" height="31" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
                 : ""
             }
+            ${hipoStarHtml}
+            ${crownBadgeHtml}
           </span>
-          ${artTagHtml}
         </span>
         <span class="v6-unit-info">
           <span class="v6-unit-role-row">
             <span class="v6-unit-role">${escapeHtml(roleLabel)}</span>
-            <span
-              role="button"
-              tabindex="0"
-              class="v6-unit-hipo-btn ${potPct >= 100 ? "is-rainbow" : ""}"
-              data-cycle-hipo="${id}"
-              title="Click to cycle Hidden Potential (${potPct}%)"
-              aria-label="Cycle ${escapeHtml(displayName)} Hidden Potential from ${potPct}%"
-            >${potPct}%${potPct >= 100 ? "★" : ""}</span>
-            ${crownBadgeHtml}
-            ${variantBadgeHtml}
           </span>
           <span class="v6-unit-name">${escapeHtml(displayName)}</span>
           <span class="v6-unit-stats">DEF ${escapeHtml(defText)} · ${escapeHtml(saText)}</span>
@@ -416,7 +423,7 @@ const LOADER_STEPS = [
 export function renderSolverLoaderHtml({ isWarmingUp = false } = {}) {
   const title = isWarmingUp ? "Warming up solver cache…" : "Scanning Optimal Team";
   const subtitle = isWarmingUp
-    ? "First request after server wake-up. Caching DokkanDB card data — solving starts automatically."
+    ? "First request after server wake-up. Caching card data — solving starts automatically."
     : "Analyzing leader skills, passives, Slot 1 survival & link synergy";
   const stepsHtml = LOADER_STEPS.map(
     (step) => `

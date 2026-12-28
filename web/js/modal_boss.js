@@ -362,7 +362,7 @@ export function renderBossPlaybookModal(ctx, event) {
           </div>
 
           <div class="v6-unit-footer">
-            <span class="v6-boss-foot-note">${event?.py_live_telemetry ? "Live DokkanDB phase telemetry" : "Derived from stage phase telemetry"}</span>
+            <span class="v6-boss-foot-note">${event?.py_live_telemetry ? "Live phase telemetry" : "Derived from stage phase telemetry"}</span>
             <button type="button" class="v6-btn-partners" data-modal-close>Got It</button>
           </div>
         </div>

@@ -332,7 +332,7 @@ export function initEventsView(container, store) {
             <div class="events-title-row">
               <h1 class="events-title">Events Directory</h1>
             </div>
-            <p class="events-subtitle">${events.length} active challenge events · synced from DokkanDB</p>
+            <p class="events-subtitle">${events.length} active challenge events</p>
           </div>
         </header>
 

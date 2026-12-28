@@ -41,6 +41,10 @@ export function initModals(store) {
     dialog.returnValue = "";
   });
 
+  /** @type {Map<string, { missions: Array<Record<string, unknown>>, bundles: Array<Record<string, unknown>> }>} */
+  const missionsCache = new Map();
+  let activeMissionsRequestId = 0;
+
   function closeModal() {
     if (dialog.open) {
       dialog.close();
@@ -204,10 +208,14 @@ export function initModals(store) {
     if (!event) return;
     const evId = String(event.id);
     const activeStageLabel = stageName || String(event.stage ?? "Stage 1");
+    const cacheKey = `${evId}:${stageNum || 0}`;
+    const cached = missionsCache.get(cacheKey) ?? null;
+    const requestId = ++activeMissionsRequestId;
     /** @type {Array<Record<string, unknown>> | null} */
-    let pyMissions = null;
+    let pyMissions = cached ? cached.missions : null;
     /** @type {Array<Record<string, unknown>> | null} */
-    let pyBundles = null;
+    let pyBundles = cached ? cached.bundles : null;
+    let isLoading = !cached;
 
     /** @param {Array<Record<string, unknown>>} list */
     const filterStaticByStage = (list) => {
@@ -287,15 +295,17 @@ export function initModals(store) {
               .join("")
           : `<span class="v6-modal-subtitle">No pre-computed bundles for this stage.</span>`;
 
-      const rowsHtml =
-        missions.length > 0
+      const rowsHtml = isLoading
+        ? `<div class="v6-mission-empty">Loading stage missions…</div>`
+        : missions.length > 0
           ? missions
               .map((mission) => {
                 const mId = String(mission?.id ?? "");
                 const checked = selectedIds.has(mId);
                 const label = String(mission?.label || mission?.requirement || mId);
                 const bTag = missionBundleTag.get(mId);
-                const rewardShort = formatShortReward(String(mission?.reward ?? ""));
+                const rawReward = String(mission?.reward ?? "").trim();
+                const rewardShort = rawReward ? formatShortReward(rawReward) : "";
                 return `
                   <label class="v6-mission-row ${checked ? "is-checked" : ""}">
                     <span class="v6-mission-left">
@@ -305,32 +315,44 @@ export function initModals(store) {
                       </span>
                       <span class="v6-mission-title">${escapeHtml(label)}</span>
                     </span>
-                    <span class="v6-mission-right">
+                    ${
+                      bTag || rewardShort
+                        ? `<span class="v6-mission-right">
                       ${bTag ? `<span class="v6-mission-btag">${escapeHtml(bTag)}</span>` : ""}
-                      <span class="v6-mission-reward">${escapeHtml(rewardShort)}</span>
-                    </span>
+                      ${rewardShort ? `<span class="v6-mission-reward">${escapeHtml(rewardShort)}</span>` : ""}
+                    </span>`
+                        : ""
+                    }
                   </label>
                 `;
               })
               .join("")
-          : `<div class="v6-mission-empty">${stageNum > 0 ? `No restricted missions for ${escapeHtml(activeStageLabel)} on DokkanDB.` : "No missions registered for this event."}</div>`;
+          : `<div class="v6-mission-empty">${stageNum > 0 ? `No restricted missions for ${escapeHtml(activeStageLabel)}.` : "No missions registered for this event."}</div>`;
+
+      const subtitleCount = isLoading
+        ? "Loading…"
+        : `${missions.length} active mission${missions.length === 1 ? "" : "s"}`;
 
       dialog.innerHTML = `
         <div class="v6-modal-inner v6-missions-modal">
           <div class="v6-modal-header">
             <div class="v6-modal-title-group">
               <h1 id="web-modal-title" class="v6-modal-title">Stage Missions &amp; Bundles</h1>
-              <p class="v6-missions-sub">${escapeHtml(event.name)} · ${escapeHtml(activeStageLabel)} · ${missions.length} ${stageNum > 0 ? "restricted " : ""}mission${missions.length === 1 ? "" : "s"}</p>
+              <p class="v6-missions-sub">${escapeHtml(event.name)} · ${escapeHtml(activeStageLabel)} · ${subtitleCount}</p>
             </div>
             <button type="button" class="v6-modal-close" data-modal-close aria-label="Close modal">
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 2l8 8M10 2L2 10"/></svg>
             </button>
           </div>
 
-          <div class="v6-missions-section">
+          ${
+            isLoading
+              ? ""
+              : `<div class="v6-missions-section">
             <span class="v6-missions-eyebrow">RECOMMENDED 1-CLICK BUNDLES</span>
             <div class="v6-bundle-pills">${bundlePillsHtml}</div>
-          </div>
+          </div>`
+          }
 
           <div class="v6-missions-section">
             <div class="v6-checklist-head">
@@ -391,9 +413,11 @@ export function initModals(store) {
     };
 
     draw();
-    openDialogWithSize("620");
+    openDialogWithSize("680");
 
-    // Upgrade to live Python MissionBundler batches when Python web server is running
+    if (cached) return;
+
+    // Load live Python MissionBundler batches once per (event, stage) without flashing stale static rows
     const q = new URLSearchParams({
       eventId: evId,
       eventName: String(event.name ?? ""),
@@ -402,33 +426,39 @@ export function initModals(store) {
     fetch(`/api/missions?${q.toString()}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
+        if (requestId !== activeMissionsRequestId) return;
+        isLoading = false;
         if (!data || data.ok !== true || !Array.isArray(data.missions)) {
+          if (dialog.open) draw();
           return;
         }
         if (data.missions.length === 0 && stageNum > 0) {
           pyMissions = [];
           pyBundles = [];
-          if (dialog.open) draw();
-          return;
+        } else if (data.missions.length > 0) {
+          pyMissions = data.missions.map((m) => ({
+            id: String(m.id),
+            label: String(m.name || m.description || `Mission ${m.id}`),
+            requirement: String(m.description || ""),
+            reward: "",
+          }));
+          pyBundles = Array.isArray(data.batches)
+            ? data.batches.map((b) => ({
+                id: `py_batch_${b.index}`,
+                label: String(b.summary || `Bundle ${b.index}`),
+                mission_ids: Array.isArray(b.mission_ids) ? b.mission_ids.map(String) : [],
+              }))
+            : [];
         }
-        if (data.missions.length === 0) return;
-        pyMissions = data.missions.map((m) => ({
-          id: String(m.id),
-          label: String(m.name || m.description || `Mission ${m.id}`),
-          requirement: String(m.description || ""),
-          reward: "",
-        }));
-        pyBundles = Array.isArray(data.batches)
-          ? data.batches.map((b) => ({
-              id: `py_batch_${b.index}`,
-              label: String(b.summary || `Bundle ${b.index}`),
-              mission_ids: Array.isArray(b.mission_ids) ? b.mission_ids.map(String) : [],
-            }))
-          : [];
+        if (pyMissions !== null && pyBundles !== null) {
+          missionsCache.set(cacheKey, { missions: pyMissions, bundles: pyBundles });
+        }
         if (dialog.open) draw();
       })
       .catch(() => {
-        // Static mode without Python server — keep static exporter bundles.
+        if (requestId !== activeMissionsRequestId) return;
+        isLoading = false;
+        if (dialog.open) draw();
       });
   }
 
