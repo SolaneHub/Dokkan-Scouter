@@ -106,8 +106,13 @@ jobs:
               exit 1
             }
 
+            $prevErrorAction = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
             $unknownOut = & $exePath --unknown-flag 2>&1 | Out-String
-            if ($LASTEXITCODE -eq 0) {
+            $unknownRc = $LASTEXITCODE
+            $ErrorActionPreference = $prevErrorAction
+            $global:LASTEXITCODE = 0
+            if ($unknownRc -eq 0) {
               Write-Error "--unknown-flag unexpectedly exited with 0: $unknownOut"
               exit 1
             }
@@ -130,6 +135,7 @@ jobs:
               exit 1
             }
           }
+          exit 0
 
       - name: Smoke Test Built Binary (macOS)
         if: matrix.os != 'windows-latest'
