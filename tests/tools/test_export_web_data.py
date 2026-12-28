@@ -518,3 +518,50 @@ def test_check_live_updates_detects_new_cards_and_events(
     assert has_updates is True
     assert new_cards == 1
     assert new_events == 1
+
+
+@pytest.mark.parametrize(
+    ("raw_card", "expected"),
+    [
+        ({"id": 1034961, "rarity": 4, "lv_max": 120}, True),
+        ({"id": 1017241, "rarity": 4, "lv_max": 140}, True),
+        ({"id": 1028021, "rarity": 5, "lv_max": 150}, True),
+        ({"id": 1035001, "rarity": 4, "awakening_data": []}, True),
+        ({"id": 1016691, "rarity": 4, "lv_max": 100}, False),
+        (
+            {
+                "id": 1016691,
+                "rarity": 4,
+                "awakening_data": [
+                    {"id": 1002681, "type": "CardAwakeningRoute::Zet", "rarity": 2},
+                    {"id": 1002691, "type": "CardAwakeningRoute::Zet", "rarity": 3},
+                ],
+            },
+            False,
+        ),
+        ({"id": 1000001, "rarity": 3, "lv_max": 100}, False),
+        ({"id": 2000771, "rarity": 4, "awakening_data": []}, False),
+    ],
+)
+def test_is_tur_or_lr_excludes_sub_120_ur_cards(raw_card: dict[str, Any], expected: bool) -> None:
+    """Only Lv. 120+ TURs (including EZA/SEZA) and LRs pass the playable catalog filter."""
+    from dokkan_scouter.integrations.dokkandb.cache import DokkanDBCache
+
+    assert DokkanDBCache.is_tur_or_lr(raw_card) is expected
+
+
+@pytest.mark.parametrize(
+    ("raw_name", "stage_id", "fallback", "expected"),
+    [
+        ("Vs. Gokua", 17940013, 1, "Stage 1: Vs. Gokua"),
+        ("Skill Orb Stage", 17940063, 6, "Stage 6: Skill Orb Stage"),
+        ("Vs. Beerus", 17840035, 3, "Stage 3: Vs. Beerus"),
+        ("Stage 17", 17510174, 17, "Stage 17"),
+        ("DAIMA Edition Stage 3", 17370795, 79, "DAIMA Edition Stage 3"),
+    ],
+)
+def test_format_stage_label_prefixes_stage_number(
+    raw_name: str, stage_id: int, fallback: int, expected: str
+) -> None:
+    """Stages without an explicit 'Stage N' get prefixed from their DokkanDB stage_id."""
+    assert export_web_data.format_stage_label(raw_name, stage_id, fallback) == expected

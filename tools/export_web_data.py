@@ -30,6 +30,7 @@ from dokkan_scouter.ai.solver.mission_solver import MissionBundler, MissionParse
 from dokkan_scouter.core.catalogs.boss_catalog import list_boss_stages
 from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
 from dokkan_scouter.core.system_tools import AppPaths, atomic_write_bytes
+from dokkan_scouter.integrations.dokkandb.cache import DokkanDBCache
 from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 from dokkan_scouter.ui.desktop_serializers import resolve_art_urls
 
@@ -212,6 +213,8 @@ class WebCard(TypedDict):
     is_art_variant: NotRequired[bool]
     base_card_id: NotRequired[int]
     variant_card_ids: NotRequired[list[int]]
+    is_eza: NotRequired[bool]
+    is_seza: NotRequired[bool]
     transformations: NotRequired[list[WebTransformation]]
 
 
@@ -728,6 +731,17 @@ _DIFF_LABELS: dict[int, str] = {
 }
 
 
+def format_stage_label(q_name: str, st_id: int, fallback_num: int) -> str:
+    """Prefixes ``Stage N: `` when the stage title does not already include a stage number."""
+    cleaned = _clean_text(q_name) or f"Stage {fallback_num}"
+    if _STAGE_NUM_RE.search(cleaned):
+        return cleaned
+    stage_num = (st_id // 10) % 1000 if st_id >= 100 else fallback_num
+    if stage_num <= 0:
+        stage_num = fallback_num
+    return f"Stage {stage_num}: {cleaned}"
+
+
 def _build_cached_event_entry(
     ev_raw: dict[str, Any],
     cache_dir: Path,
@@ -795,7 +809,7 @@ def _build_cached_event_entry(
             st_item: StageItem = {
                 "stage_id": st_id,
                 "slug": f"{slug}_s{st_id}",
-                "stage": q_name,
+                "stage": format_stage_label(q_name, st_id, len(stages) + 1),
                 "stamina": int(chosen.get("act") or 0),
                 "phases": phases,
                 "gimmicks": gimmicks,
@@ -1169,6 +1183,12 @@ def _normalize_raw_card(
         card_payload["base_card_id"] = get_canonical_card_id(card_id)
     elif variant_ids := sorted(get_variant_card_ids(card_id)):
         card_payload["variant_card_ids"] = variant_ids
+    oas = int(raw_card.get("optimal_awakening_step") or 0)
+    has_seza = bool(raw_card.get("is_seza")) or (is_lr and oas >= 4) or (not is_lr and oas >= 8)
+    if has_seza:
+        card_payload["is_seza"] = True
+    elif bool(raw_card.get("is_eza")) or oas > 0 or bool(raw_card.get("eza_leader_skill_set_id")):
+        card_payload["is_eza"] = True
     raw_forms = raw_card.get("transformation_data")
     if isinstance(raw_forms, list) and raw_forms:
         forms: list[WebTransformation] = []
@@ -1211,10 +1231,7 @@ def _normalize_raw_card(
 
 
 def _is_playable_ur_lr(raw_card: dict[str, Any]) -> bool:
-    rarity = raw_card.get("rarity")
-    if isinstance(rarity, int):
-        return rarity in (4, 5)
-    return str(rarity or "").strip().upper() in ("UR", "LR", "4", "5")
+    return DokkanDBCache.is_tur_or_lr(raw_card)
 
 
 def _export_demo_box_from_file(path: Path, *, map_demo_id: bool) -> DemoBoxPayload:
@@ -1293,11 +1310,23 @@ def export_cards(
         for fp in sorted(cards_dir.glob("card_*.json")):
             if fp.name.startswith("card_stats_") or not isinstance((det := _load_json(fp)), dict):
                 continue
+            name_parts = fp.stem.split("_")
+            if len(name_parts) >= 2 and name_parts[1].isdigit():
+                file_cid = int(name_parts[1])
+                if not (_MIN_REAL_CARD_ID <= file_cid < 4_000_000):
+                    continue
+            else:
+                file_cid = 0
             d_card = cast("dict[str, Any]", det)
             cid = int(d_card.get("id") or 0)
+            if file_cid and cid != file_cid:
+                continue
             if has_catalog_index and cid not in raw_by_id:
                 continue
-            if _MIN_REAL_CARD_ID <= cid < 4_000_000 and _is_playable_ur_lr(d_card):
+            if _MIN_REAL_CARD_ID <= cid < 4_000_000:
+                if not _is_playable_ur_lr(d_card):
+                    raw_by_id.pop(cid, None)
+                    continue
                 merged = dict(raw_by_id.get(cid, {}))
                 catalog_open_at = str(merged.get("open_at") or "")
                 merged.update({k: v for k, v in d_card.items() if v is not None})
@@ -1338,7 +1367,8 @@ def export_cards(
     cards = [
         norm
         for cid, raw_card in raw_by_id.items()
-        if _is_live_card(raw_card, now_iso)
+        if _is_playable_ur_lr(raw_card)
+        and _is_live_card(raw_card, now_iso)
         and (
             norm := _normalize_raw_card(
                 raw_card, link_map=link_map, cat_map=cat_map, card_stats=stats_by_id.get(cid)
@@ -1470,10 +1500,27 @@ def _sync_live_data(cache_dir: Path) -> None:
         client.get_categories()
         client.get_area_tabs()
         syncer.sync_catalog(rarities=(4, 5))
+        # Hydrate card details for non-EZA URs lacking awakening_data so lv_max >= 120 is exact.
+        raw_cat = client.get_cards_catalog()
+        cards_dir = cache_dir / "cards"
+        for item in raw_cat:
+            if client.get_rate_limit_cooldown() > 0:
+                break
+            cid = int(item.get("id") or 0)
+            if (
+                not (_MIN_REAL_CARD_ID <= cid < 2_000_000)
+                or str(item.get("rarity") or "").strip().upper() not in {"UR", "4"}
+                or int(item.get("optimal_awakening_step") or 0) > 0
+                or item.get("awakening_data")
+            ):
+                continue
+            if not (cards_dir / f"card_{cid}_glb.json").is_file():
+                client.get_card(cid)
     except (OSError, ValueError, TypeError, RuntimeError) as exc:
         sys.stderr.write(f"[warn] Live metadata/catalog sync degraded to cache: {exc}\n")
 
     try:
+        client.get_events(force_refresh=True)
         challenge_events = client.get_challenge_events(active_only=False)
     except (OSError, ValueError, TypeError, RuntimeError) as exc:
         sys.stderr.write(f"[warn] Live challenge events fetch failed, using cache: {exc}\n")
