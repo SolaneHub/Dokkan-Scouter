@@ -32,6 +32,7 @@ _ASSET_UPSTREAMS = (
     "https://api.dokkandb.com/assets/",
     "https://enaskhebnjtktdfszdcb.supabase.co/storage/v1/object/public/assets/",
 )
+_EMPTY_BOX_ERROR_PREFIX = "No scanned or owned cards found."
 
 
 def _fetch_cached_asset(rel_path: str) -> bytes | None:
@@ -128,9 +129,10 @@ def handle_solve_request(api: DesktopScouterApi, payload: dict[str, Any]) -> dic
         raw_owned = payload.get("owned_ids")
     owned_ids_override: set[int] | None = None
     if isinstance(raw_owned, list):
-        owned_ids_override = {
+        parsed_owned = {
             oid for item in cast("list[Any]", raw_owned) if (oid := parse_numeric_id(item)) > 0
         }
+        owned_ids_override = parsed_owned or None
     raw_excluded = payload.get("excludedIds")
     if raw_excluded is None:
         raw_excluded = payload.get("excluded_ids")
@@ -166,6 +168,26 @@ def handle_solve_request(api: DesktopScouterApi, payload: dict[str, Any]) -> dic
         excluded_ids_override=excluded_ids_override,
         potential_map_override=potential_map_override,
     )
+    if (
+        mode == "scanned"
+        and owned_ids_override is None
+        and result.get("ok") is False
+        and str(result.get("error") or "").startswith(_EMPTY_BOX_ERROR_PREFIX)
+    ):
+        # Web-only fallback matching web/js/solver_engine.js when no local box exists.
+        result = api.solve_stage(
+            event_id=event_id,
+            stage_id=stage_id,
+            difficulty=difficulty,
+            stage_name=stage_name,
+            event_name=event_name,
+            mode="bis",
+            mission_ids=mission_ids,
+            forced_leader_id=forced_leader_id,
+            stage_num=stage_num,
+            excluded_ids_override=excluded_ids_override,
+            potential_map_override=potential_map_override,
+        )
     result["solver_engine"] = "python"
     return result
 

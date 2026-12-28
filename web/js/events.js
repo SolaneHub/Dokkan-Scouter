@@ -282,7 +282,7 @@ export function initEventsView(container, store) {
               const isPinned = Boolean(ev?.featured);
               const fallbackLabel = category;
               return `
-                <tr class="events-row" data-event-id="${escapeHtml(id)}" tabindex="0" role="link" aria-label="Solve ${escapeHtml(name)}">
+                <tr class="events-row" data-event-id="${escapeHtml(id)}" tabindex="0">
                   <th scope="row">
                     <div class="event-cell-main">
                       <span

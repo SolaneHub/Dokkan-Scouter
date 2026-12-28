@@ -19,10 +19,12 @@ if TYPE_CHECKING:
 
 
 @contextmanager
-def _running_web_server(tmp_path: Path) -> Generator[http.client.HTTPConnection]:
+def _running_web_server(
+    tmp_path: Path, engine: FakeDesktopEngine | None = None
+) -> Generator[http.client.HTTPConnection]:
     (tmp_path / "index.html").write_text("<h1>Dokkan</h1>", encoding="utf-8")
-    engine = FakeDesktopEngine()
-    server = create_web_server(host="127.0.0.1", port=0, web_dir=tmp_path, engine=engine)
+    active_engine = engine if engine is not None else FakeDesktopEngine()
+    server = create_web_server(host="127.0.0.1", port=0, web_dir=tmp_path, engine=active_engine)
     port = int(server.server_address[1])
     thread = threading.Thread(
         target=server.serve_forever,
@@ -165,6 +167,95 @@ def test_web_server_unknown_post_route_returns_404(tmp_path: Path) -> None:
         body = cast("dict[str, Any]", json.loads(resp.read().decode("utf-8")))
         assert body["ok"] is False
         assert "error" in body
+
+
+@pytest.mark.fast
+def test_web_server_solve_box_mode_empty_owned_uses_local_user_box(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    box_file = tmp_path / "user_box.json"
+    box_file.write_text("[]", encoding="utf-8")
+    monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
+
+    from tests.harness.fake_desktop_engine import make_test_card
+
+    engine = FakeDesktopEngine()
+    local_box_cards = [make_test_card(cid, f"Box Card {cid}") for cid in range(200, 206)]
+    engine.pool = [
+        *[make_test_card(cid, f"Catalog Card {cid}") for cid in range(100, 107)],
+        *local_box_cards,
+    ]
+
+    def _load_box(_box_path: Path | None = None) -> list[Any]:
+        return list(local_box_cards)
+
+    monkeypatch.setattr(engine, "load_user_box", _load_box)
+
+    with _running_web_server(tmp_path, engine=engine) as conn:
+        payload = json.dumps(
+            {
+                "eventId": "ev_7001",
+                "stageId": 700101,
+                "difficulty": 3,
+                "stageName": "Stage 1",
+                "eventName": "Supreme Magnificent Battle: Beast",
+                "mode": "box",
+                "ownedIds": [],
+            }
+        ).encode("utf-8")
+        conn.request(
+            "POST",
+            "/api/solve",
+            body=payload,
+            headers={"Content-Type": "application/json"},
+        )
+        resp = conn.getresponse()
+        assert resp.status == 200
+        body = cast("dict[str, Any]", json.loads(resp.read().decode("utf-8")))
+        assert body["ok"] is True
+        assert body["solver_engine"] == "python"
+        assert len(engine.team_builder.calls) == 1
+        candidate_ids = {int(c.id) for c in engine.team_builder.calls[0]["candidate_pool"]}
+        assert candidate_ids == set(range(200, 206))
+
+
+@pytest.mark.fast
+def test_web_server_solve_box_mode_empty_owned_falls_back_when_no_local_box(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
+
+    excluded_id = 100
+    with _running_web_server(tmp_path) as conn:
+        payload = json.dumps(
+            {
+                "eventId": "ev_7001",
+                "stageId": 700101,
+                "difficulty": 3,
+                "stageName": "Stage 1",
+                "eventName": "Supreme Magnificent Battle: Beast",
+                "mode": "box",
+                "ownedIds": [],
+                "excludedIds": [excluded_id],
+            }
+        ).encode("utf-8")
+        conn.request(
+            "POST",
+            "/api/solve",
+            body=payload,
+            headers={"Content-Type": "application/json"},
+        )
+        resp = conn.getresponse()
+        assert resp.status == 200
+        body = cast("dict[str, Any]", json.loads(resp.read().decode("utf-8")))
+        assert body["ok"] is True
+        assert body["solver_engine"] == "python"
+        slotted_ids = {
+            int(slot["card_id"])
+            for key in ("rot1", "rot2", "floaters")
+            for slot in cast("list[dict[str, Any]]", body[key])
+        }
+        assert excluded_id not in slotted_ids
 
 
 @pytest.mark.fast

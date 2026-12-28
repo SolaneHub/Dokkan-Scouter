@@ -677,4 +677,86 @@ describe("web/js end-to-end in-memory flows", () => {
       dom.restoreGlobals();
     }
   });
+
+  it("sends empty ownedIds and excludedIds in box mode when ownedIds is empty", async () => {
+    /** @type {Array<Record<string, unknown>>} */
+    const solveRequests = [];
+    const dom = createFakeDom({
+      html: WEB_HTML,
+      url: "http://127.0.0.1:8000/#solver",
+      fetchHandler: async (url, init) => {
+        if (url.endsWith("/data/events.json")) return { body: { events: EVENTS_SUBSET } };
+        if (url.endsWith("/data/cards.json")) return { body: { cards: CARDS_SUBSET } };
+        if (url === "/api/solve") {
+          const body = JSON.parse(String(init?.body ?? "{}"));
+          solveRequests.push(body);
+          return { body: makePythonSolvePayload(CARDS_SUBSET) };
+        }
+        return { status: 404, body: { ok: false } };
+      },
+    });
+    dom.installGlobals();
+
+    try {
+      const { ScouterStore } = await import(webModuleUrl("store.js", "case=default-box-owned"));
+      const { initSolverView } = await import(webModuleUrl("solver.js", "case=default-box-owned"));
+
+      const excludedId = Number(CARDS_SUBSET[0].id);
+      const store = new ScouterStore();
+      await store.init();
+      store.setBox({ ownedIds: [], excludedIds: [excludedId], potentialMap: {} });
+      store.route = { route: "solver", eventId: EVENTS_SUBSET[0].id };
+
+      const solverContainer = dom.document.getElementById("view-solver");
+      assert.ok(solverContainer);
+      const solverView = initSolverView(solverContainer, store);
+      solverView.render(EVENTS_SUBSET[0].id);
+      await flushMicrotasks();
+
+      const boxTab = solverContainer.querySelector('[data-pool-tab="box"]');
+      assert.ok(boxTab);
+      boxTab.click();
+      await flushMicrotasks();
+
+      const last = solveRequests.at(-1);
+      assert.ok(last);
+      assert.equal(last.mode, "box");
+      assert.deepEqual(last.ownedIds, []);
+      assert.deepEqual(last.excludedIds, [excludedId]);
+    } finally {
+      dom.restoreGlobals();
+    }
+  });
+
+  it("keeps Events rows free of nested role=link wrapping Solve anchor", async () => {
+    const dom = createFakeDom({
+      html: WEB_HTML,
+      url: "http://127.0.0.1:8000/#events",
+      fetchHandler: async (url) => {
+        if (url.endsWith("/data/events.json")) return { body: { events: EVENTS_SUBSET } };
+        if (url.endsWith("/data/cards.json")) return { body: { cards: CARDS_SUBSET } };
+        return { status: 404, body: { ok: false } };
+      },
+    });
+    dom.installGlobals();
+
+    try {
+      const { ScouterStore } = await import(webModuleUrl("store.js", "case=events-a11y"));
+      const { initEventsView } = await import(webModuleUrl("events.js", "case=events-a11y"));
+
+      const store = new ScouterStore();
+      await store.init();
+      const eventsContainer = dom.document.getElementById("view-events");
+      assert.ok(eventsContainer);
+      const eventsView = initEventsView(eventsContainer, store);
+      eventsView.render();
+
+      const row = eventsContainer.querySelector(".events-row");
+      assert.ok(row);
+      assert.equal(row.getAttribute("role"), null);
+      assert.ok(row.querySelector("a.event-solve-link"));
+    } finally {
+      dom.restoreGlobals();
+    }
+  });
 });

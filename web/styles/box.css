@@ -764,6 +764,7 @@
 
 .char-tile:hover .char-tile-ext-btn,
 .char-tile:focus-visible .char-tile-ext-btn,
+.char-tile:focus-within .char-tile-ext-btn,
 .char-tile-ext-btn:focus-visible {
   opacity: 1;
   pointer-events: auto;
@@ -772,12 +773,26 @@
 
 .v6-rot-card:hover .char-tile-ext-btn.v6-unit-ext-btn,
 .v6-rot-card:focus-visible .char-tile-ext-btn.v6-unit-ext-btn,
+.v6-rot-card:focus-within .char-tile-ext-btn.v6-unit-ext-btn,
 .v6-floater-card:hover .char-tile-ext-btn.v6-unit-ext-btn,
 .v6-floater-card:focus-visible .char-tile-ext-btn.v6-unit-ext-btn,
+.v6-floater-card:focus-within .char-tile-ext-btn.v6-unit-ext-btn,
 .char-tile-ext-btn.v6-unit-ext-btn:focus-visible {
   opacity: 1;
   pointer-events: auto;
   transform: translateY(0);
+}
+
+@media (hover: none) {
+  .char-tile-ext-btn {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate(-50%, 0);
+  }
+
+  .char-tile-ext-btn.v6-unit-ext-btn {
+    transform: translateY(0);
+  }
 }
 
 .char-tile-ext-btn.v6-unit-ext-btn:hover {
