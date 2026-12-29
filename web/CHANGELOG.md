@@ -5,6 +5,15 @@ All notable changes to **Dokkan-Scouter Web (Event Clearing)** will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the web app follows independent Semantic Versioning (`web-vX.Y.Z`, tracked in `src/dokkan_scouter/_version.py` as `__web_version__`).
 
+## [web-v1.3.0] - 2026-12-29
+
+### Web App & UI
+- **Dynamic Rotation Toggle (`web/js/solver.js`, `web/styles/solver.css`)**: added inline `TURN 1 / AFTER INTRO` tabs inside dynamic rotation cards to preview Slot 1 -> Slot 3 floater swaps and transition notes.
+- **⌘K Command Palette Visual Refresh (`web/js/modals.js`, `web/styles/modals.css`, `web/styles/box.css`, `tests/js_harness/test_web_flows.mjs`)**: added event thumbnails, switched unit results to framed `.cmdk-unit-tile` grids (6 columns desktop / 4 columns mobile) with SEZA/EZA/LR badges and effects, increased default unit results to 24 (all matches when searching), and updated `test_web_flows.mjs`.
+
+### CI & Data Sync
+- **Anti-Regression Guard (`.github/workflows/sync-web-data.yml`)**: added `BEFORE_CARDS`/`BEFORE_EVENTS` shrink checks during web bundle verification.
+
 ## [web-v1.2.2] - 2026-12-28
 
 ### Web App & UI

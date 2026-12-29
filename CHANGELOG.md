@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.4.0] - 2026-12-29
+
+### AI Combat & Desktop UI
+- **Structured Dynamic Rotation Shifts (`ai.combat.rotations`, `ui.desktop_api`, `ui.desktop_tactical`)**: added `build_dynamic_rotation_shifts()` for temporary-intro Guard/DR units (removing the `< 3` phases guard), reused it in `build_dynamic_rotation_notes()`, exposed `dynamic_rotations` in the solver API payload, and appended `Turn 1 → Float` rotation transition notes in `build_tactical_notes()`.
+
+### Web App & CI
+- **Dynamic Rotation Toggle & ⌘K Refresh (`web/js/solver.js`, `web/js/modals.js`, `web/styles/*`, `tests/js_harness/test_web_flows.mjs`)**: added inline `TURN 1 / AFTER INTRO` toggles with floater swapping on dynamic rotation cards, upgraded the `⌘K` palette with event thumbnails and framed 6-column/4-column unit tiles (SEZA/EZA/LR effects, default 24 units and all matches on search), and adjusted `box.css` frame sizing (`162%` -> `160%`).
+- **Web Data Anti-Regression (`sync-web-data.yml`)**: failed the sync workflow if exported `cards.json` or `events.json` counts shrink below their pre-sync values (paired with `web-v1.3.0`).
+
 ## [v5.3.0] - 2026-12-29
 
 ### AI Combat, Parser & Solver
