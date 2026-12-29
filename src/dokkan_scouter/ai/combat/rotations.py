@@ -277,6 +277,53 @@ def calculate_leader_boost_coverage(card: DokkanCard, leader: DokkanCard) -> flo
     return boost
 
 
+_ALLY_REVIVE_TOKENS = (
+    "ally's revival",
+    "allies' revival",
+    "ally's revive",
+    "when a revival skill",
+    "revival skill is activated",
+)
+
+
+def _accepts_ally_revive(card: DokkanCard) -> bool:
+    """Returns True if the card's passive gains buffs from an ally triggering a Revival Skill."""
+    p_low = (getattr(card, "passive_skill", "") or "").lower()
+    return any(tok in p_low for tok in _ALLY_REVIVE_TOKENS)
+
+
+def _apply_revive_pair_rule(
+    rot: RotationPair,
+    *,
+    revive_map: dict[int, bool],
+    ally_revive_ok_map: dict[int, bool],
+    s1_map: dict[int, bool],
+) -> tuple[RotationPair, float]:
+    """Adjusts score and Slot 1 priority when two Revive units share a rotation."""
+    u1, u2 = rot.slot1, rot.slot2
+    if not (revive_map[id(u1)] and revive_map[id(u2)]):
+        return rot, 0.0
+    u1_ally_ok = ally_revive_ok_map[id(u1)]
+    u2_ally_ok = ally_revive_ok_map[id(u2)]
+    if not u1_ally_ok and not u2_ally_ok:
+        return rot, -18.0
+    if (
+        u1_ally_ok
+        and not u2_ally_ok
+        and getattr(u2, "id", None) not in SLOT_2_3_LOCKED_IDS
+        and (s1_map[id(u2)] or not s1_map[id(u1)])
+    ):
+        swapped = RotationPair(
+            slot1=u2,
+            slot2=u1,
+            shared_links=rot.shared_links,
+            shared_ki_links=rot.shared_ki_links,
+            synergy_score=rot.synergy_score,
+        )
+        return swapped, 0.0
+    return rot, 0.0
+
+
 def optimize_rotations_for_team(
     cards: list[DokkanCard],
     boss_stage: Any = None,
@@ -390,6 +437,9 @@ def optimize_rotations_for_team(
         )
         for c in cards
     }
+    revive_map = {id(c): bool(get_defense_profile(c).has_revive) for c in cards}
+    ally_revive_ok_map = {id(c): _accepts_ally_revive(c) for c in cards}
+    team_revive_count = sum(1 for v in revive_map.values() if v)
     rb_changer_map = {id(c): bool(getattr(c, "has_rainbow_orb_changing", False)) for c in cards}
     orb_changer_map = {id(c): bool(getattr(c, "has_orb_changing", False)) for c in cards}
     is_friend_map = {id(c): bool(getattr(c, "is_friend_leader", False)) for c in cards}
@@ -498,6 +548,17 @@ def optimize_rotations_for_team(
             p_tot += _pre_hit_aoe_bonus(u2, cancels_dodge=cancels_dodge_any)
         if is_long_event and first_app_s1_map[id(u1)]:
             p_tot -= 10.0
+        # Revive logic: Dokkan allows 1 Revive/battle team-wide (leftmost unit triggers on same turn).
+        adj_rot, rev_delta = _apply_revive_pair_rule(
+            rot,
+            revive_map=revive_map,
+            ally_revive_ok_map=ally_revive_ok_map,
+            s1_map=s1_map,
+        )
+        if adj_rot is not rot:
+            pair_cache[pk] = adj_rot
+            u1, u2 = adj_rot.slot1, adj_rot.slot2
+        p_tot += rev_delta
         pair_extra_score[pk] = p_tot + rot_unit_bonus[id(u1)] + rot_unit_bonus[id(u2)]
 
     all_idx = tuple(range(n))
@@ -530,6 +591,11 @@ def optimize_rotations_for_team(
             )
             if team_s1_count >= 2 and (not s1_map[id(rot1.slot1)] or not s1_map[id(rot2.slot1)]):
                 total -= 100.0
+            if team_revive_count >= 2:
+                r1_rev = revive_map[id(rot1.slot1)] or revive_map[id(rot1.slot2)]
+                r2_rev = revive_map[id(rot2.slot1)] or revive_map[id(rot2.slot2)]
+                if r1_rev and r2_rev:
+                    total += 12.0
 
             if avg_boost_map:
                 rot_units = (rot1.slot1, rot1.slot2, rot2.slot1, rot2.slot2)

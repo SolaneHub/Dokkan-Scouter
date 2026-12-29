@@ -57,6 +57,9 @@ class GeneralizedMechanicsSnapshot:
     stacks_on_attack: bool = False
     stacks_on_dodge: bool = False
     has_turn_decay: bool = False
+    dr_decay_per_turn_pct: int = 0
+    dr_decay_cap_pct: int = 0
+    nullifies_guaranteed_hit_turns: int = 0
     has_hp_conditional_defense: bool = False
     ki_sot: int = 0
     ki_per_sphere: int = 0

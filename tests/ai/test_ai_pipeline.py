@@ -131,6 +131,99 @@ class TestDokkanAI:
         assert mem_buu["name"] == "Buu's Slumber"
         assert "Permanent" in mem_buu["duration"]
 
+        # Wicked Bloodline & case-insensitive matching
+        wb_team = [
+            DokkanCard(id=20, name="Cooler", categories=["wicked bloodline "]),
+            DokkanCard(id=21, name="Frieza", categories=["Wicked Bloodline"]),
+            DokkanCard(id=22, name="Metal Cooler", categories=["Wicked Bloodline"]),
+            DokkanCard(id=23, name="King Cold", categories=["Wicked Bloodline"]),
+            DokkanCard(id=24, name="Mecha Frieza", categories=["Wicked Bloodline"]),
+            DokkanCard(id=25, name="Boujack", categories=["Space-Traveling Warriors"]),
+        ]
+        mem_wb = get_recommended_support_memory(wb_team)
+        assert mem_wb is not None
+        assert mem_wb["name"] == "Cooler's Cold Remark"
+
+        # Androids/Cell Saga memory
+        cell_team = [
+            DokkanCard(id=30, name="Cell", categories=["Androids/Cell Saga"]),
+            DokkanCard(id=31, name="Gohan", categories=["Androids/Cell Saga"]),
+        ]
+        mem_cell = get_recommended_support_memory(cell_team)
+        assert mem_cell is not None
+        assert mem_cell["name"] == "Declaration of the Cell Games"
+
+        # Stronger permanent buff breaks coverage ties (Ki +1 & ATK/DEF +20% > ATK/DEF +10%)
+        tie_team = [
+            DokkanCard(
+                id=40, name="Unit 1", categories=["Super Heroes", "Power Beyond Super Saiyan"]
+            ),
+            DokkanCard(
+                id=41, name="Unit 2", categories=["Super Heroes", "Power Beyond Super Saiyan"]
+            ),
+        ]
+        mem_tie = get_recommended_support_memory(tie_team)
+        assert mem_tie is not None
+        assert mem_tie["name"] == "Endless Battles of Saiyans"
+
+        # Movie Bosses, Universe Survival Saga, GT Heroes & Realm of Gods
+        mb_team = [
+            DokkanCard(id=50, name="Broly", categories=["Movie Bosses"]),
+            DokkanCard(id=51, name="Hirudegarn", categories=["Movie Bosses"]),
+        ]
+        assert (get_recommended_support_memory(mb_team) or {}).get("name") == "Broly's Inner Power"
+
+        uss_team = [
+            DokkanCard(id=52, name="Jiren", categories=["Universe Survival Saga"]),
+            DokkanCard(id=53, name="UI Goku", categories=["Universe Survival Saga"]),
+        ]
+        assert (get_recommended_support_memory(uss_team) or {}).get(
+            "name"
+        ) == "Zen-Ohs' Welcome Words"
+
+        gt_team = [DokkanCard(id=54, name="SSJ4 Goku", categories=["GT Heroes"])]
+        assert (get_recommended_support_memory(gt_team) or {}).get("name") == "Farewell, Goku!"
+
+        rog_team = [DokkanCard(id=55, name="Beerus", categories=["Realm of Gods"])]
+        assert (get_recommended_support_memory(rog_team) or {}).get(
+            "name"
+        ) == "God of Destruction's Pride"
+
+        # Extreme vs Super class tie-breaking on Planet Namek Saga
+        ext_namek = [
+            DokkanCard(
+                id=60,
+                name="Frieza",
+                element=20,
+                card_class="Extreme",
+                categories=["Planet Namek Saga"],
+            ),
+            DokkanCard(
+                id=61,
+                name="Ginyu",
+                element=20,
+                card_class="Extreme",
+                categories=["Planet Namek Saga"],
+            ),
+        ]
+        assert (get_recommended_support_memory(ext_namek) or {}).get("name") == "Power Level 530000"
+
+        sup_namek = [
+            DokkanCard(
+                id=62, name="Goku", element=10, card_class="Super", categories=["Planet Namek Saga"]
+            ),
+            DokkanCard(
+                id=63,
+                name="Gohan",
+                element=10,
+                card_class="Super",
+                categories=["Planet Namek Saga"],
+            ),
+        ]
+        assert (get_recommended_support_memory(sup_namek) or {}).get(
+            "name"
+        ) == "Warrior Awakened through Fury"
+
     def test_tactical_form_timeline_standby_exchange_switch(self) -> None:
         # 1. Standby card
         standby_card = DokkanCard(

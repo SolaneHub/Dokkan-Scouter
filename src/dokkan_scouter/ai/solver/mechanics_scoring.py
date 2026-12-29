@@ -105,11 +105,18 @@ def score_generalized_mechanics(
         delta += 4.0
         counters.append("Disables Enemy Guard (+4)")
 
+    stage_disables_crit = any(getattr(ps.phase, "disables_crit", False) for ps in ctx.phases)
+    stage_has_pct_burn = any(
+        int(getattr(ps.phase, "pct_turn_damage", 0) or 0) > 0 for ps in ctx.phases
+    )
     if (
-        m.crit_chance_percent >= 50 or m.is_effective_all_types
+        (m.crit_chance_percent >= 50 and not stage_disables_crit) or m.is_effective_all_types
     ) and _stage_has_dmg_threshold_or_heavy_dr(ctx):
         delta += 10.0
         counters.append("Crit / Type-Effective: Pierces boss DR / damage threshold (+10)")
+    if stage_has_pct_burn and (m.has_heal or prof.has_revive):
+        delta += 8.0
+        counters.append("Sustain vs Burn: Healing/Revive offsets enemy % HP turn damage (+8)")
 
     if m.additional_sa_count >= 1:
         pts = min(10.0, m.additional_sa_count * 5.0)

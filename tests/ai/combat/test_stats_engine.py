@@ -554,3 +554,99 @@ def test_compute_defense_profile_scales_by_hidden_potential_table_and_cache() ->
     assert fb55.base_def_55 == 12000
     assert fb100.base_def_55 == 15000
     assert fb100.pre_attack_def > fb55.pre_attack_def
+
+
+def test_slot23_calc0_dodge_and_survive_ko_and_cau51_timed_buffs() -> None:
+    client = FakeDokkanDBClient()
+    # Slot 2/3 calc_option=0 dodge (50%) + Slot 2/3 survive K.O. (eff=52)
+    client.register_card_bundle(
+        4032131,
+        card={"id": 4032131, "element": 12},
+        stats={"def_init": 8000, "def_max": 12000},
+        passive={
+            "variants": [
+                {
+                    "variant": "base",
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 91,
+                            "eff_value1": 30,
+                            "probability": 100,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 11,
+                            "calc_option": 0,
+                            "efficacy_type": 91,
+                            "eff_value1": 50,
+                            "probability": 100,
+                            "causality_rows": [
+                                {"causality_type": 19, "cau_val1": 1},
+                                {"causality_type": 19, "cau_val1": 2},
+                            ],
+                        },
+                        {
+                            "exec_timing_type": 11,
+                            "calc_option": 0,
+                            "efficacy_type": 52,
+                            "eff_value1": 0,
+                            "probability": 100,
+                            "causality_rows": [
+                                {"causality_type": 19, "cau_val1": 1},
+                                {"causality_type": 19, "cau_val1": 2},
+                            ],
+                        },
+                    ],
+                }
+            ]
+        },
+    )
+    prof = compute_defense_profile(4032131, lead_pct=220.0, client=client)
+    assert prof.dodge_chance == 85.0  # 30% base + 50% slot2/3 + 5% INT free dodge
+    assert prof.has_survive_ko is True
+
+    # cau=51 timed entry-turn dodge + survive K.O.
+    client.register_card_bundle(
+        1034201,
+        card={"id": 1034201, "element": 12},
+        stats={"def_init": 8000, "def_max": 12000},
+        passive={
+            "variants": [
+                {
+                    "variant": "base",
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 91,
+                            "eff_value1": 50,
+                            "probability": 100,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 2,
+                            "efficacy_type": 91,
+                            "eff_value1": 35,
+                            "probability": 100,
+                            "causality_rows": [{"causality_type": 51, "cau_val1": 6}],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "calc_option": 0,
+                            "efficacy_type": 52,
+                            "eff_value1": 0,
+                            "probability": 100,
+                            "causality_rows": [{"causality_type": 51, "cau_val1": 4}],
+                        },
+                    ],
+                }
+            ]
+        },
+    )
+    p2 = compute_defense_profile(1034201, lead_pct=220.0, client=client)
+    assert p2.temp_dodge_turns == 6
+    assert p2.temp_dodge_chance == 90.0  # 55% + 35%
+    assert p2.has_survive_ko is True

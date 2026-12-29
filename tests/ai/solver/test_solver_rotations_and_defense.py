@@ -484,3 +484,93 @@ def test_slot_specialist_pui_pui_never_placed_in_slot2() -> None:
     rec = TeamBuilder().build_team_plan([mv, sv, buu, got, pui, bb], friend_leader=mv)
     assert 1033031 not in {rec.rotation_a.slot2.id, rec.rotation_b.slot2.id}
     assert 1033031 in {rec.rotation_a.slot1.id, rec.rotation_b.slot1.id} | _split(rec)[1]
+
+
+def test_optimize_rotations_splits_two_self_revive_units() -> None:
+    from dokkan_scouter.ai.combat.rotations import optimize_rotations_for_team
+
+    links = ["Prepared for Battle", "Fierce Battle", "Super Saiyan"]
+    r1 = DokkanCard(
+        id=9001,
+        name="Revive Unit A",
+        element=12,
+        rarity="LR",
+        links=links,
+        passive_skill="ATK & DEF +200%; guard all attacks; revives when KO'd from the 3rd turn",
+    )
+    r2 = DokkanCard(
+        id=9002,
+        name="Revive Unit B",
+        element=10,
+        rarity="LR",
+        links=links,
+        passive_skill="ATK & DEF +200%; guard all attacks; revives when KO'd from the 3rd turn",
+    )
+    fillers = [
+        DokkanCard(
+            id=9003 + i,
+            name=f"Filler {i}",
+            element=11,
+            rarity="LR",
+            links=links,
+            passive_skill="ATK & DEF +200%; guard all attacks",
+        )
+        for i in range(4)
+    ]
+    rot_a, rot_b, _ = optimize_rotations_for_team([r1, r2, *fillers])
+    rot_a_ids = {rot_a.slot1.id, rot_a.slot2.id}
+    rot_b_ids = {rot_b.slot1.id, rot_b.slot2.id}
+    assert (9001 in rot_a_ids and 9002 in rot_b_ids) or (9002 in rot_a_ids and 9001 in rot_b_ids)
+
+
+def test_optimize_rotations_puts_self_revive_left_of_ally_revive() -> None:
+    from dokkan_scouter.ai.combat.rotations import optimize_rotations_for_team
+
+    shared = ["Prepared for Battle", "Fierce Battle", "Dismal Future", "Golden Warrior"]
+    self_rev = DokkanCard(
+        id=1032121,
+        name="Future Gohan / Trunks",
+        element=12,
+        rarity="LR",
+        links=shared,
+        passive_skill="ATK & DEF +200%; guard all attacks; revives when KO'd by exchanging",
+    )
+    ally_rev = DokkanCard(
+        id=1023421,
+        name="Future Gohan & Trunks",
+        element=10,
+        rarity="LR",
+        links=shared,
+        passive_skill=(
+            "ATK & DEF +200%; guard all attacks; revives when KO'd; "
+            "ATK +100% once an ally's Revival Skill is activated"
+        ),
+    )
+    anchor = DokkanCard(
+        id=9100,
+        name="Slot 1 Tank",
+        element=13,
+        rarity="LR",
+        links=["Shocking Speed", "Fierce Battle", "Prepared for Battle"],
+        passive_skill="ATK & DEF +200%; guard all attacks",
+    )
+    others = [
+        anchor,
+        *[
+            DokkanCard(
+                id=9101 + i,
+                name=f"Other {i}",
+                element=13,
+                rarity="UR",
+                links=["Shocking Speed"],
+                passive_skill="ATK & DEF +120%",
+            )
+            for i in range(3)
+        ],
+    ]
+    rot_a, rot_b, _ = optimize_rotations_for_team([self_rev, ally_rev, *others])
+    for rp in (rot_a, rot_b):
+        if {rp.slot1.id, rp.slot2.id} == {1032121, 1023421}:
+            assert rp.slot1.id == 1032121
+            return
+    raise AssertionError("Expected 1032121 and 1023421 to be paired on the same rotation")

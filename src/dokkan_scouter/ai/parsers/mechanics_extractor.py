@@ -6,7 +6,24 @@ import re
 
 from dokkan_scouter.ai.models.defense_profile import GeneralizedMechanicsSnapshot
 
-_PASSIVE_MARKER_RE = re.compile(r"\{passiveImg:[^}]+\}")
+_PASSIVE_MARKER_RE = re.compile(r"\{passiveImg:([^}]+)\}")
+
+_PASSIVE_MARKER_TEXT: dict[str, str] = {
+    "down_r": " down",
+    "down_y": " down",
+    "atk_down": "ATK down",
+    "def_down": "DEF down",
+    "stun": "stun",
+    "astute": "seal",
+}
+
+
+def _strip_passive_markers(text: str) -> str:
+    """Translates semantic DokkanDB passiveImg tags to text and strips decorative icons."""
+    return _PASSIVE_MARKER_RE.sub(
+        lambda m: _PASSIVE_MARKER_TEXT.get(m.group(1).strip().lower(), ""), text
+    )
+
 
 _SCOUTER_RE = re.compile(r"foresees?\s+enemy(?:'s|s')?\s+super\s+attack", re.IGNORECASE)
 _SCOUTER_TURNS_RE = re.compile(
@@ -32,6 +49,11 @@ _FULL_HEAL_RE = re.compile(r"fully\s+recovers?\s+hp", re.IGNORECASE)
 _CANDY_HEAL_RE = re.compile(r"recovers?\s+hp\s+with\s+sweet\s+treats", re.IGNORECASE)
 _GIANT_FORM_RE = re.compile(
     r"turns?\s+into\s+(?:a\s+)?giant|giant\s+form|rage\s+mode", re.IGNORECASE
+)
+_NULLIFY_GUARANTEED_HIT_RE = re.compile(
+    r"nullif(?:y|ies)\s+attacks?\s+(?:that\s+are\s+)?guaranteed\s+to\s+hit"
+    r"(?:[^.;\n]{0,80}?for\s+(\d+)\s+turns?)?",
+    re.IGNORECASE,
 )
 _GUARANTEED_HIT_RE = re.compile(r"guaranteed\s+to\s+hit", re.IGNORECASE)
 _CANCEL_EVASION_RE = re.compile(
@@ -68,6 +90,15 @@ _STACKS_DODGE_RE = re.compile(
     r"(?:for\s+every|each)\s+attack\s+evaded|after\s+evading\s+an\s+attack", re.IGNORECASE
 )
 _TURN_DECAY_RE = re.compile(r"for\s+every\s+turn\s+passed.*?(?:down|-\d+%)", re.IGNORECASE)
+_DR_DECAY_RE = re.compile(
+    r"(?:damage\s+(?:reduction|received)(?:\s+rate)?[^.;\n]{0,60}?(?:-\s*(\d+)%|(\d+)%\s+down)[^.;\n]{0,60}?(?:each|every|per)\s+turn|"
+    r"for\s+every\s+turn\s+passed[^.;\n]{0,160}?damage\s+(?:reduction|received)(?:\s+rate)?[^.;\n]{0,60}?(?:-\s*(\d+)%|(\d+)%\s+down))",
+    re.IGNORECASE,
+)
+_DR_DECAY_CAP_RE = re.compile(
+    r"(?:no\s+more\s+than|up\s+to|maximum(?:\s+of)?)\s*-?\s*(\d+)%",
+    re.IGNORECASE,
+)
 _HP_COND_RE = re.compile(r"when\s+hp\s+is\s+\d+%\s+or\s+(?:more|less)", re.IGNORECASE)
 
 _CRIT_EXACT_RE = re.compile(
@@ -186,8 +217,8 @@ def extract_generalized_mechanics(
     sa_text: str = "",
 ) -> GeneralizedMechanicsSnapshot:
     """Extracts all generalized tactical mechanics from passive and Super Attack text."""
-    p_clean = " ".join(_PASSIVE_MARKER_RE.sub("", passive_text or "").split())
-    sa_clean = " ".join(_PASSIVE_MARKER_RE.sub("", sa_text or "").split())
+    p_clean = " ".join(_strip_passive_markers(passive_text or "").split())
+    sa_clean = " ".join(_strip_passive_markers(sa_text or "").split())
     combined = f"{p_clean}\n{sa_clean}".strip()
     if not combined:
         return GeneralizedMechanicsSnapshot()
@@ -243,6 +274,26 @@ def extract_generalized_mechanics(
         for m in _SLOT_2_3_SECTION_RE.finditer(p_clean)
     )
 
+    dr_decay_per_turn = 0
+    dr_decay_cap = 0
+    dr_decay_m = _DR_DECAY_RE.search(p_clean)
+    if dr_decay_m:
+        dr_decay_per_turn = int(
+            dr_decay_m.group(1)
+            or dr_decay_m.group(2)
+            or dr_decay_m.group(3)
+            or dr_decay_m.group(4)
+            or 0
+        )
+        cap_m = _DR_DECAY_CAP_RE.search(p_clean[dr_decay_m.end() : dr_decay_m.end() + 60])
+        if cap_m:
+            dr_decay_cap = int(cap_m.group(1) or 0)
+
+    null_gh_turns = 0
+    null_gh_m = _NULLIFY_GUARANTEED_HIT_RE.search(p_clean)
+    if null_gh_m:
+        null_gh_turns = int(null_gh_m.group(1) or 99)
+
     return GeneralizedMechanicsSnapshot(
         has_scouter=has_scouter,
         scouter_turns=scouter_turns,
@@ -275,7 +326,10 @@ def extract_generalized_mechanics(
         stacks_on_hit=bool(_STACKS_HIT_RE.search(p_clean)),
         stacks_on_attack=bool(_STACKS_ATK_RE.search(p_clean)),
         stacks_on_dodge=bool(_STACKS_DODGE_RE.search(p_clean)),
-        has_turn_decay=bool(_TURN_DECAY_RE.search(p_clean)),
+        has_turn_decay=bool(_TURN_DECAY_RE.search(p_clean)) or dr_decay_per_turn > 0,
+        dr_decay_per_turn_pct=dr_decay_per_turn,
+        dr_decay_cap_pct=dr_decay_cap,
+        nullifies_guaranteed_hit_turns=null_gh_turns,
         has_hp_conditional_defense=bool(_HP_COND_RE.search(p_clean)),
         ki_sot=ki_sot,
         ki_per_sphere=ki_per_sphere,

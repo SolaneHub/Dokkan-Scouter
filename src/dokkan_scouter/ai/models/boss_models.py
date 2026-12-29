@@ -182,6 +182,10 @@ class BossEnemy:
     atk_boost_guaranteed_pct: int = 0
     atk_boost_max_pct: int = 0
     fixed_turn_damage: int = 0
+    pct_turn_damage: int = 0
+    sa_crits: bool = False
+    disables_dr: bool = False
+    disables_crit: bool = False
     base_sa_damage: int = 0
     peak_atk: int = 0
     peak_sa_damage: int = 0
@@ -208,6 +212,10 @@ class BossEnemy:
             "atk_boost_guaranteed_pct": self.atk_boost_guaranteed_pct,
             "atk_boost_max_pct": self.atk_boost_max_pct,
             "fixed_turn_damage": self.fixed_turn_damage,
+            "pct_turn_damage": self.pct_turn_damage,
+            "sa_crits": self.sa_crits,
+            "disables_dr": self.disables_dr,
+            "disables_crit": self.disables_crit,
             "base_sa_damage": self.base_sa_damage,
             "peak_atk": self.peak_atk,
             "peak_sa_damage": self.peak_sa_damage,
@@ -289,6 +297,10 @@ class BossEnemy:
             atk_boost_guaranteed_pct=_safe_int(data.get("atk_boost_guaranteed_pct"), 0),
             atk_boost_max_pct=_safe_int(data.get("atk_boost_max_pct"), 0),
             fixed_turn_damage=_safe_int(data.get("fixed_turn_damage"), 0),
+            pct_turn_damage=_safe_int(data.get("pct_turn_damage"), 0),
+            sa_crits=_safe_bool(data.get("sa_crits"), False),
+            disables_dr=_safe_bool(data.get("disables_dr"), False),
+            disables_crit=_safe_bool(data.get("disables_crit"), False),
             base_sa_damage=_safe_int(data.get("base_sa_damage"), 0),
             peak_atk=_safe_int(data.get("peak_atk"), 0),
             peak_sa_damage=_safe_int(data.get("peak_sa_damage"), 0),
@@ -337,6 +349,10 @@ class BossPhase:
     damage_reduction_pct: int = 0
     damage_negation_threshold: int = 0
     fixed_turn_damage: int = 0
+    pct_turn_damage: int = 0
+    sa_crits: bool = False
+    disables_dr: bool = False
+    disables_crit: bool = False
     sa_lowers_def_pct: int = 0
     sa_guaranteed_slot0: bool = False
     sa_seals: bool = False
@@ -560,6 +576,10 @@ class BossPhase:
             "damage_reduction_pct": self.damage_reduction_pct,
             "damage_negation_threshold": self.damage_negation_threshold,
             "fixed_turn_damage": self.fixed_turn_damage,
+            "pct_turn_damage": self.pct_turn_damage,
+            "sa_crits": self.sa_crits,
+            "disables_dr": self.disables_dr,
+            "disables_crit": self.disables_crit,
             "sa_lowers_def_pct": self.sa_lowers_def_pct,
             "sa_guaranteed_slot0": self.sa_guaranteed_slot0,
             "sa_seals": self.sa_seals,
@@ -617,6 +637,10 @@ class BossPhase:
             damage_reduction_pct=_safe_int(data.get("damage_reduction_pct"), 0),
             damage_negation_threshold=_safe_int(data.get("damage_negation_threshold"), 0),
             fixed_turn_damage=_safe_int(data.get("fixed_turn_damage"), 0),
+            pct_turn_damage=_safe_int(data.get("pct_turn_damage"), 0),
+            sa_crits=_safe_bool(data.get("sa_crits"), False),
+            disables_dr=_safe_bool(data.get("disables_dr"), False),
+            disables_crit=_safe_bool(data.get("disables_crit"), False),
             sa_lowers_def_pct=_safe_int(data.get("sa_lowers_def_pct"), 0),
             sa_guaranteed_slot0=_safe_bool(data.get("sa_guaranteed_slot0"), False),
             sa_seals=_safe_bool(data.get("sa_seals"), False),

@@ -142,6 +142,9 @@ def _resolve_base_defenses(
             )
             est_sot_def = int(pre_orb_sot_def * orb_def_mult)
             post_def_val = int(post_def_val * orb_def_mult)
+        if struct_prof.orb_dodge_per_sphere > 0:
+            orb_dodge = round(struct_prof.orb_dodge_per_sphere * _CONSERVATIVE_ORB_SPHERES)
+            base_dodge = min(100, max(base_dodge, round(struct_prof.dodge_chance) + orb_dodge))
 
     pre_hit_dr = base_pre_hit_dr
     has_pass_guard = base_pass_guard
@@ -284,9 +287,32 @@ def _resolve_phase_effective_stats(
         ):
             p_guard = True
         p_dodge = max(p_dodge, round(struct_prof.dodge_chance))
+        if struct_prof.slot1_dodge > 0:
+            p_dodge = min(100, p_dodge + round(struct_prof.slot1_dodge))
+        if struct_prof.prob_dodge_chance > 0:
+            p_dodge = max(p_dodge, round(struct_prof.prob_dodge_chance))
         if struct_prof.temp_dodge_turns > 0 and eff_turn <= struct_prof.temp_dodge_turns:
             p_dodge = max(p_dodge, round(struct_prof.temp_dodge_chance))
+    # Phase-by-phase numeric DR decay (e.g., AGL SSJ3 Goku Angel: -15% DR per turn passed, max -90%)
+    # Rotation appearances are 2 turns apart: T1 (0 elapsed), T3 (2), T5 (4), T7 (6).
+    if prof.mechanics.dr_decay_per_turn_pct > 0:
+        turns_passed = p_idx * 2
+        if ctx.num_phases == 1:
+            phase_hp = int(getattr(ps.phase, "hp", 0) or 0)
+            if phase_hp >= 1_000_000_000:
+                turns_passed = 4  # T5 (3rd appearance) for 1B+ HP single-phase fights
+            elif phase_hp >= 500_000_000:
+                turns_passed = 2  # T3 (2nd appearance) for 500M+ HP single-phase fights
+        decay_pct = turns_passed * prof.mechanics.dr_decay_per_turn_pct
+        if prof.mechanics.dr_decay_cap_pct > 0:
+            decay_pct = min(decay_pct, prof.mechanics.dr_decay_cap_pct)
+        p_dr = max(0, p_dr - decay_pct)
+    if getattr(ps.phase, "disables_dr", False):
+        p_dr = 0
     p_matchup, p_s_vs_e = get_phase_matchup_and_class(active_elem, card.card_class, ps.phase)
+    if getattr(ps.phase, "sa_crits", False):
+        # Boss crits on SA pierce type advantage (treat matchup as at best neutral)
+        p_matchup = min(p_matchup, 0)
     if rev_active and best_trans is not None:
         b_elem = best_trans.element or card.element
         b_pt = best_trans.passive_tags
@@ -605,7 +631,17 @@ def _evaluate_single_phase_damage(
         ctx.max_stage_sa >= 1_800_000
         and ps.normal_atk > 0
         and eff_pre_dr <= 55
-        and (p_dodge < 70 or ps.phase.cancels_dodge)
+        and (
+            p_dodge < 70
+            or (
+                ps.phase.cancels_dodge
+                and (
+                    prof.mechanics.nullifies_guaranteed_hit_turns <= 0
+                    or (1 if ps.phase.phase_index <= 1 else ps.phase.phase_index * 2)
+                    > prof.mechanics.nullifies_guaranteed_hit_turns
+                )
+            )
+        )
     ):
         p_norm_dmg = calculate_damage_taken(
             enemy_atk=ps.normal_atk,

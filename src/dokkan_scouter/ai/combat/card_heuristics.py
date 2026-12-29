@@ -129,6 +129,14 @@ def resolve_phase_timed_defenses(
     phase_dr = base_dr
     phase_guard = base_guard
     cancels_dodge = bool(getattr(phase, "cancels_dodge", False))
+    eff_turn = 1 if p_idx == 0 else (p_idx + 1) * 2
+    null_gh_turns = (
+        int(getattr(def_mech_or_profile.mechanics, "nullifies_guaranteed_hit_turns", 0) or 0)
+        if isinstance(def_mech_or_profile, DefenseProfile)
+        else 0
+    )
+    if cancels_dodge and null_gh_turns > 0 and eff_turn <= null_gh_turns:
+        cancels_dodge = False
     phase_dodge = 0 if cancels_dodge else base_dodge
 
     if isinstance(def_mech_or_profile, DefenseProfile):

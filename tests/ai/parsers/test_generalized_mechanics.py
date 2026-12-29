@@ -633,3 +633,31 @@ def test_slot1_timing11_dr_buildup_and_incoming_ally_support() -> None:
         passive_skill="*Basic effect(s)*\n- All allies' Ki +2 and ATK & DEF 40%",
     )
     assert compute_incoming_ally_support(main_card, [main_card, supp_card]) == 20.0
+
+
+def test_dr_decay_extraction_ssj3_goku_angel() -> None:
+    """Verifies numeric DR decay rate and cap extraction for AGL SSJ3 Goku (Angel) style text."""
+    m1 = extract_generalized_mechanics(
+        "Reduces damage received by 90%; damage reduction rate -15% with each turn passed "
+        "(no more than -90%)"
+    )
+    assert m1.has_turn_decay is True
+    assert m1.dr_decay_per_turn_pct == 15
+    assert m1.dr_decay_cap_pct == 90
+
+    m2 = extract_generalized_mechanics(
+        "*For every turn passed* - ATK & DEF 60% down - Damage reduction rate 10% down "
+        "(no more than 50%)"
+    )
+    assert m2.has_turn_decay is True
+    assert m2.dr_decay_per_turn_pct == 10
+    assert m2.dr_decay_cap_pct == 50
+
+    m3 = extract_generalized_mechanics(
+        "- {passiveImg:once}{passiveImg:forever}Damage reduction rate 90%{passiveImg:up_g}\n"
+        "- {passiveImg:forever}Damage reduction rate 15%{passiveImg:down_r} for every turn passed\n"
+        "(no more than -90%)"
+    )
+    assert m3.has_turn_decay is True
+    assert m3.dr_decay_per_turn_pct == 15
+    assert m3.dr_decay_cap_pct == 90

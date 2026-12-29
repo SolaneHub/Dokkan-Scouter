@@ -229,15 +229,18 @@ def extract_dodge_pct(row: dict[str, Any]) -> float:
     """Extracts evasion/dodge chance percentage from an efficacy row."""
     eff = safe_int(row.get("efficacy_type"), -1)
     calc = safe_int(row.get("calc_option"), -1)
-    if eff == 91 and (calc == 2 or (calc == 0 and safe_int(row.get("eff_value1")) == 100)):
+    if eff == 91 and calc in (0, 2) and safe_float(row.get("eff_value1")) > 0:
         return safe_float(row.get("eff_value1"))
     return 0.0
 
 
 def is_guard_row(row: dict[str, Any]) -> bool:
     """Return True if an efficacy row grants Guard all attacks."""
-    return (
-        safe_int(row.get("efficacy_type"), -1) == 78 and safe_int(row.get("calc_option"), -1) == 0
+    return safe_int(row.get("efficacy_type"), -1) == 78 and safe_int(
+        row.get("calc_option"), -1
+    ) in (
+        0,
+        2,
     )
 
 
@@ -367,10 +370,10 @@ def accumulate_passive_rows(
             dr = extract_dr_pct(row)
             if dr > 0:
                 if is_t1_only:
-                    acc.temp_pre_hit_dr = max(acc.temp_pre_hit_dr, dr)
+                    acc.temp_pre_hit_dr = min(100.0, acc.temp_pre_hit_dr + dr)
                     acc.temp_dr_turns = max(acc.temp_dr_turns, 1)
                 elif is_once == 1 and 1 <= turn < 99:
-                    acc.temp_pre_hit_dr = max(acc.temp_pre_hit_dr, dr)
+                    acc.temp_pre_hit_dr = min(100.0, acc.temp_pre_hit_dr + dr)
                     acc.temp_dr_turns = max(acc.temp_dr_turns, turn)
                 elif is_once == 1 and turn >= 99:
                     acc.pre_hit_dr = max(acc.pre_hit_dr, dr)
@@ -392,7 +395,7 @@ def accumulate_passive_rows(
                     acc.prob_dodge_chance += min(float(prob), dodge_val)
                 elif prob >= 100:
                     if is_t1_only or (is_once == 1 and 1 <= turn < 99):
-                        acc.temp_dodge_chance = max(acc.temp_dodge_chance, dodge_val)
+                        acc.temp_dodge_chance = min(100.0, acc.temp_dodge_chance + dodge_val)
                         acc.temp_dodge_turns = max(acc.temp_dodge_turns, 1 if is_t1_only else turn)
                     else:
                         acc.dodge_chance += dodge_val
@@ -463,12 +466,16 @@ def accumulate_passive_rows(
             acc.slot1_dodge += extract_dodge_pct(row)
             if is_guard_row(row):
                 acc.slot1_guard = True
+            if safe_int(row.get("efficacy_type"), -1) == 52:
+                acc.has_survive_ko = True
         elif timing == 11 and is_slot23_position_row(row):
             acc.phase2_def_pct += extract_def_pct(row)
             acc.post_attack_dr_add += extract_dr_pct(row)
             acc.dodge_chance += extract_dodge_pct(row)
             if is_guard_row(row):
                 acc.post_attack_guard = True
+            if safe_int(row.get("efficacy_type"), -1) == 52:
+                acc.has_survive_ko = True
         elif (
             timing == 2
             and is_unconditional_or_entrance(row, entrance_active=entrance_active)
@@ -508,3 +515,60 @@ def accumulate_passive_rows(
         ):
             acc.per_attack_dr_step = max(acc.per_attack_dr_step, safe_float(row.get("eff_value1")))
             acc.per_attack_dr_cap = max(acc.per_attack_dr_cap, safe_float(row.get("eff_value2")))
+        else:
+            # Handle timed entry-turn buffs (causality_type=51, optionally paired with 19/34)
+            cau_rows = cast("list[dict[str, Any]]", row.get("causality_rows") or [])
+            ctypes = {safe_int(c.get("causality_type"), -1) for c in cau_rows}
+            if (
+                cau_rows
+                and safe_int(row.get("probability"), 100) >= 100
+                and 51 in ctypes
+                and ctypes.issubset({19, 34, 51})
+            ):
+                dur = max(
+                    (
+                        safe_int(c.get("cau_val1"), 0)
+                        for c in cau_rows
+                        if safe_int(c.get("causality_type"), -1) == 51
+                    ),
+                    default=0,
+                )
+                if dur > 0:
+                    d_val = extract_dodge_pct(row)
+                    dr_val = extract_dr_pct(row)
+                    g_val = is_guard_row(row)
+                    if 19 in ctypes:
+                        is_s1 = any(
+                            safe_int(c.get("causality_type"), -1) == 19
+                            and safe_int(c.get("cau_val1"), -1) == 0
+                            for c in cau_rows
+                        )
+                        if is_s1:
+                            if d_val > 0:
+                                acc.slot1_dodge = min(100.0, acc.slot1_dodge + d_val)
+                            if dr_val > 0:
+                                acc.slot1_dr = min(100.0, acc.slot1_dr + dr_val)
+                            if g_val:
+                                acc.slot1_guard = True
+                    else:
+                        if d_val > 0:
+                            acc.temp_dodge_turns = max(acc.temp_dodge_turns, dur)
+                            acc.temp_dodge_chance = min(
+                                100.0, max(acc.temp_dodge_chance, acc.dodge_chance) + d_val
+                            )
+                        if dr_val > 0:
+                            acc.temp_dr_turns = max(acc.temp_dr_turns, dur)
+                            acc.temp_pre_hit_dr = min(
+                                100.0, max(acc.temp_pre_hit_dr, acc.pre_hit_dr) + dr_val
+                            )
+                        if g_val:
+                            acc.temp_guard_turns = max(acc.temp_guard_turns, dur)
+                            acc.temp_pre_hit_guard = True
+                        if safe_int(row.get("efficacy_type"), -1) == 52:
+                            acc.has_survive_ko = True
+            elif (
+                not cau_rows
+                and safe_int(row.get("probability"), 100) >= 100
+                and safe_int(row.get("efficacy_type"), -1) == 52
+            ):
+                acc.has_survive_ko = True
