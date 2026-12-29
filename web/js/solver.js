@@ -505,6 +505,95 @@ export function initSolverView(container, store) {
     };
     const r1SharedLinks = getSharedLinks(api.result?.rot1_shared_links, r1s1, r1s2);
     const r2SharedLinks = getSharedLinks(api.result?.rot2_shared_links, r2s1, r2s2);
+    const dynRotations = Array.isArray(api.result?.dynamic_rotations)
+      ? api.result.dynamic_rotations.filter(
+          (sh) => sh?.rotation === "Rotation 1" || sh?.rotation === "Rotation 2",
+        )
+      : [];
+    const shiftByRot = new Map(dynRotations.map((sh) => [String(sh.rotation), sh]));
+    const allSlotsForShift = [r1s1, r1s2, r2s1, r2s2, f1, f2, friend].filter(Boolean);
+    const floaterSlots = [
+      { key: "fl3", label: "FL 3", unit: friend, idx: 6 },
+      { key: "fl1", label: "FL 1", unit: f1, idx: 4 },
+      { key: "fl2", label: "FL 2", unit: f2, idx: 5 },
+    ];
+    const swapPlanByRot = new Map();
+    const swapByFloaterKey = new Map();
+    dynRotations.forEach((sh, i) => {
+      const rotLabel = String(sh.rotation);
+      const isRot1 = rotLabel === "Rotation 1";
+      const shId = Number(sh.card_id);
+      const tempUnit =
+        allSlotsForShift.find((u) => Number(u?.id) === shId) || (isRot1 ? r1s1 : r2s1);
+      const targetFl = floaterSlots[i] || floaterSlots[0];
+      const safeKey = rotLabel.toLowerCase().replace(/\s+/g, "-");
+      const plan = {
+        rotLabel,
+        safeKey,
+        tempUnit,
+        tempName: String(tempUnit?.name ?? sh.name ?? "Unit").replace(/\n/g, " "),
+        replacementUnit: targetFl.unit || friend || f1 || f2,
+        floaterKey: targetFl.key,
+        floaterLabel: targetFl.label,
+        baseIdx: isRot1 ? 0 : 2,
+        rotShort: isRot1 ? "R1" : "R2",
+      };
+      swapPlanByRot.set(rotLabel, plan);
+      swapByFloaterKey.set(targetFl.key, plan);
+    });
+    const buildRotationCardHtml = (rotLabel, s1, s2, baseLinks, baseIdx) => {
+      const plan = swapPlanByRot.get(rotLabel);
+      if (!plan) {
+        return `
+              <section class="v6-card rotation-card" aria-label="${escapeHtml(rotLabel)}">
+                <div class="card-header rot-card-header">
+                  <h2 class="card-title">${escapeHtml(rotLabel.toUpperCase())}</h2>
+                  <div class="rot-links-badges">${renderLinkBadges(baseLinks)}</div>
+                </div>
+                <div class="rotation-pair">
+                  ${renderUnitTile(s1, "SLOT 1", false, baseIdx, store, selectedUnitId)}
+                  ${renderUnitTile(s2, "SLOT 2", false, baseIdx + 1, store, selectedUnitId)}
+                </div>
+              </section>`;
+      }
+      const newS1 = s2;
+      const newS2 = plan.replacementUnit;
+      const newLinks = getSharedLinks(null, newS1, newS2);
+      const safeKey = escapeHtml(plan.safeKey);
+      const tempName = escapeHtml(plan.tempName);
+      return `
+              <section class="v6-card rotation-card" data-dyn-rot="${safeKey}" aria-label="${escapeHtml(rotLabel)}">
+                <div class="card-header rot-card-header">
+                  <div class="rot-phase-group">
+                    <h2 class="card-title">${escapeHtml(rotLabel.toUpperCase())}</h2>
+                    <div class="rot-phase-tabs" role="tablist" aria-label="${escapeHtml(rotLabel)} phase">
+                      <button type="button" class="rot-phase-btn" role="tab" aria-selected="true" data-rot-phase="turn1" data-rot-target="${safeKey}">TURN 1</button>
+                      <button type="button" class="rot-phase-btn" role="tab" aria-selected="false" data-rot-phase="later" data-rot-target="${safeKey}">AFTER INTRO</button>
+                    </div>
+                  </div>
+                  <div class="rot-links-badges" data-rot-pane="${safeKey}-turn1">${renderLinkBadges(baseLinks)}</div>
+                  <div class="rot-links-badges" data-rot-pane="${safeKey}-later" style="display: none;">${renderLinkBadges(newLinks)}</div>
+                </div>
+                <div class="rotation-pair" data-rot-pane="${safeKey}-turn1">
+                  ${renderUnitTile(s1, "SLOT 1 · T1", false, baseIdx, store, selectedUnitId)}
+                  ${renderUnitTile(s2, "SLOT 2", false, baseIdx + 1, store, selectedUnitId)}
+                </div>
+                <div class="rotation-pair" data-rot-pane="${safeKey}-later" style="display: none;">
+                  ${renderUnitTile(newS1, "SLOT 1", false, baseIdx + 1, store, selectedUnitId)}
+                  ${renderUnitTile(newS2, "SLOT 2", false, 6, store, selectedUnitId)}
+                </div>
+                <div class="rot-phase-note" data-rot-pane="${safeKey}-later" style="display: none;">
+                  <span class="v6-rule-dot is-warn" aria-hidden="true"></span>
+                  <span><strong>${tempName}</strong> moves to Slot 3 after its temporary Guard/DR expires.</span>
+                </div>
+              </section>`;
+    };
+    const renderFloaterSlotHtml = (flKey, label, unit, idx) => {
+      const plan = swapByFloaterKey.get(flKey);
+      if (!plan) return renderUnitTile(unit, label, true, idx, store, selectedUnitId);
+      const rk = escapeHtml(plan.safeKey);
+      return `<div data-fl-swap-rot="${rk}" data-fl-swap="turn1">${renderUnitTile(unit, label, true, idx, store, selectedUnitId)}</div><div data-fl-swap-rot="${rk}" data-fl-swap="later" style="display: none;">${renderUnitTile(plan.tempUnit, `${label} · FROM ${plan.rotShort}`, true, plan.baseIdx, store, selectedUnitId)}</div>`;
+    };
 
     container.innerHTML = `
       <div class="solver-shell">
@@ -515,27 +604,8 @@ export function initSolverView(container, store) {
             ${missionsBarHtml}
 
             <div class="solver-area-rotations">
-              <section class="v6-card rotation-card" aria-label="Rotation 1">
-                <div class="card-header rot-card-header">
-                  <h2 class="card-title">ROTATION 1</h2>
-                  <div class="rot-links-badges">${renderLinkBadges(r1SharedLinks)}</div>
-                </div>
-                <div class="rotation-pair">
-                  ${renderUnitTile(r1s1, "SLOT 1", false, 0, store, selectedUnitId)}
-                  ${renderUnitTile(r1s2, "SLOT 2", false, 1, store, selectedUnitId)}
-                </div>
-              </section>
-
-              <section class="v6-card rotation-card" aria-label="Rotation 2">
-                <div class="card-header rot-card-header">
-                  <h2 class="card-title">ROTATION 2</h2>
-                  <div class="rot-links-badges">${renderLinkBadges(r2SharedLinks)}</div>
-                </div>
-                <div class="rotation-pair">
-                  ${renderUnitTile(r2s1, "SLOT 1", false, 2, store, selectedUnitId)}
-                  ${renderUnitTile(r2s2, "SLOT 2", false, 3, store, selectedUnitId)}
-                </div>
-              </section>
+              ${buildRotationCardHtml("Rotation 1", r1s1, r1s2, r1SharedLinks, 0)}
+              ${buildRotationCardHtml("Rotation 2", r2s1, r2s2, r2SharedLinks, 2)}
             </div>
 
             <section class="v6-card floaters-card solver-area-floaters" aria-label="Slot 3 Floaters">
@@ -543,9 +613,9 @@ export function initSolverView(container, store) {
                 <h2 class="card-title">SLOT 3 · FLOATERS</h2>
               </div>
               <div class="floaters-row">
-                ${renderUnitTile(f1, "FL 1", true, 4, store, selectedUnitId)}
-                ${renderUnitTile(f2, "FL 2", true, 5, store, selectedUnitId)}
-                ${renderUnitTile(friend, "FL 3", true, 6, store, selectedUnitId)}
+                ${renderFloaterSlotHtml("fl1", "FL 1", f1, 4)}
+                ${renderFloaterSlotHtml("fl2", "FL 2", f2, 5)}
+                ${renderFloaterSlotHtml("fl3", "FL 3", friend, 6)}
               </div>
             </section>
 
@@ -593,6 +663,28 @@ export function initSolverView(container, store) {
     `;
 
     bindControls(event, solved.squad);
+
+    // Inline TURN 1 / AFTER INTRO toggle inside dynamic rotation cards
+    for (const tabBtn of container.querySelectorAll("[data-rot-phase]")) {
+      tabBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const phase = tabBtn.getAttribute("data-rot-phase");
+        const target = tabBtn.getAttribute("data-rot-target");
+        if (!phase || !target) return;
+        const cardEl = tabBtn.closest("[data-dyn-rot]");
+        if (!cardEl) return;
+        for (const btn of cardEl.querySelectorAll("[data-rot-phase]")) {
+          const active = btn.getAttribute("data-rot-phase") === phase;
+          btn.setAttribute("aria-selected", active ? "true" : "false");
+        }
+        for (const pane of cardEl.querySelectorAll("[data-rot-pane]")) {
+          pane.style.display = pane.getAttribute("data-rot-pane") === `${target}-${phase}` ? "" : "none";
+        }
+        for (const flPane of container.querySelectorAll(`[data-fl-swap-rot="${target}"]`)) {
+          flPane.style.display = flPane.getAttribute("data-fl-swap") === phase ? "" : "none";
+        }
+      });
+    }
 
     // Inline Hidden Potential cycle (re-solves with updated HiPo %)
     for (const hipoBtn of container.querySelectorAll("[data-cycle-hipo]")) {
