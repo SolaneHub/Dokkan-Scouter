@@ -604,3 +604,105 @@ def test_desktop_api_corrupt_box_and_dokkandb_failures(
         forced_leader_id=make_test_card(100, "Super Saiyan Goku").id,
     )
     _assert_solve_ok_schema(lazy_ok)
+
+
+def test_support_items_standby_conflict_and_tactical_notes() -> None:
+    from types import SimpleNamespace
+
+    from dokkan_scouter.ai.catalogs.support_catalog import get_recommended_support_items
+    from dokkan_scouter.ai.parsers.card_mechanics_parser import (
+        ParsedStandby,
+        score_structured_mechanics,
+    )
+    from dokkan_scouter.ui.desktop_tactical import build_tactical_notes
+
+    default_items = get_recommended_support_items(max_items=2)
+    assert [it["name"] for it in default_items] == ["Whis", "Ghost Usher"]
+
+    lock_stage = SimpleNamespace(
+        max_item_slots=2,
+        phases=[
+            SimpleNamespace(
+                phase_index=1,
+                locks_slots=True,
+                sa_guaranteed_slot0=False,
+                cancels_dodge=False,
+                has_aoe=False,
+            )
+        ],
+        mechanics=SimpleNamespace(charge_or_turn_limit=True, damage_threshold_zero=False),
+        is_multi_battle=False,
+    )
+    lock_items = get_recommended_support_items(boss_stage=lock_stage)
+    assert [it["name"] for it in lock_items] == ["Ghost Usher", "Whis"]
+    assert "Priority pick" in lock_items[0]["tactical_timing"]
+
+    standby = ParsedStandby(name="Test Standby", min_turn=3)
+    _, _, no_conflict_pen = score_structured_mechanics(
+        active=None,
+        domain=None,
+        standby=standby,
+        leader_class="Super",
+        has_team_standby_conflict=False,
+    )
+    delta_c, _, conflict_pen = score_structured_mechanics(
+        active=None,
+        domain=None,
+        standby=standby,
+        leader_class="Super",
+        has_team_standby_conflict=True,
+    )
+    assert not any("Standby Conflict" in p for p in no_conflict_pen)
+    assert delta_c < 0
+    assert any("Standby Conflict" in p for p in conflict_pen)
+
+    c1 = DokkanCard.from_dict(
+        {
+            "id": 201,
+            "name": "Standby Hero A",
+            "rarity": "LR",
+            "passive_skill": "ATK & DEF +150%; activates Standby Skill; directs enemy attacks for 1 turn",
+        }
+    )
+    c2 = DokkanCard.from_dict(
+        {
+            "id": 202,
+            "name": "Standby Hero B",
+            "rarity": "LR",
+            "passive_skill": "ATK & DEF +150%; revives when HP is 50% or less; Giant Form for 2 turns",
+            "standby_skill_name": "Spirit Bomb",
+        }
+    )
+    orb_u1 = DokkanCard.from_dict(
+        {
+            "id": 301,
+            "name": "Hungry Hero A",
+            "rarity": "LR",
+            "passive_skill": "ATK & DEF +150%; reduces damage received by 30% with 3 or more Ki Spheres obtained",
+        }
+    )
+    orb_u2 = DokkanCard.from_dict(
+        {
+            "id": 302,
+            "name": "Hungry Hero B",
+            "rarity": "LR",
+            "passive_skill": "ATK & DEF +150%; guards all attacks with 2 or more Rainbow Ki Spheres obtained",
+        }
+    )
+    rot_pair = SimpleNamespace(slot1=orb_u1, slot2=orb_u2)
+    rec = SimpleNamespace(
+        leader=None, friend_leader=None, rotation_a=rot_pair, rotation_b=rot_pair, floaters=[]
+    )
+    notes = build_tactical_notes(rec, lock_stage, [c1, c2], [c1, c2])
+    cats = {n["category"] for n in notes}
+    assert {
+        "Items",
+        "Item Timing",
+        "Standby",
+        "Taunt",
+        "Revive",
+        "Giant Form",
+        "Ki / Orbs",
+    }.issubset(cats)
+    item_timings = {n.get("timing") for n in notes if n["category"] == "Item Timing"}
+    assert "F1" in item_timings

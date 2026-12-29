@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import re
 from typing import TYPE_CHECKING, Any, cast
 
 from dokkan_scouter.ai.models.boss_models import BossStage
@@ -188,6 +189,139 @@ def serialize_card(card: Any, *, potential_override: int | None = None) -> dict[
         raw_pot = int(getattr(card, "potential_percent", 0) or 0)
     is_rbw = bool(getattr(card, "is_rainbow", False) or raw_pot >= 100)
     pot = 100 if is_rbw else max(raw_pot, 55)
+    base_pt = (
+        getattr(card.base_form, "passive_tags", None)
+        if getattr(card, "base_form", None) is not None
+        else None
+    )
+    base_dr = int(getattr(base_pt, "dr_base_percent", 0) or 0) if base_pt else 0
+    base_guard = bool(getattr(base_pt, "has_guard", False)) if base_pt else False
+    base_dodge = int(getattr(base_pt, "dodge_chance_percent", 0) or 0) if base_pt else 0
+    base_stacks_def = bool(getattr(card, "has_stacking_def", False))
+    act_eff_low = str(getattr(card, "active_skill_effect", "") or "").lower()
+    active_has_taunt = "directs enemy" in act_eff_low and "attack" in act_eff_low
+
+    forms: list[dict[str, Any]] = []
+    for f in cast("list[Any]", getattr(card, "transformations", None) or []):
+        fid = int(getattr(f, "form_id", 0) or 0)
+        fname = str(getattr(f, "form_name", "") or "").replace("\n", " ").strip()
+        fturn = int(getattr(f, "min_turn", 0) or 0)
+        if fid > 0 and fname and fturn >= 1:
+            f_pt = getattr(f, "passive_tags", None)
+            has_form_data = bool(str(getattr(f, "passive_skill_text", "") or "").strip())
+            f_dr = int(getattr(f_pt, "dr_base_percent", 0) or 0) if (f_pt and has_form_data) else 0
+            f_guard = bool(getattr(f_pt, "has_guard", False)) if (f_pt and has_form_data) else False
+            f_dodge = (
+                int(getattr(f_pt, "dodge_chance_percent", 0) or 0)
+                if (f_pt and has_form_data)
+                else 0
+            )
+            f_revive = (
+                bool(getattr(f_pt, "has_revive", False)) if (f_pt and has_form_data) else False
+            )
+            f_taunt = bool(getattr(f_pt, "has_taunt", False)) if (f_pt and has_form_data) else False
+            is_reversible_pair = " + " in name or " + " in fname
+            has_taunt_trigger = f_taunt or (not is_reversible_pair and active_has_taunt)
+
+            # Decide if switching is generally sensible (only penalize when form passive is known!)
+            is_revive_exchange = f_revive or (
+                "/" in name
+                and any(
+                    tok in passive_desc.lower()
+                    for tok in ("revive", "revival", "when the character is ko")
+                )
+            )
+            loses_guard = (
+                has_form_data
+                and not is_revive_exchange
+                and not has_taunt_trigger
+                and base_guard
+                and not f_guard
+                and f_dr < base_dr + 20
+            )
+            loses_dr = (
+                has_form_data
+                and not is_revive_exchange
+                and not has_taunt_trigger
+                and base_dr >= 30
+                and f_dr < base_dr
+                and not f_guard
+                and f_dodge < 70
+            )
+            is_upgrade = (
+                (f_guard and not base_guard)
+                or f_dr > base_dr
+                or f_dodge > max(base_dodge, 49)
+                or is_revive_exchange
+                or has_taunt_trigger
+            )
+            if loses_guard:
+                recommended = False
+                reason = "Optional — base keeps Guard"
+            elif loses_dr:
+                recommended = False
+                reason = f"Optional — base has higher DR ({base_dr}% vs {f_dr}%)"
+            elif has_form_data and base_stacks_def and not is_upgrade and fturn <= 4:
+                recommended = False
+                reason = "Optional — delay switch to keep stacking DEF"
+            elif is_upgrade:
+                recommended = True
+                if has_taunt_trigger:
+                    reason = "Recommended — Taunt + Transformation"
+                elif is_revive_exchange:
+                    reason = "Revive Exchange — switches after K.O. revive"
+                elif f_guard and not base_guard:
+                    reason = "Recommended — gains Guard"
+                elif f_dr > base_dr:
+                    reason = "Recommended — DR " + f"{base_dr}% → {f_dr}%"
+                else:
+                    reason = f"Recommended — {f_dodge}% Dodge"
+            else:
+                recommended = True
+                reason = f"Available Turn {fturn}+"
+
+            is_rev_ex_form = " + " in fname
+            if has_taunt_trigger:
+                form_mech = "taunt"
+            elif is_revive_exchange:
+                form_mech = "revive"
+            elif "giant" in fname.lower() or "rage" in fname.lower():
+                form_mech = "giant form"
+            elif bool(
+                getattr(card, "standby_skill_name", "") or getattr(card, "has_standby", False)
+            ) and (fturn <= 4 or " + " not in name):
+                form_mech = "standby"
+            elif is_rev_ex_form:
+                form_mech = "switch"
+            else:
+                form_mech = "transform"
+
+            raw_f_links = cast("list[Any]", getattr(f, "links", None) or [])
+            dur_match = re.search(
+                r"\bfor\s+(\d+)\s+turns?\b",
+                f"{getattr(card, 'active_skill_effect', '') or ''} {getattr(card, 'standby_skill_effect', '') or ''}"
+                if form_mech in ("giant form", "standby")
+                else str(getattr(f, "passive_skill_text", "") or ""),
+                re.IGNORECASE,
+            )
+            duration_turns: int | None = None
+            if form_mech == "giant form":
+                duration_turns = int(dur_match.group(1)) if dur_match else 2
+            elif form_mech == "standby":
+                duration_turns = int(dur_match.group(1)) if dur_match else 5
+            forms.append(
+                {
+                    "form_id": fid,
+                    "name": fname,
+                    "min_turn": fturn,
+                    "thumb_url": resolve_thumb_src(fid),
+                    "links": [str(lnk) for lnk in raw_f_links],
+                    "recommended": recommended,
+                    "reason": reason,
+                    "mechanic": form_mech,
+                    "duration_turns": duration_turns,
+                }
+            )
     return {
         "card_id": cid,
         "name": name,
@@ -203,6 +337,7 @@ def serialize_card(card: Any, *, potential_override: int | None = None) -> dict[
         "passive_summary": passive_desc,
         "links": links,
         "kit_tags": extract_kit_tags(card),
+        "forms": forms,
         "slot1_def": "-",
         "slot2_def": "-",
         "thumb_url": resolve_thumb_src(cid),
