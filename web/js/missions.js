@@ -9,6 +9,31 @@ const MISSIONS_STORAGE_KEY = "dokkan_scouter_missions_v1";
 /** @type {Set<() => void>} */
 const missionListeners = new Set();
 
+/** @type {string | null} */
+let pendingMissionHandoffEventId = null;
+
+/**
+ * Marks the next navigation to #solver/:eventId as a handoff from #missions/:eventId
+ * so the solver preserves the selected mission IDs instead of resetting them.
+ * @param {string | null | undefined} eventId
+ */
+export function markMissionHandoff(eventId) {
+  pendingMissionHandoffEventId = eventId ? String(eventId) : null;
+}
+
+/**
+ * Consumes the one-shot mission handoff flag if it matches eventId.
+ * @param {string | null | undefined} eventId
+ * @returns {boolean}
+ */
+export function consumeMissionHandoff(eventId) {
+  if (!eventId || pendingMissionHandoffEventId !== String(eventId)) {
+    return false;
+  }
+  pendingMissionHandoffEventId = null;
+  return true;
+}
+
 /** @param {unknown} value */
 function escapeHtml(value) {
   return String(value ?? "")
@@ -376,11 +401,13 @@ export function initMissionsView(container, store) {
         if (bundle && Array.isArray(bundle.mission_ids)) {
           setSelectedMissionIds(currentEventId ?? "", bundle.mission_ids.map(String));
         }
+        markMissionHandoff(currentEventId);
         store.navigate("solver", currentEventId);
       });
     }
 
     container.querySelector("#btn-solve-selected-missions")?.addEventListener("click", () => {
+      markMissionHandoff(currentEventId);
       store.navigate("solver", currentEventId);
     });
   }
