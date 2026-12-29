@@ -88,6 +88,52 @@ def is_first_appearance_slot1_only(card: DokkanCard) -> bool:
     return (temp_guard or temp_dr) and not has_perm_safety
 
 
+def build_dynamic_rotation_shifts(
+    rot_a: RotationPair,
+    rot_b: RotationPair,
+    floaters: list[DokkanCard],
+    boss_stage: Any = None,
+) -> list[dict[str, Any]]:
+    """Returns structured before/after Slot 1 -> Slot 3 rotation shifts for temporary-intro units."""
+    _ = boss_stage
+    seen: set[int] = set()
+    shifts: list[dict[str, Any]] = []
+    for rot_label, rot in (("Rotation 1", rot_a), ("Rotation 2", rot_b)):
+        c = rot.slot1
+        cid = int(getattr(c, "id", 0) or 0)
+        if cid in seen or not is_first_appearance_slot1_only(c):
+            continue
+        seen.add(cid)
+        shifts.append(
+            {
+                "card_id": cid,
+                "name": str(c.name).replace("\n", " ").strip(),
+                "rotation": rot_label,
+                "turn1_slot": "Slot 1",
+                "later_slot": "Slot 3 · Floater",
+                "partner": str(rot.slot2.name).replace("\n", " ").strip(),
+                "reason": "Temporary Guard/DR",
+            }
+        )
+    for fl in floaters:
+        cid = int(getattr(fl, "id", 0) or 0)
+        if cid in seen or not is_first_appearance_slot1_only(fl):
+            continue
+        seen.add(cid)
+        shifts.append(
+            {
+                "card_id": cid,
+                "name": str(fl.name).replace("\n", " ").strip(),
+                "rotation": "Floater",
+                "turn1_slot": "Slot 1 (1st app.)",
+                "later_slot": "Slot 3 · Floater",
+                "partner": "",
+                "reason": "Temporary Guard/DR",
+            }
+        )
+    return shifts
+
+
 def build_dynamic_rotation_notes(
     rot_a: RotationPair,
     rot_b: RotationPair,
@@ -95,20 +141,15 @@ def build_dynamic_rotation_notes(
     boss_stage: Any = None,
 ) -> list[str]:
     """Generates concise dynamic rotation notes for temporary Slot 1 / first-appearance units."""
-    phases: list[Any] = list(getattr(boss_stage, "phases", None) or ())
-    if boss_stage is not None and len(phases) < 3:
-        return []
-    notes = [
-        f"{fl.name}: Slot 1 on first appearance (temporary Guard/DR), then float in Slot 3."
-        for fl in floaters
-        if is_first_appearance_slot1_only(fl)
+    shifts = build_dynamic_rotation_shifts(rot_a, rot_b, floaters, boss_stage=boss_stage)
+    return [
+        (
+            f"{s['name']}: holds Slot 1 initially; float to Slot 3 once temporary Guard/DR expires."
+            if s["rotation"].startswith("Rotation")
+            else f"{s['name']}: Slot 1 on first appearance (temporary Guard/DR), then float in Slot 3."
+        )
+        for s in shifts
     ]
-    notes.extend(
-        f"{rot.slot1.name}: holds Slot 1 initially; float to Slot 3 once temporary Guard/DR expires."
-        for rot in (rot_a, rot_b)
-        if is_first_appearance_slot1_only(rot.slot1)
-    )
-    return notes
 
 
 def _pre_hit_aoe_bonus(card: DokkanCard, *, cancels_dodge: bool) -> float:

@@ -10,6 +10,7 @@ from collections import deque
 from typing import TYPE_CHECKING, Any, cast
 
 from dokkan_scouter import __version__
+from dokkan_scouter.ai.combat.rotations import build_dynamic_rotation_shifts
 from dokkan_scouter.ai.solver.mission_solver import (
     ChallengeMission,
     MissionBatch,
@@ -657,6 +658,9 @@ class DesktopScouterApi:
             "rot2_shared_ki_links": list(rec.rotation_b.shared_ki_links),
             "recommended_items": list(rec.recommended_items),
             "loadout": build_loadout(all_team_cards, stage),
+            "dynamic_rotations": build_dynamic_rotation_shifts(
+                rec.rotation_a, rec.rotation_b, rec.floaters, boss_stage=stage
+            ),
             "tactical_notes": build_tactical_notes(rec, stage, all_team_cards, roster_7),
             "bench": build_bench_shortlist(shortlist or [], serialize_card),
             "tactical_analysis": str(rec.tactical_analysis or ""),

@@ -9,6 +9,10 @@ from dokkan_scouter.ai.catalogs.support_catalog import (
     get_recommended_support_memory,
 )
 from dokkan_scouter.ai.combat.card_heuristics import is_slot1_viable
+from dokkan_scouter.ai.combat.rotations import (
+    build_dynamic_rotation_notes,
+    build_dynamic_rotation_shifts,
+)
 from dokkan_scouter.ai.models.defense_profile import resolve_exchange_unlock_turn
 from dokkan_scouter.ai.solver.scoring import (
     calculate_team_conditional_defense,
@@ -462,6 +466,26 @@ def build_tactical_notes(
                 "title": "Inactive Entrance Animation",
                 "detail": ", ".join(dict.fromkeys(inactive_ent)),
             }
+        )
+
+    # 5. Dynamic rotation transitions (first-appearance Slot 1 -> float in Slot 3)
+    rot_a = getattr(rec, "rotation_a", None)
+    rot_b = getattr(rec, "rotation_b", None)
+    floaters_list = list(getattr(rec, "floaters", None) or [])
+    if rot_a is not None and rot_b is not None:
+        dyn_shifts = build_dynamic_rotation_shifts(
+            rot_a, rot_b, floaters_list, boss_stage=stage_obj
+        )
+        dyn_notes = build_dynamic_rotation_notes(rot_a, rot_b, floaters_list, boss_stage=stage_obj)
+        notes.extend(
+            {
+                "category": "Rotation",
+                "severity": "warn",
+                "title": f"{sh['rotation']}: Turn 1 → Float",
+                "detail": dn,
+            }
+            for sh, dn in zip(dyn_shifts, dyn_notes, strict=False)
+            if sh["rotation"].startswith("Rotation")
         )
 
     return notes
