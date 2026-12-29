@@ -494,7 +494,7 @@ def test_optimize_rotations_splits_two_self_revive_units() -> None:
         id=9001,
         name="Revive Unit A",
         element=12,
-        rarity="LR",
+        rarity=5,
         links=links,
         passive_skill="ATK & DEF +200%; guard all attacks; revives when KO'd from the 3rd turn",
     )
@@ -502,7 +502,7 @@ def test_optimize_rotations_splits_two_self_revive_units() -> None:
         id=9002,
         name="Revive Unit B",
         element=10,
-        rarity="LR",
+        rarity=5,
         links=links,
         passive_skill="ATK & DEF +200%; guard all attacks; revives when KO'd from the 3rd turn",
     )
@@ -511,7 +511,7 @@ def test_optimize_rotations_splits_two_self_revive_units() -> None:
             id=9003 + i,
             name=f"Filler {i}",
             element=11,
-            rarity="LR",
+            rarity=5,
             links=links,
             passive_skill="ATK & DEF +200%; guard all attacks",
         )
@@ -531,7 +531,7 @@ def test_optimize_rotations_puts_self_revive_left_of_ally_revive() -> None:
         id=1032121,
         name="Future Gohan / Trunks",
         element=12,
-        rarity="LR",
+        rarity=5,
         links=shared,
         passive_skill="ATK & DEF +200%; guard all attacks; revives when KO'd by exchanging",
     )
@@ -539,7 +539,7 @@ def test_optimize_rotations_puts_self_revive_left_of_ally_revive() -> None:
         id=1023421,
         name="Future Gohan & Trunks",
         element=10,
-        rarity="LR",
+        rarity=5,
         links=shared,
         passive_skill=(
             "ATK & DEF +200%; guard all attacks; revives when KO'd; "
@@ -550,7 +550,7 @@ def test_optimize_rotations_puts_self_revive_left_of_ally_revive() -> None:
         id=9100,
         name="Slot 1 Tank",
         element=13,
-        rarity="LR",
+        rarity=5,
         links=["Shocking Speed", "Fierce Battle", "Prepared for Battle"],
         passive_skill="ATK & DEF +200%; guard all attacks",
     )
@@ -561,7 +561,7 @@ def test_optimize_rotations_puts_self_revive_left_of_ally_revive() -> None:
                 id=9101 + i,
                 name=f"Other {i}",
                 element=13,
-                rarity="UR",
+                rarity=4,
                 links=["Shocking Speed"],
                 passive_skill="ATK & DEF +120%",
             )

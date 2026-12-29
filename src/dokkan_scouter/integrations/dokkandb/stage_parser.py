@@ -218,7 +218,7 @@ def _build_super_attacks(
     return super_attacks
 
 
-def _extract_enemy_skill_modifiers(
+def extract_enemy_skill_modifiers(
     skills: list[dict[str, Any]],
     *,
     actions_per_turn: int = 1,
@@ -390,7 +390,7 @@ def assemble_stage_boss_summary(
                     if s.get("name")
                 ]
 
-                skill_mods = _extract_enemy_skill_modifiers(
+                skill_mods = extract_enemy_skill_modifiers(
                     raw_skills, actions_per_turn=max(1, e_actions)
                 )
                 action_summary = _build_action_summary(_collect_chained_ai_groups(ai_type, ai_map))
@@ -535,4 +535,4 @@ def assemble_stage_boss_summary(
     return summary
 
 
-__all__ = ["assemble_stage_boss_summary"]
+__all__ = ["assemble_stage_boss_summary", "extract_enemy_skill_modifiers"]

@@ -317,10 +317,10 @@ class TestFetchChallengeMissions:
 
 
 def test_extract_enemy_skill_modifiers_covers_all_audit_patterns() -> None:
-    from dokkan_scouter.integrations.dokkandb.stage_parser import _extract_enemy_skill_modifiers
+    from dokkan_scouter.integrations.dokkandb.stage_parser import extract_enemy_skill_modifiers
 
     # Per-attack performed (e.g. Frieza 17840045: +5% × 9 actions × 2 turns = 90%)
-    mods_atk = _extract_enemy_skill_modifiers(
+    mods_atk = extract_enemy_skill_modifiers(
         [
             {
                 "efficacy_type": 25,
@@ -337,7 +337,7 @@ def test_extract_enemy_skill_modifiers_covers_all_audit_patterns() -> None:
     assert mods_atk["atk_boost_max_pct"] == 100
 
     # Per-attack received (+10% × ~8 player attacks over 2 turns, capped at 50%)
-    mods_recv = _extract_enemy_skill_modifiers(
+    mods_recv = extract_enemy_skill_modifiers(
         [
             {
                 "efficacy_type": 25,
@@ -353,7 +353,7 @@ def test_extract_enemy_skill_modifiers_covers_all_audit_patterns() -> None:
     assert mods_recv["atk_boost_guaranteed_pct"] == 50
 
     # Deactivate DR/Crit, SA crits, and % max HP burn damage (not flat fixed damage)
-    mods_misc = _extract_enemy_skill_modifiers(
+    mods_misc = extract_enemy_skill_modifiers(
         [
             {
                 "efficacy_type": 22,
