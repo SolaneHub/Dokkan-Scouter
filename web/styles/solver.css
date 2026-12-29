@@ -781,6 +781,13 @@
   text-overflow: ellipsis;
 }
 
+.v6-unit-role.is-mech-ready {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.25;
+}
+
 .v6-unit-info.is-floater .v6-unit-role {
   flex: 1 1 auto;
   min-inline-size: 0;
@@ -2172,6 +2179,7 @@ dialog.scouter-dialog::backdrop {
 
 .rot-phase-tabs {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   padding: 2px;
@@ -2276,6 +2284,43 @@ dialog.scouter-dialog::backdrop {
 
 .mech-word {
   font-weight: 700;
+}
+
+.rot-turn-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.rot-turn-pill.is-on {
+  color: var(--accent-orange);
+  background: color-mix(in srgb, var(--accent-orange) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent-orange) 35%, transparent);
+}
+
+.rotation-card.is-off-turn,
+.fl-slot-wrap.is-off-turn {
+  opacity: 0.44;
+  transition: opacity 0.16s ease;
+}
+
+.rotation-card.is-active-turn,
+.fl-slot-wrap.is-active-turn {
+  opacity: 1;
+  transition: opacity 0.16s ease;
+}
+
+.fl-slot-wrap {
+  min-inline-size: 0;
 }
 
 .mech-word[data-mech="active"],

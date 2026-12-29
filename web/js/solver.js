@@ -494,7 +494,8 @@ export function initSolverView(container, store) {
     ensureLinkEffects();
     const renderLinkBadges = (links) => {
       if (!links.length) return `<span class="rot-links-empty">No active links</span>`;
-      return links
+      return [...links]
+        .sort((a, b) => String(a).localeCompare(String(b)))
         .map((name) => {
           const desc = linkEffectsMap[name] || "";
           const effectAttr = desc ? ` data-effect="${escapeHtml(desc)}"` : "";
@@ -570,12 +571,16 @@ export function initSolverView(container, store) {
         search: `${String(n?.title ?? "")} ${String(n?.detail ?? "")}`.toLowerCase(),
       }));
     const buildRotationCardHtml = (rotLabel, s1, s2, baseLinks, baseIdx) => {
+      const rotIdx = baseIdx === 0 ? 1 : 2;
       const plan = swapPlanByRot.get(rotLabel);
       if (!plan) {
         return `
-              <section class="v6-card rotation-card" aria-label="${escapeHtml(rotLabel)}">
+              <section class="v6-card rotation-card" data-rot-index="${rotIdx}" aria-label="${escapeHtml(rotLabel)}">
                 <div class="card-header rot-card-header">
-                  <h2 class="card-title">${escapeHtml(rotLabel.toUpperCase())}</h2>
+                  <div class="rot-phase-group">
+                    <h2 class="card-title">${escapeHtml(rotLabel.toUpperCase())}</h2>
+                    <span class="rot-turn-pill" data-rot-turn-pill></span>
+                  </div>
                   <div class="rot-links-badges">${renderLinkBadges(baseLinks)}</div>
                 </div>
                 <div class="rotation-pair">
@@ -590,10 +595,11 @@ export function initSolverView(container, store) {
       const safeKey = escapeHtml(plan.safeKey);
       const tempName = escapeHtml(plan.tempName);
       return `
-              <section class="v6-card rotation-card" data-dyn-rot="${safeKey}" aria-label="${escapeHtml(rotLabel)}">
+              <section class="v6-card rotation-card" data-rot-index="${rotIdx}" data-dyn-rot="${safeKey}" aria-label="${escapeHtml(rotLabel)}">
                 <div class="card-header rot-card-header">
                   <div class="rot-phase-group">
                     <h2 class="card-title">${escapeHtml(rotLabel.toUpperCase())}</h2>
+                    <span class="rot-turn-pill" data-rot-turn-pill></span>
                     <div class="rot-phase-tabs" role="tablist" aria-label="${escapeHtml(rotLabel)} phase">
                       <button type="button" class="rot-phase-btn" role="tab" aria-selected="true" data-rot-phase="turn1" data-rot-target="${safeKey}">TURN 1</button>
                       <button type="button" class="rot-phase-btn" role="tab" aria-selected="false" data-rot-phase="later" data-rot-target="${safeKey}">AFTER INTRO</button>
@@ -635,9 +641,16 @@ export function initSolverView(container, store) {
       return "";
     };
     const formatRoleHtml = (baseRole, mechWord, mechKey) => {
+      if (Array.isArray(mechWord)) {
+        const valid = mechWord.filter((c) => c && c.label);
+        if (!valid.length) return escapeHtml(baseRole);
+        const spans = valid.map(
+          (c) => `<span class="mech-word" data-mech="${escapeHtml(String(c.key || c.label).toLowerCase())}">${escapeHtml(c.label)}</span>`,
+        );
+        return `${escapeHtml(baseRole)} · ${spans.join(" + ")}`;
+      }
       if (!mechWord) return escapeHtml(baseRole);
-      const key = escapeHtml(String(mechKey || mechWord).toLowerCase());
-      return `${escapeHtml(baseRole)} · <span class="mech-word" data-mech="${key}">${escapeHtml(mechWord)}</span>`;
+      return `${escapeHtml(baseRole)} · <span class="mech-word" data-mech="${escapeHtml(String(mechKey || mechWord).toLowerCase())}">${escapeHtml(mechWord)}</span>`;
     };
     const renderFloaterSlotHtml = (flKey, label, unit, idx) => {
       const role = getFloaterRoleLabel(unit);
@@ -650,9 +663,13 @@ export function initSolverView(container, store) {
           `>${formatRoleHtml(label, role, role)}<`,
         );
       };
-      if (!plan) return applyColor(renderUnitTile(unit, roleText, true, idx, store, selectedUnitId));
+      const flNum = idx - 3; // 1, 2, or 3
+      const wrap = (inner) => `<div class="fl-slot-wrap" data-fl-slot="${flNum}">${inner}</div>`;
+      if (!plan) return wrap(applyColor(renderUnitTile(unit, roleText, true, idx, store, selectedUnitId)));
       const rk = escapeHtml(plan.safeKey);
-      return `<div data-fl-swap-rot="${rk}" data-fl-swap="turn1">${applyColor(renderUnitTile(unit, roleText, true, idx, store, selectedUnitId))}</div><div data-fl-swap-rot="${rk}" data-fl-swap="later" style="display: none;">${renderUnitTile(plan.tempUnit, `${label} · FROM ${plan.rotShort}`, true, plan.baseIdx, store, selectedUnitId)}</div>`;
+      return wrap(
+        `<div data-fl-swap-rot="${rk}" data-fl-swap="turn1">${applyColor(renderUnitTile(unit, roleText, true, idx, store, selectedUnitId))}</div><div data-fl-swap-rot="${rk}" data-fl-swap="later" style="display: none;">${renderUnitTile(plan.tempUnit, `${label} · FROM ${plan.rotShort}`, true, plan.baseIdx, store, selectedUnitId)}</div>`,
+      );
     };
 
     container.innerHTML = `
@@ -668,9 +685,7 @@ export function initSolverView(container, store) {
                 <div class="rot-global-left">
                   <span class="rot-global-lbl">TURN VIEW</span>
                   <div class="rot-phase-tabs" role="tablist" aria-label="Select battle turn">
-                    <button type="button" class="rot-phase-btn" role="tab" aria-selected="true" data-global-turn="1">T1–T2</button>
-                    <button type="button" class="rot-phase-btn" role="tab" aria-selected="false" data-global-turn="4">T3–T4</button>
-                    <button type="button" class="rot-phase-btn" role="tab" aria-selected="false" data-global-turn="5">T5+</button>
+                    ${[1, 2, 3, 4, 5, 6, 7].map((t) => `<button type="button" class="rot-phase-btn" role="tab" aria-selected="${t === 1}" data-global-turn="${t}">T${t}${t === 7 ? "+" : ""}</button>`).join("")}
                   </div>
                 </div>
               </div>
@@ -777,7 +792,7 @@ export function initSolverView(container, store) {
 
     bindControls(event, solved.squad);
 
-    // Global turn toggle (T1-T2 / T3-T4 / T5+) synchronizes all rotations, floaters & mechanic chips
+    // Global turn toggle (T1..T7+) synchronizes all rotations, floaters & mechanic chips
     bindGlobalTurnToggle(container, {
       allSlotsForShift,
       unitMechanics,
@@ -828,14 +843,15 @@ export function initSolverView(container, store) {
       });
     }
 
-    // Discreet ↗ button opens card on DokkanDB without toggling ownership
+    // Discreet ↗ button opens card (including transformed form IDs) on DokkanDB without toggling ownership
     for (const extBtn of container.querySelectorAll("[data-open-dokkandb]")) {
       const openExt = (e) => {
         e.stopPropagation();
         e.preventDefault();
         const id = Number(extBtn.getAttribute("data-open-dokkandb"));
-        const card = store.getCardById(id);
-        if (card) inspectUnit(card);
+        if (Number.isFinite(id) && id > 0) {
+          inspectUnit({ id });
+        }
       };
       extBtn.addEventListener("click", openExt);
       extBtn.addEventListener("keydown", (e) => {
