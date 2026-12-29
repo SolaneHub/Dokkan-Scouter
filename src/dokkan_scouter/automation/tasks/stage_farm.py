@@ -232,6 +232,7 @@ class StageFarmTask(BaseTask):
         )
 
         unknown_counter = 0
+        screencap_error_streak = 0
         in_run = False
         battle_seen = False
         post_results = False
@@ -246,12 +247,17 @@ class StageFarmTask(BaseTask):
             try:
                 screen: Any = self.adb.screencap()
                 if screen is None or not hasattr(screen, "shape") or len(screen.shape) < 2:
-                    self.wait_check(0.5)
+                    screencap_error_streak += 1
+                    backoff = min(4.0, 0.5 * (2 ** min(screencap_error_streak - 1, 3)))
+                    self.wait_check(backoff)
                     continue
             except Exception as e:
-                self.log(f"⚠️ Screencap error: {e!s}")
-                self.wait_check(0.5)
+                screencap_error_streak += 1
+                backoff = min(4.0, 0.5 * (2 ** min(screencap_error_streak - 1, 3)))
+                self.log(f"⚠️ Screencap error (retry in {backoff:.1f}s): {e!s}")
+                self.wait_check(backoff)
                 continue
+            screencap_error_streak = 0
             if self._stop_event.is_set():
                 break
 
@@ -413,6 +419,7 @@ class StageFarmTask(BaseTask):
                 # 7. KO Screen
                 if state == GameState.KO_SCREEN:
                     unknown_counter = 0
+                    post_results = True
                     battle_seen = True
                     self.adb.tap(int(w * 0.50), int(h * 0.50), delay_after=0.2)
                     continue
@@ -477,6 +484,12 @@ class StageFarmTask(BaseTask):
                 if state == GameState.HOME_SCREEN:
                     self.log("Home screen detected: please enter the desired stage manually.")
                     self.wait_check(1.0)
+                    continue
+
+                # 11b. Loading screen (wait cleanly without firing blind taps)
+                if state == GameState.LOADING:
+                    unknown_counter = 0
+                    self.wait_check(0.35)
                     continue
 
                 # 12. Modal dialogs or unknown screens

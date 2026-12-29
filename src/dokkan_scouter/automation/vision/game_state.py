@@ -88,6 +88,7 @@ class StateDetector:
         GameState.EVENT_SELECT,
         GameState.MODE_SELECT,
         GameState.KO_SCREEN,
+        GameState.LOADING,
         GameState.TITLE_SCREEN,
         GameState.HOME_SCREEN,
     )
@@ -288,7 +289,9 @@ class StateDetector:
             return bool(self.vision.find_template(screen, "banner_ko"))
 
         if state == GameState.RANK_UP:
-            return screen_finders.is_rank_up_screen(screen)
+            return screen_finders.is_rank_up_screen(screen) or bool(
+                self.vision.find_template(screen, "banner_link_level_up", threshold=0.80)
+            )
 
         return False
 
@@ -490,6 +493,9 @@ class StateDetector:
             if button_quest:
                 meta["quest_button"] = (button_quest[0], button_quest[1])
             return True
+
+        if state == GameState.LOADING:
+            return bool(self.vision.find_template(screen, "text_loading", threshold=0.80))
 
         if state == GameState.TITLE_SCREEN:
             touch_start = self.vision.find_template(screen, "text_touch_start")

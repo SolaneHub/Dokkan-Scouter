@@ -317,6 +317,8 @@ class Vision:
         "stage_area35_1": (0.15, 0.85),
         "text_chapter_6": (0.05, 0.35),
         "button_quest": (0.30, 0.60),
+        "banner_ko": (0.35, 0.70),
+        "banner_link_level_up": (0.20, 0.45),
     }
 
     # Multi-band vertical ROIs for HUD elements that can appear in top or bottom bars
