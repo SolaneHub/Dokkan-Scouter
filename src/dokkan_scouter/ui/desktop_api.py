@@ -657,7 +657,7 @@ class DesktopScouterApi:
             "rot2_shared_links": list(rec.rotation_b.shared_links),
             "rot2_shared_ki_links": list(rec.rotation_b.shared_ki_links),
             "recommended_items": list(rec.recommended_items),
-            "loadout": build_loadout(all_team_cards, stage),
+            "loadout": build_loadout(roster_7, stage),
             "dynamic_rotations": build_dynamic_rotation_shifts(
                 rec.rotation_a, rec.rotation_b, rec.floaters, boss_stage=stage
             ),

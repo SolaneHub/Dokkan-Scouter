@@ -63,6 +63,7 @@ TIER_1_SUPPORT_ITEMS: list[dict[str, Any]] = [
 ]
 
 # Permanent Support Memories (Buffs lasting for the entire duration of the battle)
+# Verified against https://api.dokkandb.com/api/support-memories
 CURATED_PERMANENT_MEMORIES: list[dict[str, Any]] = [
     {
         "id": 10002,
@@ -73,10 +74,77 @@ CURATED_PERMANENT_MEMORIES: list[dict[str, Any]] = [
         "priority": 10,
     },
     {
-        "id": 20025,
-        "name": "Buu's Slumber",
-        "categories": ["Majin Buu Saga"],
-        "effect": '"Majin Buu Saga" Category allies\' ATK & DEF +20% in battle',
+        "id": 10007,
+        "name": "Reunion Guided by Fate",
+        "categories": ["Otherworld Warriors", "Time Limit"],
+        "effect": '"Otherworld Warriors" or "Time Limit" Category allies\' Ki +1 and ATK & DEF +20% in battle',
+        "duration": "Tutta la durata della battaglia (Permanente)",
+        "priority": 10,
+    },
+    {
+        "id": 20005,
+        "name": "Power Level 530000",
+        "categories": ["Planet Namek Saga"],
+        "class_bonus": "Extreme",
+        "effect": (
+            '"Planet Namek Saga" Category allies\' ATK & DEF +15% in battle and for 7 turns, '
+            '"Planet Namek Saga" Category Extreme Class allies\' Ki +1 and ATK & DEF +7%'
+        ),
+        "duration": "Tutta la durata della battaglia (Permanente)",
+        "priority": 9,
+    },
+    {
+        "id": 20006,
+        "name": "Warrior Awakened through Fury",
+        "categories": ["Planet Namek Saga"],
+        "class_bonus": "Super",
+        "effect": (
+            '"Planet Namek Saga" Category allies\' ATK & DEF +15% in battle and for 7 turns, '
+            '"Planet Namek Saga" Category Super Class allies\' Ki +1 and ATK & DEF +7%'
+        ),
+        "duration": "Tutta la durata della battaglia (Permanente)",
+        "priority": 9,
+    },
+    {
+        "id": 20014,
+        "name": "Declaration of the Cell Games",
+        "categories": ["Androids/Cell Saga"],
+        "class_bonus": "Extreme",
+        "effect": (
+            '"Androids/Cell Saga" Category allies\' ATK & DEF +15% in battle and for 7 turns, '
+            '"Androids/Cell Saga" Category Extreme Class allies\' Ki +1 and ATK & DEF +7%'
+        ),
+        "duration": "Tutta la durata della battaglia (Permanente)",
+        "priority": 9,
+    },
+    {
+        "id": 20015,
+        "name": "Gift from Piccolo",
+        "categories": ["Androids/Cell Saga"],
+        "class_bonus": "Super",
+        "effect": (
+            '"Androids/Cell Saga" Category allies\' ATK & DEF +15% in battle and for 7 turns, '
+            '"Androids/Cell Saga" Category Super Class allies\' Ki +1 and ATK & DEF +7%'
+        ),
+        "duration": "Tutta la durata della battaglia (Permanente)",
+        "priority": 9,
+    },
+    {
+        "id": 20016,
+        "name": "Wavering Thoughts",
+        "categories": ["Androids", "Earthlings"],
+        "effect": '"Androids" or "Earthlings" Category allies\' Ki +1 and ATK & DEF +20% in battle',
+        "duration": "Tutta la durata della battaglia (Permanente)",
+        "priority": 10,
+    },
+    {
+        "id": 20020,
+        "name": "Get Even Stronger!",
+        "categories": ["Bond of Master and Disciple"],
+        "effect": (
+            '"Bond of Master and Disciple" Category allies\' Ki +1 and ATK & DEF +20% in battle '
+            'and for 7 turns, "Earth-Bred Fighters" Category allies\' Ki +1'
+        ),
         "duration": "Tutta la durata della battaglia (Permanente)",
         "priority": 10,
     },
@@ -89,28 +157,35 @@ CURATED_PERMANENT_MEMORIES: list[dict[str, Any]] = [
         "priority": 10,
     },
     {
-        "id": 50020,
-        "name": "Thank You",
-        "categories": ["Gifted Warriors", "Pure Saiyans"],
-        "effect": '"Gifted Warriors" or "Pure Saiyans" Category allies\' ATK & DEF +10% in battle',
+        "id": 20025,
+        "name": "Buu's Slumber",
+        "categories": ["Majin Buu Saga"],
+        "effect": '"Majin Buu Saga" Category allies\' ATK & DEF +20% in battle',
+        "duration": "Tutta la durata della battaglia (Permanente)",
+        "priority": 10,
+    },
+    {
+        "id": 30006,
+        "name": "Farewell, Goku!",
+        "categories": ["GT Heroes"],
+        "effect": (
+            '"GT Heroes" Category allies\' ATK & DEF +10% in battle and for 7 turns, '
+            'Ki +1 for allies whose names include "Goku"'
+        ),
         "duration": "Tutta la durata della battaglia (Permanente)",
         "priority": 9,
     },
     {
-        "id": 10007,
-        "name": "Reunion Guided by Fate",
-        "categories": ["Otherworld Warriors", "Time Limit"],
-        "effect": '"Otherworld Warriors" or "Time Limit" Category allies\' Ki +1 and ATK & DEF +20% in battle',
+        "id": 30008,
+        "name": "Shenron as an Enemy?!",
+        "categories": ["Shadow Dragon Saga"],
+        "class_bonus": "Extreme",
+        "effect": (
+            '"Shadow Dragon Saga" Category allies\' Ki +1 and ATK & DEF +20% in battle and '
+            '"Shadow Dragon Saga" Category Extreme Class allies\' Ki +2 for 7 turns'
+        ),
         "duration": "Tutta la durata della battaglia (Permanente)",
-        "priority": 9,
-    },
-    {
-        "id": 20016,
-        "name": "Wavering Thoughts",
-        "categories": ["Androids", "Earthlings"],
-        "effect": '"Androids" or "Earthlings" Category allies\' Ki +1 and ATK & DEF +20% in battle',
-        "duration": "Tutta la durata della battaglia (Permanente)",
-        "priority": 9,
+        "priority": 10,
     },
     {
         "id": 30012,
@@ -121,42 +196,57 @@ CURATED_PERMANENT_MEMORIES: list[dict[str, Any]] = [
         "priority": 8,
     },
     {
-        "id": 50012,
-        "name": "Super Hero Fading Away",
-        "categories": ["Super Heroes"],
-        "effect": '"Super Heroes" Category allies\' ATK & DEF +10% in battle',
-        "duration": "Tutta la durata della battaglia (Permanente)",
-        "priority": 10,
-    },
-    {
-        "id": 50003,
-        "name": "Kakarot",
-        "categories": ["Movie Heroes"],
-        "effect": '"Movie Heroes" Category allies\' Ki +1 and ATK & DEF +20% in battle',
-        "duration": "Tutta la durata della battaglia (Permanente)",
-        "priority": 10,
-    },
-    {
-        "id": 50014,
-        "name": "Goku and Chi-Chi's Interview",
-        "categories": ["Bond of Parent and Child"],
-        "effect": '"Bond of Parent and Child" Category allies\' ATK & DEF +10% in battle',
-        "duration": "Tutta la durata della battaglia (Permanente)",
-        "priority": 9,
-    },
-    {
         "id": 30013,
         "name": "Confident Gogeta",
         "categories": ["Fused Fighters"],
-        "effect": '"Fused Fighters" Category allies\' ATK & DEF +10% in battle',
+        "effect": (
+            '"Fused Fighters" Category allies\' ATK & DEF +10% in battle and for 7 turns, '
+            '"Shadow Dragon Saga" Category allies\' Ki +1'
+        ),
         "duration": "Tutta la durata della battaglia (Permanente)",
         "priority": 9,
+    },
+    {
+        "id": 40003,
+        "name": "Zen-Ohs' Welcome Words",
+        "categories": ["Universe Survival Saga"],
+        "effect": (
+            '"Universe Survival Saga" Category allies\' Ki +1 and ATK & DEF +20% in battle '
+            'and an additional Ki +2 for "Tournament Participants" allies for 7 turns'
+        ),
+        "duration": "Tutta la durata della battaglia (Permanente)",
+        "priority": 10,
+    },
+    {
+        "id": 40006,
+        "name": "Bulla Is Born!",
+        "categories": ["Vegeta's Family"],
+        "effect": (
+            "\"Vegeta's Family\" Category allies' Ki +1 and ATK & DEF +20% in battle "
+            'and an additional Ki +2 for "Bond of Parent and Child" allies for 7 turns'
+        ),
+        "duration": "Tutta la durata della battaglia (Permanente)",
+        "priority": 10,
+    },
+    {
+        "id": 40007,
+        "name": "Two Zamasus",
+        "categories": ["Worldwide Chaos"],
+        "effect": (
+            '"Worldwide Chaos" Category allies\' Ki +1 and ATK & DEF +20% in battle and for 7 turns, '
+            'Ki +2 for allies whose names include "Zamasu" or "Goku Black"'
+        ),
+        "duration": "Tutta la durata della battaglia (Permanente)",
+        "priority": 10,
     },
     {
         "id": 40009,
         "name": "Trunks and Mai's Departure",
         "categories": ["Future Saga"],
-        "effect": '"Future Saga" Category allies\' ATK & DEF +10% in battle',
+        "effect": (
+            '"Future Saga" Category allies\' ATK & DEF +10% in battle and for 7 turns, '
+            'Ki +1 for allies whose names include "Trunks" or "Mai (Future)"'
+        ),
         "duration": "Tutta la durata della battaglia (Permanente)",
         "priority": 9,
     },
@@ -164,7 +254,95 @@ CURATED_PERMANENT_MEMORIES: list[dict[str, Any]] = [
         "id": 40011,
         "name": "Endless Battles of Saiyans",
         "categories": ["Power Beyond Super Saiyan"],
-        "effect": '"Power Beyond Super Saiyan" Category allies\' Ki +1 and ATK & DEF +20% in battle',
+        "effect": (
+            '"Power Beyond Super Saiyan" Category allies\' Ki +1 and ATK & DEF +20% in battle '
+            'and for 7 turns, "Pure Saiyans" Category allies\' Ki +1'
+        ),
+        "duration": "Tutta la durata della battaglia (Permanente)",
+        "priority": 10,
+    },
+    {
+        "id": 40013,
+        "name": "Two Zen-Ohs",
+        "categories": ["Time Travelers"],
+        "effect": (
+            '"Time Travelers" Category allies\' ATK & DEF +10% in battle and for 7 turns, '
+            '"Realm of Gods" Category allies\' Ki +1'
+        ),
+        "duration": "Tutta la durata della battaglia (Permanente)",
+        "priority": 9,
+    },
+    {
+        "id": 50003,
+        "name": "Kakarot",
+        "categories": ["Movie Heroes"],
+        "effect": (
+            '"Movie Heroes" Category allies\' Ki +1 and ATK & DEF +20% in battle and for 7 turns, '
+            'Ki +2 for allies whose names include "Goku"'
+        ),
+        "duration": "Tutta la durata della battaglia (Permanente)",
+        "priority": 10,
+    },
+    {
+        "id": 50006,
+        "name": "Cooler's Cold Remark",
+        "categories": ["Wicked Bloodline"],
+        "effect": (
+            '"Wicked Bloodline" Category allies\' ATK & DEF +10% in battle and for 7 turns, '
+            'Ki +1 for allies whose names include "Cooler"'
+        ),
+        "duration": "Tutta la durata della battaglia (Permanente)",
+        "priority": 9,
+    },
+    {
+        "id": 50011,
+        "name": "God of Destruction's Pride",
+        "categories": ["Realm of Gods"],
+        "effect": (
+            '"Realm of Gods" Category allies\' ATK & DEF +10% in battle and for 7 turns, '
+            '"Planetary Destruction" Category allies\' Ki +1'
+        ),
+        "duration": "Tutta la durata della battaglia (Permanente)",
+        "priority": 9,
+    },
+    {
+        "id": 50012,
+        "name": "Super Hero Fading Away",
+        "categories": ["Super Heroes"],
+        "effect": (
+            '"Super Heroes" Category allies\' ATK & DEF +10% in battle and with a "Gamma" ally, '
+            "all allies' Ki +2 for 7 turns"
+        ),
+        "duration": "Tutta la durata della battaglia (Permanente)",
+        "priority": 9,
+    },
+    {
+        "id": 50014,
+        "name": "Goku and Chi-Chi's Interview",
+        "categories": ["Bond of Parent and Child"],
+        "effect": (
+            '"Bond of Parent and Child" Category allies\' ATK & DEF +10% in battle and for 7 turns, '
+            'Ki +1 for allies whose names include "Gohan"'
+        ),
+        "duration": "Tutta la durata della battaglia (Permanente)",
+        "priority": 9,
+    },
+    {
+        "id": 50015,
+        "name": "Broly's Inner Power",
+        "categories": ["Movie Bosses", "Revenge"],
+        "effect": (
+            '"Movie Bosses" or "Revenge" Category allies\' ATK & DEF +10% in battle '
+            'and for 7 turns, Ki +1 for allies whose names include "Broly" or "Paragus"'
+        ),
+        "duration": "Tutta la durata della battaglia (Permanente)",
+        "priority": 9,
+    },
+    {
+        "id": 50020,
+        "name": "Thank You",
+        "categories": ["Gifted Warriors", "Pure Saiyans"],
+        "effect": '"Gifted Warriors" or "Pure Saiyans" Category allies\' ATK & DEF +10% in battle',
         "duration": "Tutta la durata della battaglia (Permanente)",
         "priority": 9,
     },
@@ -172,7 +350,10 @@ CURATED_PERMANENT_MEMORIES: list[dict[str, Any]] = [
         "id": 10003,
         "name": "Training Complete!",
         "categories": [],  # Universal
-        "effect": "Tutti gli alleati: ATK & DEF +4000 e Critico +4% per l'intera durata della battaglia (4000 turni)",
+        "effect": (
+            "All allies' ATK & DEF +4000 and Crit +4% for 4000 turns from the start of battle "
+            'and "Turtle School" Category allies\' Ki +1 and ATK & DEF +20% for 4 turns'
+        ),
         "duration": "Tutta la durata della battaglia (Permanente)",
         "priority": 5,
     },
@@ -257,6 +438,19 @@ def get_recommended_support_items(
     return result
 
 
+def _memory_buff_priority(mem: dict[str, Any]) -> int:
+    """Derives tie-break strength from permanent buff text, falling back to configured priority."""
+    eff = str(mem.get("effect") or "").lower()
+    score = int(mem.get("priority", 0) or 0)
+    if "+20%" in eff:
+        score += 4
+    elif "+15%" in eff:
+        score += 2
+    if "ki +1" in eff:
+        score += 2
+    return score
+
+
 def get_recommended_support_memory(
     team_cards: list[DokkanCard],
     boss_stage: Any | None = None,
@@ -278,31 +472,38 @@ def get_recommended_support_memory(
             "tactical_rationale": "Provides a continuous stat increase for the entire battle.",
         }
 
-    # Gather category frequencies across all cards in the team
-    cat_counts: dict[str, int] = {}
-    for card in team_cards:
-        for cat in card.categories:
-            c_clean = cat.strip()
-            cat_counts[c_clean] = cat_counts.get(c_clean, 0) + 1
+    # Normalize category sets once per card (case-insensitive, trimmed)
+    card_cat_sets: list[set[str]] = [
+        {cat.strip().lower() for cat in card.categories if cat.strip()} for card in team_cards
+    ]
 
     best_memory: dict[str, Any] | None = None
     best_score = -1
 
     # Check curated permanent memories first (guaranteed permanent battle duration)
     for mem in CURATED_PERMANENT_MEMORIES:
-        cats = mem.get("categories", [])
+        cats = [str(c).strip() for c in mem.get("categories", []) if str(c).strip()]
         if not cats:
             # Universal memory fallback
             score = 1
         else:
+            cats_low = {c.lower() for c in cats}
             # Score based on how many team members belong to targeted categories
-            matched_members = 0
-            for card in team_cards:
-                if any(c in card.categories for c in cats):
-                    matched_members += 1
-            if matched_members == 0:
+            matched_indices = [i for i, cset in enumerate(card_cat_sets) if cset & cats_low]
+            if not matched_indices:
                 continue
-            score = (matched_members * 10) + mem.get("priority", 0)
+            class_bonus = str(mem.get("class_bonus") or "").strip().lower()
+            class_matches = (
+                sum(
+                    1
+                    for i in matched_indices
+                    if str(getattr(team_cards[i], "card_class", "") or "").strip().lower()
+                    == class_bonus
+                )
+                if class_bonus
+                else 0
+            )
+            score = (len(matched_indices) * 20) + _memory_buff_priority(mem) + class_matches
 
         if score > best_score:
             best_score = score

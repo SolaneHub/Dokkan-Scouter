@@ -706,3 +706,36 @@ def test_support_items_standby_conflict_and_tactical_notes() -> None:
     }.issubset(cats)
     item_timings = {n.get("timing") for n in notes if n["category"] == "Item Timing"}
     assert "F1" in item_timings
+
+
+def test_build_tactical_notes_emits_burst_active_skill_suggestion() -> None:
+    from types import SimpleNamespace
+
+    from dokkan_scouter.ai.models.card_models import DokkanCard
+    from dokkan_scouter.ui.desktop_tactical import build_tactical_notes
+
+    boujack = DokkanCard(
+        id=1034991,
+        name="Full Power Boujack",
+        active_skill_name="Brutal Strike",
+        active_skill_condition=(
+            "Can be activated starting from the next attacking turn after the character "
+            "receives an attack (once only)"
+        ),
+        active_skill_effect="Raises ATK by 600% temporarily and causes ultimate damage to the enemy",
+    )
+    stage = SimpleNamespace(
+        max_item_slots=2,
+        allow_support_memory=True,
+        is_multi_battle=False,
+        phases=[SimpleNamespace(phase_index=1, hp=100_000_000, peak_sa_damage=2_000_000)],
+    )
+    rot_pair = SimpleNamespace(slot1=boujack, slot2=boujack)
+    rec = SimpleNamespace(
+        leader=None, friend_leader=None, rotation_a=rot_pair, rotation_b=rot_pair, floaters=[]
+    )
+    notes = build_tactical_notes(rec, stage, [boujack], [boujack])
+    active_notes = [n for n in notes if n["category"] == "Active"]
+    assert active_notes, "Expected Active Skill suggestion for burst/ultimate damage active"
+    assert "Brutal Strike" in active_notes[0]["title"]
+    assert active_notes[0].get("timing", "").startswith("T3+")

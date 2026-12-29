@@ -387,7 +387,32 @@ def _extract_min_turn(text: str, default: int = 1) -> int:
         int(m.group(1))
         for m in re.finditer(r"\b(\d+)(?:st|nd|rd|th)\s+turn\b", text, re.IGNORECASE)
     ]
-    return min(turns) if turns else default
+    if turns:
+        return min(turns)
+    if re.search(r"\bnext\s+attacking\s+turn\b", text, re.IGNORECASE):
+        return max(default, 3)
+    return default
+
+
+def _extract_revive_min_turn(card: Any) -> int:
+    """Extracts the minimum entry-relative turn required for a card's Revive condition."""
+    passive = str(getattr(card, "passive_skill", "") or "")
+    for cond_hdr, body in re.findall(r"\*([^*]+)\*\s*([^*\n][^*]*)", passive):
+        if "reviv" in body.lower() or "reviv" in cond_hdr.lower():
+            t = _extract_min_turn(cond_hdr, default=0) or _extract_min_turn(body, default=0)
+            if t > 0:
+                return t
+    m = re.search(r"reviv", passive, re.IGNORECASE)
+    return (
+        _extract_min_turn(passive[max(0, m.start() - 240) : m.end() + 120], default=1) if m else 1
+    )
+
+
+def _note(cat: str, sev: str, title: str, detail: str, timing: str = "") -> dict[str, str]:
+    d = {"category": cat, "severity": sev, "title": title, "detail": detail}
+    if timing:
+        d["timing"] = timing
+    return d
 
 
 def _build_mechanic_timing_notes(
@@ -405,29 +430,37 @@ def _build_mechanic_timing_notes(
             if getattr(p, "locks_slots", False) or getattr(p, "sa_guaranteed_slot0", False)
         ]
         if "Ghost Usher" in item_names and lock_phases:
+            lp = ", ".join(lock_phases)
             out.append(
-                {
-                    "category": "Item Timing",
-                    "severity": "tip",
-                    "timing": " / ".join(lock_phases),
-                    "title": "When to Use Ghost Usher",
-                    "detail": f"Hold Ghost Usher for {', '.join(lock_phases)} to bypass Slot Lock / Slot 0 SA.",
-                }
+                _note(
+                    "Item Timing",
+                    "tip",
+                    "When to Use Ghost Usher",
+                    f"Hold Ghost Usher for {lp} to bypass Slot Lock / Slot 0 SA.",
+                    " / ".join(lock_phases),
+                )
             )
         dr_item = "Whis" if "Whis" in item_names else ("Icarus" if "Icarus" in item_names else "")
-        if dr_item:
-            peak_p = _pick_target_phase(phases, 1, prefer_danger=True)
-            if peak_p is not None:
-                pi = int(getattr(peak_p, "phase_index", 1) or 1)
-                out.append(
-                    {
-                        "category": "Item Timing",
-                        "severity": "tip",
-                        "timing": f"F{pi}",
-                        "title": f"When to Use {dr_item}",
-                        "detail": f"Pop {dr_item} entering F{pi} to cover peak SA / AoE pressure across 2 turns.",
-                    }
+        if dr_item and (peak_p := _pick_target_phase(phases, 1, prefer_danger=True)) is not None:
+            pi = int(getattr(peak_p, "phase_index", 1) or 1)
+            ramps = len(phases) == 1 and any(
+                int(getattr(b, "atk_boost_max_pct", 0) or 0) >= 50
+                for b in (getattr(peak_p, "bosses", None) or ())
+            )
+            detail = (
+                f"Hold {dr_item} for T3+ once F{pi} ramps ATK near max (use T1–T2 defenses/Actives first), then chain the 2nd on T5+."
+                if ramps
+                else f"Pop {dr_item} entering F{pi} to cover peak SA / AoE pressure across 2 turns."
+            )
+            out.append(
+                _note(
+                    "Item Timing",
+                    "tip",
+                    f"When to Use {dr_item}",
+                    detail,
+                    f"F{pi} · T3+" if ramps else f"F{pi}",
                 )
+            )
 
     for c in unique_roster:
         name = str(getattr(c, "name", "") or "").replace("\n", " ").strip()
@@ -457,52 +490,111 @@ def _build_mechanic_timing_notes(
                     if is_taunt
                     else ("Ghost Usher Active" if is_usher else "Survive K.O. Active")
                 )
-                label = f"'{act_name}'" if act_name else kind
+                ph = f" in F{tp.phase_index}" if tp is not None else ""
                 out.append(
-                    {
-                        "category": "Active",
-                        "severity": "tip",
-                        "timing": _format_timing(act_turn, tp),
-                        "title": f"{name}: {label}",
-                        "detail": (
-                            f"Save {kind} for the highest-threat turn"
-                            f"{f' in F{tp.phase_index}' if tp is not None else ''} to shield the rotation."
-                        ),
-                    }
+                    _note(
+                        "Active",
+                        "tip",
+                        f"{name}: {f'{act_name!r}' if act_name else kind}",
+                        f"Save {kind} for the highest-threat turn{ph} to shield the rotation.",
+                        _format_timing(act_turn, tp),
+                    )
                 )
             elif is_giant:
                 tp = _pick_target_phase(phases, act_turn, prefer_danger=True)
+                ph = f" in F{tp.phase_index}" if tp is not None else ""
                 out.append(
-                    {
-                        "category": "Giant Form",
-                        "severity": "tip",
-                        "timing": _format_timing(act_turn, tp),
-                        "title": f"{name}: Giant Form Window",
-                        "detail": (
-                            "Trigger to absorb lethal Super Attacks / cancel AoE or Locks"
-                            f"{f' in F{tp.phase_index}' if tp is not None else ''}."
-                        ),
-                    }
+                    _note(
+                        "Giant Form",
+                        "tip",
+                        f"{name}: Giant Form Window",
+                        f"Trigger to absorb lethal Super Attacks / cancel AoE or Locks{ph}.",
+                        _format_timing(act_turn, tp),
+                    )
                 )
+            else:
+                is_pure_form_change = any(
+                    tok in eff_low
+                    for tok in ("awakens", "transforms", "exchanges", "fuses", "potara fusion")
+                )
+                is_pure_domain = (
+                    "creates the domain" in eff_low or "activates the domain" in eff_low
+                )
+                is_burst_dmg = any(
+                    tok in eff_low
+                    for tok in (
+                        "ultimate damage",
+                        "mega-colossal damage",
+                        "massive damage",
+                        "supreme damage",
+                        "destructive damage",
+                    )
+                )
+                is_support_or_def = any(
+                    tok in eff_low
+                    for tok in (
+                        "recovers",
+                        "def +",
+                        "guard",
+                        "evad",
+                        "dodge",
+                        "stun",
+                        "seal",
+                        "atk -",
+                        "damage received",
+                    )
+                )
+                has_non_form_effect = (
+                    is_burst_dmg or is_support_or_def or "atk +" in eff_low or "ki +" in eff_low
+                )
+                if has_non_form_effect or (
+                    not is_pure_form_change and not is_pure_domain and act_eff
+                ):
+                    tp = _pick_target_phase(
+                        phases,
+                        act_turn,
+                        prefer_hp=is_burst_dmg and not is_support_or_def,
+                        prefer_danger=is_support_or_def and not is_burst_dmg,
+                    )
+                    label = f"'{act_name}'" if act_name else "Active Skill"
+                    phase_hint = f" in F{tp.phase_index}" if tp is not None else ""
+                    if is_burst_dmg:
+                        detail = (
+                            f"Burst damage Active — trigger{phase_hint} to maximize damage"
+                            f"{' on the highest HP phase' if tp is not None else ''}."
+                        )
+                    elif is_support_or_def:
+                        detail = f"Use{phase_hint} for healing, defense, or utility to stabilize the rotation."
+                    else:
+                        clipped = " ".join(act_eff.split())
+                        if len(clipped) > 120:
+                            clipped = clipped[:117].rstrip() + "..."
+                        detail = f"Trigger{phase_hint}: {clipped}"
+                    out.append(
+                        {
+                            "category": "Active",
+                            "severity": "tip",
+                            "timing": _format_timing(act_turn, tp),
+                            "title": f"{name}: {label}",
+                            "detail": detail,
+                        }
+                    )
 
         # Transformations (first meaningful turn-gated form)
-        transforms = list(getattr(c, "transformations", None) or [])
-        for form in transforms:
+        for form in list(getattr(c, "transformations", None) or []):
             f_turn = int(getattr(form, "min_turn", 0) or 0)
             f_name = str(getattr(form, "form_name", "") or "").replace("\n", " ").strip()
             if f_turn >= 2 and f_name:
                 tp = _pick_target_phase(phases, f_turn)
+                ph = f" (ideal entering F{tp.phase_index})" if tp is not None else ""
                 out.append(
-                    {
-                        "category": "Transform",
-                        "severity": "tip",
-                        "timing": _format_timing(f_turn, tp),
-                        "title": f"{name} → {f_name}",
-                        "detail": (
-                            f"Unlocks Turn {f_turn}+"
-                            f"{f' (ideal entering F{tp.phase_index})' if tp is not None else ''}."
-                        ),
-                    }
+                    _note(
+                        "Transform",
+                        "tip",
+                        f"{name} → {f_name}",
+                        f"Unlocks Turn {f_turn}+{ph}.",
+                        _format_timing(f_turn, tp),
+                    )
                 )
                 break
 
@@ -510,17 +602,15 @@ def _build_mechanic_timing_notes(
         if prof.has_domain:
             dom_turn = _extract_min_turn(f"{act_cond} {getattr(c, 'passive_skill', '')}", default=4)
             tp = _pick_target_phase(phases, dom_turn, prefer_hp=True)
+            ph = f"F{tp.phase_index}" if tp is not None else "the final phase"
             out.append(
-                {
-                    "category": "Domain",
-                    "severity": "tip",
-                    "timing": _format_timing(dom_turn, tp),
-                    "title": f"{name}: Open Domain",
-                    "detail": (
-                        f"Best opened in {f'F{tp.phase_index}' if tp is not None else 'the final phase'} "
-                        "to maximize damage against the highest HP phase."
-                    ),
-                }
+                _note(
+                    "Domain",
+                    "tip",
+                    f"{name}: Open Domain",
+                    f"Best opened in {ph} to maximize damage against the highest HP phase.",
+                    _format_timing(dom_turn, tp),
+                )
             )
 
         # Standby timing
@@ -529,18 +619,31 @@ def _build_mechanic_timing_notes(
         if prof.has_standby or stb_name:
             stb_turn = _extract_min_turn(stb_cond, default=3)
             tp = _pick_target_phase(phases, stb_turn, prefer_danger=True)
+            stb_lbl = f" ({stb_name})" if stb_name else ""
+            ph_hint = f" entering F{tp.phase_index}" if tp is not None else ""
             out.append(
-                {
-                    "category": "Standby",
-                    "severity": "tip",
-                    "timing": _format_timing(stb_turn, tp),
-                    "title": f"{name}: Trigger Standby{f' ({stb_name})' if stb_name else ''}",
-                    "detail": (
-                        f"Open from Turn {stb_turn}+"
-                        f"{f' entering F{tp.phase_index}' if tp is not None else ''} "
-                        "to cover heavy damage before the Finish attack."
-                    ),
-                }
+                _note(
+                    "Standby",
+                    "tip",
+                    f"{name}: Trigger Standby{stb_lbl}",
+                    f"Open from Turn {stb_turn}+{ph_hint} to cover heavy damage before the Finish attack.",
+                    _format_timing(stb_turn, tp),
+                )
+            )
+
+        # Revive timing (per-unit so Turn Viewer respects "from the Nth turn from entry")
+        if prof.has_revive:
+            rev_turn = _extract_revive_min_turn(c)
+            tp = _pick_target_phase(phases, rev_turn, prefer_danger=True)
+            phase_hint = f" (ideal in F{tp.phase_index})" if tp is not None else ""
+            out.append(
+                _note(
+                    "Revive",
+                    "tip",
+                    f"{name}: Revive Safety Net",
+                    f"Available from Turn {rev_turn}+ from entry{phase_hint}.",
+                    _format_timing(rev_turn, tp),
+                )
             )
     return out
 
@@ -553,22 +656,22 @@ def _collect_gimmick_notes(
     notes: list[dict[str, str]] = []
     if getattr(stage_obj, "is_multi_battle", False):
         notes.append(
-            {
-                "category": "Multi-Battle",
-                "severity": "warn",
-                "title": "Stacking DEF Resets Between Battles",
-                "detail": "Stacking buffs reset to 0 and Entrance animations re-trigger on new battles.",
-            }
+            _note(
+                "Multi-Battle",
+                "warn",
+                "Stacking DEF Resets Between Battles",
+                "Stacking buffs reset to 0 and Entrance animations re-trigger on new battles.",
+            )
         )
     slot0 = [f"F{p.phase_index}" for p in phases if getattr(p, "sa_guaranteed_slot0", False)]
     if slot0:
         notes.append(
-            {
-                "category": "Slot 0 SA",
-                "severity": "critical",
-                "title": f"Boss Supers Before Slot 1 Attacks ({', '.join(slot0)})",
-                "detail": "Put an unconditional pre-hit Guard/DR tank in Slot 1.",
-            }
+            _note(
+                "Slot 0 SA",
+                "critical",
+                f"Boss Supers Before Slot 1 Attacks ({', '.join(slot0)})",
+                "Put an unconditional pre-hit Guard/DR tank in Slot 1.",
+            )
         )
     locks = [f"F{p.phase_index}" for p in phases if getattr(p, "locks_slots", False)]
     if locks:
@@ -580,32 +683,27 @@ def _collect_gimmick_notes(
             )
         )
         notes.append(
-            {
-                "category": "Locks Slot",
-                "severity": "critical",
-                "title": f"Slot Lock Threat ({', '.join(locks)})",
-                "detail": hint,
-            }
+            _note("Locks Slot", "critical", f"Slot Lock Threat ({', '.join(locks)})", hint)
         )
     no_dodge = [f"F{p.phase_index}" for p in phases if getattr(p, "cancels_dodge", False)]
     if no_dodge:
         notes.append(
-            {
-                "category": "No Dodge",
-                "severity": "warn",
-                "title": f"Evasion Disabled ({', '.join(no_dodge)})",
-                "detail": "0% dodge chance in these phases — rely on raw DEF, Guard, or DR.",
-            }
+            _note(
+                "No Dodge",
+                "warn",
+                f"Evasion Disabled ({', '.join(no_dodge)})",
+                "0% dodge chance in these phases — rely on raw DEF, Guard, or DR.",
+            )
         )
     aoes = [f"F{p.phase_index}" for p in phases if getattr(p, "has_aoe", False)]
     if aoes:
         notes.append(
-            {
-                "category": "AoE",
-                "severity": "warn",
-                "title": f"AoE Attacks ({', '.join(aoes)})",
-                "detail": "Slot 2 & Floaters take hits before attacking; avoid fragile glass cannons.",
-            }
+            _note(
+                "AoE",
+                "warn",
+                f"AoE Attacks ({', '.join(aoes)})",
+                "Slot 2 & Floaters take hits before attacking; avoid fragile glass cannons.",
+            )
         )
     return notes
 
@@ -755,20 +853,8 @@ def build_tactical_notes(
                 "detail": f"{', '.join(taunt_names)}: save to shield fragile rotations on lethal turns.",
             }
         )
-    revive_names = [
-        str(getattr(c, "name", "") or "").replace("\n", " ").strip()
-        for c in unique_roster
-        if get_defense_profile(c).has_revive
-    ]
-    if revive_names:
-        notes.append(
-            {
-                "category": "Revive",
-                "severity": "tip",
-                "title": "Revive Safety Net",
-                "detail": f"{', '.join(revive_names)}: keep on rotation once revive condition is met.",
-            }
-        )
+    # Revive timing is emitted per unit inside _build_mechanic_timing_notes so Turn Viewer
+    # respects each unit's exact minimum entry turn (no untimed "T1" override).
     giant_names = [
         str(getattr(c, "name", "") or "").replace("\n", " ").strip()
         for c in unique_roster
@@ -852,40 +938,37 @@ def build_loadout(all_team: list[Any], stage_obj: Any) -> dict[str, Any]:
         getattr(stage_obj, "allow_support_memory", True) if stage_obj is not None else True
     )
     items_raw = get_recommended_support_items(boss_stage=stage_obj)
-    items: list[dict[str, Any]] = []
-    for it in items_raw[:4]:
-        item_id = int(it.get("id") or 0)
-        items.append(
-            {
-                "id": item_id,
-                "name": str(it.get("name", "")),
-                "effect": str(it.get("effect", "")),
-                "timing": str(it.get("tactical_timing", "")),
-                "image_url": (
-                    f"https://cdn.dokkan.fyi/assets/en/item/support/thumb/thumb_support_item_{item_id:05d}.png"
-                    if item_id > 0
-                    else ""
-                ),
-            }
-        )
+    items: list[dict[str, Any]] = [
+        {
+            "id": iid,
+            "name": str(it.get("name", "")),
+            "effect": str(it.get("effect", "")),
+            "timing": str(it.get("tactical_timing", "")),
+            "image_url": f"https://cdn.dokkan.fyi/assets/en/item/support/thumb/thumb_support_item_{iid:05d}.png"
+            if iid > 0
+            else "",
+        }
+        for it in items_raw[:4]
+        for iid in (int(it.get("id") or 0),)
+    ]
     mem_raw = (
         get_recommended_support_memory(all_team, boss_stage=stage_obj) if mem_allowed else None
     )
+    support_memory: dict[str, Any] | None = None
     if isinstance(mem_raw, dict):
         mem_id = int(mem_raw.get("id") or 0)
-        support_memory: dict[str, Any] | None = {
+        mem_url = (
+            f"https://cdn.dokkan.fyi/assets/en/item/support_memory/thumb/support_memory_thumb_{mem_id}.png"
+            if mem_id > 0
+            else ""
+        )
+        support_memory = {
             "id": mem_id,
             "name": str(mem_raw.get("name", "")),
             "duration": str(mem_raw.get("duration", "")),
             "effect": str(mem_raw.get("effect", "")),
-            "image_url": (
-                f"https://cdn.dokkan.fyi/assets/en/item/support_memory/thumb/support_memory_thumb_{mem_id}.png"
-                if mem_id > 0
-                else ""
-            ),
+            "image_url": mem_url,
         }
-    else:
-        support_memory = None
     return {
         "items_allowed": max_slots > 0,
         "max_item_slots": max_slots,
