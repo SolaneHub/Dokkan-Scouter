@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "5.4.0"
+__version__ = "5.4.1"
 __web_version__ = "1.3.0"
 
 __all__ = ["__version__", "__web_version__"]

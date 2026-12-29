@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.4.1] - 2026-12-29
+
+### CI & Security
+- **Action SHA Pinning & CodeQL (`.github/workflows/*.yml`)**: pinned GitHub Actions across `ci.yml`, `release.yml`, `sync-web-data.yml`, and `web-release.yml` to immutable commit SHAs and added `.github/workflows/codeql.yml` for Python and JavaScript/TypeScript scanning.
+- **Native GitHub Digests & Required Attestations (`release.yml`, `release_artifacts.py`, `README.md`, `SECURITY.md`)**: removed `SHA256SUMS.txt` generation and release-note embedding in favor of native GitHub Release SHA-256 digests, removed `continue-on-error: true` from `actions/attest-build-provenance`, and documented `gh attestation verify` and running from source.
+
 ## [v5.4.0] - 2026-12-29
 
 ### AI Combat & Desktop UI
