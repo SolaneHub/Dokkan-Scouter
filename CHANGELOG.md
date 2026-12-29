@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.6.1] - 2026-12-30
+
+### Desktop UI
+- **Tactical Notes Extraction (`ui/desktop_tactical.py`, `ui/desktop_tactical_notes.py`)**: extracted tactical playbook notes builders and `fmt_m` helper into a dedicated module while preserving public exports.
+
+### Web App & UI
+- **Mission Handoff & Rotation Helpers (`web/js/missions.js`, `web/js/solver.js`, `web/js/solver_rotations.js`)**: preserved selected mission IDs during `#missions/:eventId` to `#solver/:eventId` navigation via a one-shot handoff flag and extracted rotation markup/tab helpers into `solver_rotations.js` (paired with `web-v1.5.1`).
+
+### CI, Benchmarks & Tests
+- **CI & Vision Benchmark (`.github/workflows/ci.yml`, `tools/benchmarks/bench_vision.py`)**: added `macos-latest` to the CI matrix and added a worst-case full-scan `UNKNOWN` frame scenario.
+- **Test Suite Hygiene (`tests/`)**: relocated stats/fallback unit tests, consolidated fixtures across solver/core/tools suites, and added JS studio flow, mission handoff, and 100-card solver budget tests.
+
 ## [v5.6.0] - 2026-12-29
 
 ### Integrations

@@ -5,6 +5,14 @@ All notable changes to **Dokkan-Scouter Web (Event Clearing)** will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the web app follows independent Semantic Versioning (`web-vX.Y.Z`, tracked in `src/dokkan_scouter/_version.py` as `__web_version__`).
 
+## [web-v1.5.1] - 2026-12-30
+
+### Web App & UI
+- **Mission Handoff & Rotation Extraction (`web/js/missions.js`, `web/js/solver.js`, `web/js/solver_rotations.js`)**: preserved selected bundle/mission IDs when navigating from `#missions/:eventId` to `#solver/:eventId` and extracted rotation rendering and phase-tab binding helpers into `solver_rotations.js`.
+
+### Tests
+- **JS Harness (`tests/js_harness/test_web_flows.mjs`, `tests/js_harness/test_contract_parity.mjs`)**: added mission handoff preservation coverage and a 100-card `solver_engine.js` performance budget check.
+
 ## [web-v1.5.0] - 2026-12-29
 
 ### Web App & UI
