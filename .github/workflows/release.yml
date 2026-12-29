@@ -29,17 +29,17 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install uv & Python
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: "uv.lock"
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
 
@@ -70,10 +70,10 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install uv & Python
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
           enable-cache: true
@@ -185,7 +185,7 @@ jobs:
             "${{ matrix.asset_filename }}"
 
       - name: Upload Build Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.artifact_name }}
           path: ${{ matrix.asset_filename }}
@@ -204,24 +204,19 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download All Build Artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           merge-multiple: true
 
-      - name: Generate SHA-256 Checksums
-        run: python3 .github/scripts/release_artifacts.py checksums
-
       - name: Generate Artifact Attestation
-        uses: actions/attest-build-provenance@v4
-        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: |
             Dokkan-Scouter.exe
             Dokkan-Scouter.dmg
-            SHA256SUMS.txt
 
       - name: Scan with VirusTotal (Optimized)
         id: virustotal
@@ -242,12 +237,11 @@ jobs:
         run: python3 .github/scripts/release_artifacts.py release-notes
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           files: |
             Dokkan-Scouter.exe
             Dokkan-Scouter.dmg
-            SHA256SUMS.txt
           body_path: RELEASE_NOTES.md
           tag_name: ${{ steps.extract_changelog.outputs.version }}
           name: ${{ steps.extract_changelog.outputs.version }}

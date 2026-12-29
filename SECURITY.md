@@ -16,7 +16,7 @@ We strongly advise all users to always run the latest release available on [GitH
 
 All release archives published under GitHub Releases undergo automated verification:
 1. **Isolated GitHub Actions Runners**: Archives are built in clean, isolated GitHub Actions virtual machines for both **Windows** and **macOS**.
-2. **Cryptographic Checksums**: Every release publishes a `SHA256SUMS.txt` file containing the SHA-256 hash of each compiled archive.
+2. **Cryptographic Checksums**: GitHub automatically publishes the SHA-256 digest alongside every release asset.
 3. **Sigstore Build Provenance**: GitHub Artifact Attestation links every release artifact to its exact source commit and runner identity.
 4. **VirusTotal Scans**: Release notes include VirusTotal scan links for published build artifacts.
 

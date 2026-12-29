@@ -113,14 +113,14 @@ Detailed architectural blueprints and system contracts are documented in [docs/A
 
 <h2 id="security">🔒 Security & Verification</h2>
 
-Release archives are built in clean, isolated virtual machines via GitHub Actions ([.github/workflows/release.yml](.github/workflows/release.yml)) and ship with cryptographic `SHA256SUMS.txt`, GitHub Build Provenance Attestations, and VirusTotal scan links in every release note:
+Release archives are built in clean, isolated virtual machines via GitHub Actions ([.github/workflows/release.yml](.github/workflows/release.yml)) with native GitHub SHA-256 digests, GitHub Build Provenance Attestations, and VirusTotal scan links in every release note:
 
 | Artifact | Platform | Verification |
 | :--- | :--- | :--- |
-| **`Dokkan-Scouter.exe`** | Windows (x64) | SHA-256 + Build Attestation + VirusTotal |
-| **`Dokkan-Scouter.dmg`** | macOS (`Dokkan-Scouter.app`) | SHA-256 + Build Attestation + VirusTotal |
+| **`Dokkan-Scouter.exe`** | Windows (x64) | GitHub SHA-256 + Build Attestation + VirusTotal |
+| **`Dokkan-Scouter.dmg`** | macOS (`Dokkan-Scouter.app`) | GitHub SHA-256 + Build Attestation + VirusTotal |
 
-Verify a downloaded artifact locally against the release `SHA256SUMS.txt`:
+Compare a downloaded artifact locally against the SHA-256 digest shown on the GitHub Release asset:
 
 ```powershell
 # Windows (PowerShell)
@@ -131,6 +131,15 @@ Get-FileHash .\Dokkan-Scouter.exe -Algorithm SHA256
 # macOS
 shasum -a 256 Dokkan-Scouter.dmg
 ```
+
+Verify GitHub Build Provenance Attestation with the [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh attestation verify Dokkan-Scouter.exe -R SolaneHub/Dokkan-Scouter
+gh attestation verify Dokkan-Scouter.dmg -R SolaneHub/Dokkan-Scouter
+```
+
+Prefer not to run prebuilt binaries? You can always inspect and run directly from source with `uv run python -m dokkan_scouter`.
 
 > [!NOTE]
 > Unsigned PyInstaller binaries can occasionally trigger generic cloud ML heuristics on Windows Defender (e.g. `!ml`). The project is 100% open-source, strictly local, and collects zero telemetry—see [SECURITY.md](SECURITY.md) and [docs/legal/PRIVACY.md](docs/legal/PRIVACY.md).
