@@ -72,6 +72,9 @@ jobs:
       - name: Verify exported JSON bundles
         id: after
         if: ${{ inputs.force_sync || steps.check.outputs.updates_found == 'true' }}
+        env:
+          BEFORE_CARDS: ${{ steps.before.outputs.cards || '0' }}
+          BEFORE_EVENTS: ${{ steps.before.outputs.events || '0' }}
         run: |
           uv run --no-sync python - <<'PY'
           import json, os
@@ -80,9 +83,19 @@ jobs:
           events = json.loads(Path("web/data/events.json").read_text(encoding="utf-8"))["events"]
           cards = json.loads(Path("web/data/cards.json").read_text(encoding="utf-8"))["cards"]
           with_stages = sum(1 for e in events if e.get("stages"))
+          before_cards = int(os.environ.get("BEFORE_CARDS", "0") or 0)
+          before_events = int(os.environ.get("BEFORE_EVENTS", "0") or 0)
           if len(events) < 20 or len(cards) < 100 or with_stages < 15:
               raise SystemExit(
                   f"Sanity check failed: events={len(events)}, with_stages={with_stages}, cards={len(cards)}"
+              )
+          if before_cards > 0 and len(cards) < before_cards:
+              raise SystemExit(
+                  f"Anti-regression check failed: cards shrank from {before_cards} to {len(cards)}"
+              )
+          if before_events > 0 and len(events) < before_events:
+              raise SystemExit(
+                  f"Anti-regression check failed: events shrank from {before_events} to {len(events)}"
               )
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"events={len(events)}\n")
