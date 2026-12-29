@@ -5,6 +5,12 @@ All notable changes to **Dokkan-Scouter Web (Event Clearing)** will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the web app follows independent Semantic Versioning (`web-vX.Y.Z`, tracked in `src/dokkan_scouter/_version.py` as `__web_version__`).
 
+## [web-v1.4.0] - 2026-12-29
+
+### Web App & UI
+- **Solver Turn Bar, Action Chips & Phase Rail (`web/js/solver.js`, `web/js/solver_api.js`, `web/js/solver_engine.js`, `web/js/solver_render.js`, `web/styles/solver.css`, `web/styles/box.css`)**: added global turn selector bar, per-card mechanic action chips with colored keywords, boss phase rail, `forms` normalization, repositioned tile external link button, and raised tactical notes limit (`6` -> `14`).
+- **Boss Playbook Modal Refactor (`web/js/modal_boss.js`, `web/styles/modals.css`, `tests/js_harness/test_web_flows.mjs`)**: filtered card-level tactical notes from global notes, added boss phase icon helper, refreshed modal styles, and updated JS flow assertions.
+
 ## [web-v1.3.0] - 2026-12-29
 
 ### Web App & UI

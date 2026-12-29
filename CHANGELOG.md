@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.5.0] - 2026-12-29
+
+### AI Combat & Mechanics
+- **Standby Conflict Penalty (`ai/parsers/card_mechanics_parser.py`, `ai/solver/gimmick_rules.py`)**: penalized overlapping Standby units on the same team (`-10.0`).
+- **Support Item Priority (`ai/catalogs/support_catalog.py`)**: prioritized Ghost Usher (`id: 1700`) for stages with Slot Lock or Turn-1 Slot 0 Super Attacks.
+- **Orb-Changing Flag Fix (`ai/parsers/skill_parser_state.py`)**: ensured `has_rainbow_orb_changing` implies `has_orb_changing`.
+
+### Desktop UI & Tactical Notes
+- **Transformation Forms & Timing Notes (`ui/desktop_serializers.py`, `ui/desktop_tactical.py`, `tests/ui/test_desktop_tactical_and_queue.py`)**: serialized card transformation `forms` with recommendation/mechanic metadata, expanded phase telemetry, and added structured mechanic timing notes.
+
+### Web App
+- **Solver & Boss Playbook Refresh (`web/js/*`, `web/styles/*`, `tests/js_harness/test_web_flows.mjs`)**: added global turn bar, per-card mechanic action chips with keyword color coding, phase rail, boss playbook modal refactor, and increased displayed tactical notes cap (`6` -> `14`) (paired with `web-v1.4.0`).
+
 ## [v5.4.2] - 2026-12-29
 
 ### Security & CI
