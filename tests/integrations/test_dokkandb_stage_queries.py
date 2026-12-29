@@ -314,3 +314,72 @@ class TestFetchChallengeMissions:
 
         with transport.patch_requests(monkeypatch):
             assert fetch_challenge_missions(client, "Unknown Event") == []
+
+
+def test_extract_enemy_skill_modifiers_covers_all_audit_patterns() -> None:
+    from dokkan_scouter.integrations.dokkandb.stage_parser import _extract_enemy_skill_modifiers
+
+    # Per-attack performed (e.g. Frieza 17840045: +5% × 9 actions × 2 turns = 90%)
+    mods_atk = _extract_enemy_skill_modifiers(
+        [
+            {
+                "efficacy_type": 25,
+                "calc_option": 2,
+                "eff_value1": 5,
+                "eff_value2": 100,
+                "eff_value3": 0,
+                "description": "ATK +5% with each attack performed (up to 100%)",
+            }
+        ],
+        actions_per_turn=9,
+    )
+    assert mods_atk["atk_boost_guaranteed_pct"] == 90
+    assert mods_atk["atk_boost_max_pct"] == 100
+
+    # Per-attack received (+10% × ~8 player attacks over 2 turns, capped at 50%)
+    mods_recv = _extract_enemy_skill_modifiers(
+        [
+            {
+                "efficacy_type": 25,
+                "calc_option": 2,
+                "eff_value1": 10,
+                "eff_value2": 50,
+                "eff_value3": 0,
+                "description": "ATK +10% with each attack received (up to 50%)",
+            }
+        ],
+        actions_per_turn=2,
+    )
+    assert mods_recv["atk_boost_guaranteed_pct"] == 50
+
+    # Deactivate DR/Crit, SA crits, and % max HP burn damage (not flat fixed damage)
+    mods_misc = _extract_enemy_skill_modifiers(
+        [
+            {
+                "efficacy_type": 22,
+                "calc_option": 0,
+                "description": 'Deactivate "Damage Reduction Rate Boost"',
+            },
+            {
+                "efficacy_type": 22,
+                "calc_option": 0,
+                "description": 'Deactivate "Critical Hit"',
+            },
+            {
+                "efficacy_type": 26,
+                "calc_option": 2,
+                "description": "Performs a critical hit when launching a Super Attack",
+            },
+            {
+                "efficacy_type": 28,
+                "calc_option": 2,
+                "eff_value1": 15,
+                "description": "Deals 15% of enemy's max HP as damage every turn",
+            },
+        ]
+    )
+    assert mods_misc["disables_dr"] == 1
+    assert mods_misc["disables_crit"] == 1
+    assert mods_misc["sa_crits"] == 1
+    assert mods_misc["pct_turn_damage"] == 15
+    assert mods_misc["fixed_turn_damage"] == 0

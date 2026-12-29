@@ -218,13 +218,21 @@ def _build_super_attacks(
     return super_attacks
 
 
-def _extract_enemy_skill_modifiers(skills: list[dict[str, Any]]) -> dict[str, int]:
+def _extract_enemy_skill_modifiers(
+    skills: list[dict[str, Any]],
+    *,
+    actions_per_turn: int = 1,
+) -> dict[str, int]:
     """Parses structured DokkanDB enemy skill rows into numeric combat modifiers."""
     damage_reduction_pct = 0
     damage_negation_threshold = 0
     atk_boost_guaranteed_pct = 0
     atk_boost_max_pct = 0
     fixed_turn_damage = 0
+    pct_turn_damage = 0
+    sa_crits = 0
+    disables_dr = 0
+    disables_crit = 0
 
     for s in skills:
         eff = _to_int(s.get("efficacy_type"), -1)
@@ -233,19 +241,54 @@ def _extract_enemy_skill_modifiers(skills: list[dict[str, Any]]) -> dict[str, in
         v2 = _to_int(s.get("eff_value2"), 0)
         v3 = _to_int(s.get("eff_value3"), 0)
         causality_rows: list[Any] = list(s.get("causality_rows") or [])
+        desc_low = str(s.get("description") or s.get("effect") or "").lower()
 
         if eff == 7 and v1 > 0:
             damage_reduction_pct = max(damage_reduction_pct, v1)
         elif eff == 20 and v2 > 0:
             damage_negation_threshold = max(damage_negation_threshold, v2)
+        elif eff == 22:
+            if "damage reduction" in desc_low:
+                disables_dr = 1
+            if "critical hit" in desc_low:
+                disables_crit = 1
+        elif eff == 26 and calc == 2:
+            if "critical hit" in desc_low:
+                sa_crits = 1
         elif eff == 28 and v1 > 0:
-            fixed_turn_damage += v1
+            if calc == 2 or "% of enemy" in desc_low or "max hp" in desc_low:
+                pct_turn_damage += v1
+            else:
+                fixed_turn_damage += v1
         elif eff == 25 and calc == 2 and v3 == 0 and v1 > 0:
-            # Per-turn ramping ATK boost (e.g. +10% per turn up to +50%/100%)
             cap = v2 if v2 > 0 else v1 * 5
             atk_boost_max_pct += cap
-            # Realistic mid-phase exposure: 2 turns elapsed in phase
-            atk_boost_guaranteed_pct += min(cap, v1 * 2)
+            is_per_attack_received = any(
+                tok in desc_low
+                for tok in (
+                    "each attack received",
+                    "every attack received",
+                    "per attack received",
+                )
+            )
+            is_per_attack_performed = any(
+                tok in desc_low
+                for tok in (
+                    "each attack performed",
+                    "every attack performed",
+                    "per attack performed",
+                    "each super attack",
+                )
+            )
+            if is_per_attack_received:
+                # Realistic mid-phase exposure: ~4 player attacks/turn × 2 turns
+                atk_boost_guaranteed_pct += min(cap, v1 * 8)
+            elif is_per_attack_performed:
+                # Per-attack ramping ATK boost (e.g. +5% per attack × actions/turn × 2 turns)
+                atk_boost_guaranteed_pct += min(cap, v1 * max(1, actions_per_turn) * 2)
+            else:
+                # Per-turn ramping ATK boost (e.g. +10% per turn up to +50%/100%)
+                atk_boost_guaranteed_pct += min(cap, v1 * 2)
         elif eff == 23 and calc == 2 and v1 > 0:
             # Unconditional or HP-threshold ATK boost (e.g. HP <= 50% => ATK +100%)
             is_hp_threshold = any(
@@ -263,6 +306,10 @@ def _extract_enemy_skill_modifiers(skills: list[dict[str, Any]]) -> dict[str, in
         "atk_boost_guaranteed_pct": atk_boost_guaranteed_pct,
         "atk_boost_max_pct": atk_boost_max_pct,
         "fixed_turn_damage": fixed_turn_damage,
+        "pct_turn_damage": pct_turn_damage,
+        "sa_crits": sa_crits,
+        "disables_dr": disables_dr,
+        "disables_crit": disables_crit,
     }
 
 
@@ -296,9 +343,12 @@ def assemble_stage_boss_summary(
             total_phase_index += 1
             phase_hp = phase_atk = phase_def = phase_actions = 0
             phase_base_sa = phase_peak_atk = phase_peak_sa = 0
-            phase_dr = phase_dmg_neg = phase_fixed_dmg = phase_sa_def_down = 0
+            phase_dr = phase_dmg_neg = phase_fixed_dmg = phase_pct_turn_dmg = phase_sa_def_down = 0
             phase_sa_slot0 = False
             phase_sa_seals = False
+            phase_sa_crits = False
+            phase_disables_dr = False
+            phase_disables_crit = False
             phase_sa_max_per_turn = 0
             phase_sa_chance = 0.0
             phase_sa_cooldown = 0
@@ -340,7 +390,9 @@ def assemble_stage_boss_summary(
                     if s.get("name")
                 ]
 
-                skill_mods = _extract_enemy_skill_modifiers(raw_skills)
+                skill_mods = _extract_enemy_skill_modifiers(
+                    raw_skills, actions_per_turn=max(1, e_actions)
+                )
                 action_summary = _build_action_summary(_collect_chained_ai_groups(ai_type, ai_map))
                 super_attacks = _build_super_attacks(card, e_atk, action_summary)
 
@@ -393,6 +445,10 @@ def assemble_stage_boss_summary(
                 phase_dr = max(phase_dr, skill_mods["damage_reduction_pct"])
                 phase_dmg_neg = max(phase_dmg_neg, skill_mods["damage_negation_threshold"])
                 phase_fixed_dmg += skill_mods["fixed_turn_damage"]
+                phase_pct_turn_dmg += skill_mods["pct_turn_damage"]
+                phase_sa_crits = phase_sa_crits or bool(skill_mods["sa_crits"])
+                phase_disables_dr = phase_disables_dr or bool(skill_mods["disables_dr"])
+                phase_disables_crit = phase_disables_crit or bool(skill_mods["disables_crit"])
                 phase_sa_def_down = max(phase_sa_def_down, e_sa_def_down)
                 phase_sa_slot0 = phase_sa_slot0 or e_sa_slot0
                 phase_sa_seals = phase_sa_seals or e_sa_seals
@@ -462,6 +518,10 @@ def assemble_stage_boss_summary(
                     "damage_reduction_pct": phase_dr,
                     "damage_negation_threshold": phase_dmg_neg,
                     "fixed_turn_damage": phase_fixed_dmg,
+                    "pct_turn_damage": phase_pct_turn_dmg,
+                    "sa_crits": phase_sa_crits,
+                    "disables_dr": phase_disables_dr,
+                    "disables_crit": phase_disables_crit,
                     "sa_lowers_def_pct": phase_sa_def_down,
                     "sa_guaranteed_slot0": phase_sa_slot0,
                     "sa_seals": phase_sa_seals,
