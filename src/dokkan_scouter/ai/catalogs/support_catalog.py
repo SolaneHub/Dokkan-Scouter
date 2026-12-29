@@ -224,16 +224,28 @@ def get_recommended_support_items(
         ),
     }
 
+    phases = list(getattr(boss_stage, "phases", None) or ()) if boss_stage is not None else []
+    prioritize_usher = any(
+        getattr(p, "locks_slots", False) or getattr(p, "sa_guaranteed_slot0", False) for p in phases
+    )
+    ordered = (
+        sorted(TIER_1_SUPPORT_ITEMS, key=lambda it: 0 if it.get("id") == 1700 else int(it["rank"]))
+        if prioritize_usher
+        else TIER_1_SUPPORT_ITEMS
+    )
+
     result: list[dict[str, Any]] = []
-    for it in TIER_1_SUPPORT_ITEMS[:limit]:
+    for idx, it in enumerate(ordered[:limit], 1):
         item_id = it.get("id")
         eff, timing = (en_desc.get(item_id) if isinstance(item_id, int) else None) or (
             it["effect"],
             it["tactical_timing"],
         )
+        if prioritize_usher and item_id == 1700:
+            timing = "Priority pick for Slot Lock / Turn-1 Slot 0 SA: delays all enemy attacks for 1 turn."
         result.append(
             {
-                "rank": it["rank"],
+                "rank": idx,
                 "id": it["id"],
                 "name": it["name"],
                 "effect": eff,

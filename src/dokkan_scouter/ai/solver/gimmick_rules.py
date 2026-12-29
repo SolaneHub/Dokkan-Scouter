@@ -356,6 +356,19 @@ def score_card_structured_mechanics(
     )
     st_obj = card_mech.standby if (card_mech and has_stb) else None
     st_prof = form_profiles.get(st_obj.standby_form_id) if st_obj else None
+    has_stb_conflict = bool(
+        st_obj is not None
+        and selected_team
+        and any(
+            m.id != card.id
+            and (
+                m.has_standby
+                or bool((m.standby_skill_name or m.standby_skill_effect or "").strip())
+                or ((mm := mech_lookup(m)) and mm.standby is not None)
+            )
+            for m in selected_team
+        )
+    )
     m_delta, m_counters, m_penalties = score_structured_mechanics(
         active=card_mech.active if (card_mech and has_act) else None,
         domain=card_mech.domain if (card_mech and has_dom) else None,
@@ -364,6 +377,7 @@ def score_card_structured_mechanics(
         standby_dr=st_prof.pre_hit_dr if st_prof is not None else 0.0,
         standby_guard=st_prof.pre_hit_guard if st_prof is not None else False,
         has_team_domain_conflict=has_dom_conflict,
+        has_team_standby_conflict=has_stb_conflict,
         unit_super_attacks=unit_sas,
         ex_super_attack=ex_sa,
         self_card=card,

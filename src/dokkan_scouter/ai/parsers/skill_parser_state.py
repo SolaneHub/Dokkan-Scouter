@@ -216,9 +216,8 @@ def finalize_passive_state(
 
     has_support = any(tok in text for tok in SUPPORT_TOKENS)
     has_rainbow_orb_changing = any(p.search(text) for p in RAINBOW_ORB_RES)
-    has_orb_changing = any(
-        tok in text
-        for tok in ("changes ki spheres", "changes spheres", "orb changing", "rainbow ki sphere")
+    has_orb_changing = has_rainbow_orb_changing or any(
+        tok in text for tok in ("changes ki spheres", "changes spheres", "orb changing")
     )
     is_orb_hungry = (
         st.has_orb_conditional_dr or st.has_orb_conditional_dodge or st.has_orb_conditional_guard

@@ -595,6 +595,7 @@ def score_structured_mechanics(
     standby_dr: float = 0.0,
     standby_guard: bool = False,
     has_team_domain_conflict: bool = False,
+    has_team_standby_conflict: bool = False,
     unit_super_attacks: tuple[ParsedUnitSuperAttack, ...] = (),
     ex_super_attack: ParsedExSuperAttack | None = None,
     self_card: Any = None,
@@ -672,6 +673,11 @@ def score_structured_mechanics(
                 f_bonus += 4.0
             delta += f_bonus
             counters.append(f"Finish Skill ('{f_label}') tactical payoff (+{f_bonus:.1f})")
+        if has_team_standby_conflict:
+            delta -= 10.0
+            penalties.append(
+                f"Standby Conflict ('{standby.name}'): overlaps with another Standby unit on the team (-10.0)"
+            )
 
     if unit_super_attacks and selected_team and self_card is not None:
         for usa in unit_super_attacks:
