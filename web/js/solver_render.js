@@ -202,7 +202,7 @@ export function renderUnitTile(card, roleLabel, compact, slotIdx, store, selecte
   const tags =
     Array.isArray(card.kit_tags) && card.kit_tags.length > 0
       ? card.kit_tags.slice(0, compact ? 2 : 3).map(String).join(" · ")
-      : `${el} · ${String(card.rarity ?? "UR")}`;
+      : "";
   const url = toCachedAssetUrl(thumbSrc(card));
   const rarity = String(card.rarity ?? "UR").toUpperCase();
   const cardClass = String(card.card_class ?? "Super");
@@ -258,8 +258,8 @@ export function renderUnitTile(card, roleLabel, compact, slotIdx, store, selecte
           title="${isFriend ? `Open ${escapeHtml(displayName)} details` : isExcluded ? `Click to mark ${escapeHtml(displayName)} as Owned` : `Click to mark ${escapeHtml(displayName)} as Not Owned & re-solve`}"
           aria-label="${isFriend ? `Open ${escapeHtml(displayName)} (Friend Leader) details` : `${isExcluded ? "Mark Owned" : "Exclude"} ${escapeHtml(displayName)}`}"
         >
+          ${extBtnHtml}
           <span class="v6-unit-art is-floater">
-            ${extBtnHtml}
             <span class="v6-unit-icon ${isSeza ? "is-seza" : ""}" data-el="${escapeHtml(el)}">
               <span class="v6-unit-fallback" aria-hidden="true">${escapeHtml(monogram(card))}</span>
               ${
@@ -305,8 +305,8 @@ export function renderUnitTile(card, roleLabel, compact, slotIdx, store, selecte
         title="${isFriend ? `Open ${escapeHtml(displayName)} details` : isExcluded ? `Click to mark ${escapeHtml(displayName)} as Owned` : `Click to mark ${escapeHtml(displayName)} as Not Owned & re-solve`}"
         aria-label="${isFriend ? `Open ${escapeHtml(displayName)} (Friend Leader) details` : `${isExcluded ? "Mark Owned" : "Exclude"} ${escapeHtml(displayName)}`}"
       >
+        ${extBtnHtml}
         <span class="v6-unit-art">
-          ${extBtnHtml}
           <span class="v6-unit-icon ${isSeza ? "is-seza" : ""}" data-el="${escapeHtml(el)}">
             <span class="v6-unit-fallback" aria-hidden="true">${escapeHtml(monogram(card))}</span>
             ${

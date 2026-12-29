@@ -757,7 +757,8 @@
 
 .char-tile-ext-btn.v6-unit-ext-btn {
   top: 6px;
-  left: 6px;
+  left: auto;
+  right: 6px;
   transform: translateY(2px);
   z-index: 7;
 }

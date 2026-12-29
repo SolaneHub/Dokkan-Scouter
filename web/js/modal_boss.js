@@ -3,6 +3,8 @@
  * Renders deterministic tactical playbook rules, recommended loadout, and phase telemetry.
  */
 
+import { getOfficialFrameUrls, toCachedAssetUrl } from "./store.js";
+
 /** @param {unknown} value */
 export function escapeHtml(value) {
   return String(value ?? "")
@@ -91,15 +93,35 @@ export function renderBossPlaybookModal(ctx, event) {
   const { dialog, closeModal, openDialogWithSize } = ctx;
   const phases = Array.isArray(event?.phases) ? event.phases : [];
   const pyNotes = Array.isArray(event?.py_tactical_notes) ? event.py_tactical_notes : null;
+  const CARD_LEVEL_CATS = new Set([
+    "Active",
+    "Transform",
+    "Domain",
+    "Standby",
+    "Switch",
+    "Revive",
+    "Taunt",
+    "Giant Form",
+  ]);
+  const globalNotes = pyNotes
+    ? pyNotes.filter((n) => {
+        const cat = String(n?.category ?? "");
+        const sev = String(n?.severity ?? "").toLowerCase();
+        // Keep all global warnings/item timings; drop per-unit mechanics already on cards
+        if (sev === "critical" || sev === "warn" || cat === "Item Timing") return true;
+        return !CARD_LEVEL_CATS.has(cat);
+      })
+    : null;
   const playbookCards =
-    pyNotes && pyNotes.length > 0
-      ? pyNotes.map((n) => ({
+    globalNotes && globalNotes.length > 0
+      ? globalNotes.map((n) => ({
           level: String(n?.severity ?? "SAFE").toUpperCase(),
-          title: String(n?.title ?? n?.category ?? "Tactical Rule"),
+          title: String(n?.title ?? n?.category ?? "Alert"),
           desc: String(n?.detail ?? ""),
+          timing: typeof n?.timing === "string" ? n.timing.trim() : "",
         }))
       : buildPlaybookCards(event);
-  let activeTab = "playbook";
+  let activeTab = "phases";
 
   /** @param {unknown} v */
   const fmtVal = (v) => {
@@ -197,6 +219,32 @@ export function renderBossPlaybookModal(ctx, event) {
       ? /** @type {Record<string, unknown>} */ (loadout.support_memory)
       : null;
 
+  /**
+   * Renders a boss phase thumbnail with official Dokkan background, frame, rarity & type badges.
+   * @param {Record<string, unknown>} p
+   * @param {number} idx
+   * @param {number} size
+   */
+  const renderBossIconHtml = (p, idx, size) => {
+    const tUrl = typeof p?.thumb_url === "string" ? toCachedAssetUrl(p.thumb_url) : "";
+    const pName = String(p?.boss_name ?? p?.name ?? `Phase ${idx + 1}`);
+    if (!tUrl) return `<span class="v6-phase-thumb-fallback mono">F${idx + 1}</span>`;
+    const el = String(p?.element ?? "").toUpperCase();
+    const cls = String(p?.card_class ?? p?.class_type ?? "Extreme");
+    const rar = String(p?.rarity ?? "UR").toUpperCase();
+    const fUrls = el ? getOfficialFrameUrls(el, cls, rar) : null;
+    const bgPx = Math.round(size * 0.78);
+    const rarPx = Math.round(size * 0.44);
+    const typePx = Math.round(size * 0.34);
+    return `
+      <span class="phase-boss-frame" style="inline-size:${size}px;block-size:${size}px;" title="${escapeHtml(`${idx + 1}. ${pName}`)}">
+        ${fUrls ? `<img class="phase-boss-bg" src="${escapeHtml(fUrls.bgUrl)}" alt="" width="${bgPx}" height="${bgPx}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />` : ""}
+        <img class="phase-boss-art" src="${escapeHtml(tUrl)}" alt="${escapeHtml(pName)}" width="${size}" height="${size}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />
+        ${fUrls ? `<img class="phase-boss-rarity" src="${escapeHtml(fUrls.rarityUrl)}" alt="" width="${rarPx}" height="${rarPx}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" /><img class="phase-boss-type" src="${escapeHtml(fUrls.typeUrl)}" alt="" width="${typePx}" height="${typePx}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />` : ""}
+      </span>
+    `;
+  };
+
   const renderLoadoutSection = () => {
     const itemsHtml = itemsAllowed
       ? loadoutItems
@@ -280,26 +328,15 @@ export function renderBossPlaybookModal(ctx, event) {
         <div class="v6-modal-inner v6-boss-modal">
           <div class="v6-modal-header">
             <div class="v6-modal-title-group">
-              <h1 id="web-modal-title" class="v6-modal-title">Boss &amp; Playbook</h1>
-              <p class="v6-missions-sub">${playbookCards.length} deterministic rule${playbookCards.length === 1 ? "" : "s"} · ${phases.length} recorded boss phase${phases.length === 1 ? "" : "s"}</p>
+              <h1 id="web-modal-title" class="v6-modal-title">Boss Details &amp; Alerts</h1>
+              <p class="v6-missions-sub"></p>
             </div>
             <button type="button" class="v6-modal-close" data-modal-close aria-label="Close modal">
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 2l8 8M10 2L2 10"/></svg>
             </button>
           </div>
 
-          <div class="v6-boss-seg" role="tablist" aria-label="Playbook and boss phases">
-            <button
-              type="button"
-              class="v6-boss-tab ${activeTab === "playbook" ? "is-active" : ""}"
-              role="tab"
-              id="tab-playbook"
-              data-boss-tab="playbook"
-              aria-selected="${activeTab === "playbook" ? "true" : "false"}"
-              tabindex="${activeTab === "playbook" ? "0" : "-1"}"
-            >
-              Playbook (${playbookCards.length})
-            </button>
+          <div class="v6-boss-seg" role="tablist" aria-label="Boss phases and alerts">
             <button
               type="button"
               class="v6-boss-tab ${activeTab === "phases" ? "is-active" : ""}"
@@ -311,12 +348,40 @@ export function renderBossPlaybookModal(ctx, event) {
             >
               Boss Phases (${phases.length})
             </button>
+            <button
+              type="button"
+              class="v6-boss-tab ${activeTab === "playbook" ? "is-active" : ""}"
+              role="tab"
+              id="tab-playbook"
+              data-boss-tab="playbook"
+              aria-selected="${activeTab === "playbook" ? "true" : "false"}"
+              tabindex="${activeTab === "playbook" ? "0" : "-1"}"
+            >
+              Alerts &amp; Loadout (${playbookCards.length})
+            </button>
           </div>
 
-          <div class="v6-phase-strip">
-            <span class="v6-phase-strip-lbl">PHASES</span>
-            <span class="v6-phase-strip-val">${escapeHtml(phaseStripSummary)}</span>
-          </div>
+          ${
+            activeTab === "playbook" &&
+            phases.some((p) => typeof p?.thumb_url === "string" && p.thumb_url)
+              ? `<div class="v6-phase-strip v6-phase-thumbs-strip" aria-label="Boss phases">
+                  ${phases
+                    .map((p, idx) => {
+                      const tUrl = typeof p?.thumb_url === "string" ? p.thumb_url : "";
+                      const pName = String(p?.boss_name ?? p?.name ?? `Phase ${idx + 1}`);
+                      const arrow = idx < phases.length - 1 ? `<span class="v6-phase-arrow" aria-hidden="true">→</span>` : "";
+                      return `
+                        <span class="v6-phase-thumb-item">
+                          ${renderBossIconHtml(p, idx, 46)}
+                        </span>${arrow}`;
+                    })
+                    .join("")}
+                 </div>`
+              : `<div class="v6-phase-strip">
+                  <span class="v6-phase-strip-lbl">PHASES</span>
+                  <span class="v6-phase-strip-val">${escapeHtml(phaseStripSummary)}</span>
+                 </div>`
+          }
 
           <div role="tabpanel" aria-labelledby="tab-playbook" ${activeTab === "playbook" ? "" : "hidden"}>
             <div class="v6-playbook-list">
@@ -326,7 +391,10 @@ export function renderBossPlaybookModal(ctx, event) {
                 <article class="v6-playbook-rule">
                   <span class="v6-playbook-num">${String(idx + 1).padStart(2, "0")}</span>
                   <div class="v6-playbook-copy">
-                    <span class="v6-playbook-title">${escapeHtml(c.title)}</span>
+                    <div class="v6-playbook-head">
+                      <span class="v6-playbook-title">${escapeHtml(c.title)}</span>
+                      ${c.timing ? `<span class="v6-loadout-badge mono">${escapeHtml(c.timing)}</span>` : ""}
+                    </div>
                     <p class="v6-playbook-desc">${escapeHtml(c.desc)}</p>
                   </div>
                 </article>
@@ -366,14 +434,19 @@ export function renderBossPlaybookModal(ctx, event) {
                       const pGimmicks = Array.isArray(p?.gimmicks)
                         ? p.gimmicks.map(gimmickLabel).filter(Boolean)
                         : [];
+                      const pThumb = typeof p?.thumb_url === "string" ? p.thumb_url : "";
                       return `
                         <tr class="${isCritical ? "is-critical-phase" : ""}">
-                          <td><strong>${idx + 1}.</strong> ${escapeHtml(phaseName)}</td>
-                          <td><span class="badge-el ${elementClass(el)}">${escapeHtml(el || "—")}</span></td>
-                          <td class="mono">${escapeHtml(fmtVal(p?.hp))}</td>
-                          <td class="mono">${escapeHtml(fmtVal(p?.atk))}</td>
-                          <td class="mono" style="color:${isCritical ? "var(--status-error)" : "inherit"};">${escapeHtml(saDisplay)}</td>
-                          <td><div class="phase-gimmicks-cell">${pGimmicks.map((g) => `<span class="kit-tag">${escapeHtml(g)}</span>`).join("") || "—"}</div></td>
+                          <td data-label="Phase">${
+                            pThumb
+                              ? renderBossIconHtml(p, idx, 48)
+                              : `<strong>${idx + 1}.</strong> ${escapeHtml(phaseName)}`
+                          }</td>
+                          <td data-label="Type"><span class="badge-el ${elementClass(el)}">${escapeHtml(el || "—")}</span></td>
+                          <td data-label="HP" class="mono">${escapeHtml(fmtVal(p?.hp))}</td>
+                          <td data-label="Normal" class="mono">${escapeHtml(fmtVal(p?.atk))}</td>
+                          <td data-label="Super ATK" class="mono" style="color:${isCritical ? "var(--status-error)" : "inherit"};">${escapeHtml(saDisplay)}</td>
+                          <td data-label="Gimmicks"><div class="phase-gimmicks-cell">${pGimmicks.map((g) => `<span class="kit-tag">${escapeHtml(g)}</span>`).join("") || "—"}</div></td>
                         </tr>
                       `;
                     })
@@ -384,7 +457,6 @@ export function renderBossPlaybookModal(ctx, event) {
           </div>
 
           <div class="v6-unit-footer">
-            <span class="v6-boss-foot-note">${event?.py_live_telemetry ? "Live phase telemetry" : "Derived from stage phase telemetry"}</span>
             <button type="button" class="v6-btn-partners" data-modal-close>Got It</button>
           </div>
         </div>

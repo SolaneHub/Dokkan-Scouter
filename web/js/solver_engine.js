@@ -113,6 +113,7 @@ export function normalizePythonSlot(slot, store) {
     score: Number(slot?.score ?? localCard?.score ?? 0),
     kit_tags: rawTags.length > 0 ? rawTags : localTags,
     links: Array.isArray(slot?.links) ? slot.links.map(String) : (localCard?.links ?? []),
+    forms: Array.isArray(slot?.forms) ? slot.forms : [],
     py_slot1_def: typeof slot?.slot1_def === "string" ? slot.slot1_def : null,
     py_slot2_def: typeof slot?.slot2_def === "string" ? slot.slot2_def : null,
     py_worst_sa: typeof slot?.worst_sa_dmg === "string" ? slot.worst_sa_dmg : null,

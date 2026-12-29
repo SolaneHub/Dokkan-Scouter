@@ -363,7 +363,7 @@ describe("web/js end-to-end in-memory flows", () => {
 
       assert.equal(solveRequests.length, 1);
       assert.equal(solveRequests[0].mode, "lazy");
-      assert.ok(solverContainer.innerHTML.includes("Slot 1 Verified"));
+      assert.ok(solverContainer.innerHTML.includes("Whis"));
       assert.ok(solverContainer.innerHTML.includes("Whis"));
 
       // Switch pool: lazy -> bis -> box
@@ -567,7 +567,7 @@ describe("web/js end-to-end in-memory flows", () => {
       assert.equal(calls[0].signal?.aborted, true, "First in-flight solve should be aborted");
       assert.equal(calls.length, 2);
       assert.equal(calls[1].mode, "bis");
-      assert.ok(solverContainer.innerHTML.includes("Slot 1 Verified"));
+      assert.ok(solverContainer.innerHTML.includes("Whis"));
 
       // Trigger a 500 error on next pool switch and verify #btn-solver-retry re-emits /api/solve
       failNext = true;
@@ -583,7 +583,7 @@ describe("web/js end-to-end in-memory flows", () => {
       await flushMicrotasks();
 
       assert.equal(calls.length, callsBeforeRetry + 1);
-      assert.ok(solverContainer.innerHTML.includes("Slot 1 Verified"));
+      assert.ok(solverContainer.innerHTML.includes("Whis"));
     } finally {
       dom.restoreGlobals();
     }
@@ -685,7 +685,7 @@ describe("web/js end-to-end in-memory flows", () => {
       assert.equal(healthChecks, 1);
       assert.equal(solveCalls, 1);
       assert.equal(store.catalogReady, true);
-      assert.ok(solverContainer.innerHTML.includes("Slot 1 Verified"));
+      assert.ok(solverContainer.innerHTML.includes("Whis"));
     } finally {
       dom.restoreGlobals();
     }

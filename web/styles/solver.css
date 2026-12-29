@@ -496,6 +496,7 @@
 
 .v6-rot-card,
 .v6-floater-card {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -2007,6 +2008,7 @@ dialog.scouter-dialog::backdrop {
   }
 
   .v6-rot-card {
+  position: relative;
     gap: 10px;
     padding-inline-end: 10px;
   }
@@ -2229,6 +2231,233 @@ dialog.scouter-dialog::backdrop {
 .rot-phase-note strong {
   color: var(--text-primary);
   font-weight: 600;
+}
+
+.rot-global-turnbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  margin-bottom: 0;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.rot-global-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rot-global-lbl {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+
+.rot-global-hint {
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.rot-action-chip.is-upcoming {
+  opacity: 0.45;
+}
+
+.rot-action-chip.is-ready {
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.mech-word {
+  font-weight: 700;
+}
+
+.mech-word[data-mech="active"],
+.mech-word[data-mech="taunt"] {
+  color: #ff9d2e;
+}
+
+.mech-word[data-mech="domain"] {
+  color: #c86bff;
+}
+
+.mech-word[data-mech="revive"] {
+  color: #39e58c;
+}
+
+.mech-word[data-mech="standby"] {
+  color: #ff4fa3;
+}
+
+.mech-word[data-mech="transform"],
+.mech-word[data-mech="switch"] {
+  color: #29c5ff;
+}
+
+.mech-word[data-mech="orbs"] {
+  color: #38f2d1;
+}
+
+.mech-word[data-mech="support"] {
+  color: #68b8ff;
+}
+
+.mech-word[data-mech="dodge"] {
+  color: #d8e6ff;
+}
+
+.mech-word[data-mech="tank"],
+.mech-word[data-mech="stack"] {
+  color: #4f9cff;
+}
+
+.mech-word[data-mech="giant form"] {
+  color: #ff7a24;
+}
+
+.mech-word[data-mech="hold"] {
+  color: #ffd166;
+}
+
+.mech-word[data-mech="used"] {
+  color: #64748b;
+}
+
+.v6-phases-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.v6-phase-rail-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.v6-phase-rail-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.v6-phase-rail-tag {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.v6-phase-rail-el {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.v6-phase-rail-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v6-phase-rail-stats {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.v6-phase-rail-gims {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.v6-phase-gim {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.v6-phase-gim.is-critical {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.v6-phase-gim.is-warn {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.rot-action-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.rot-action-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--text-secondary);
+  min-inline-size: 0;
+}
+
+.rot-action-timing {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--text-primary);
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+.rot-action-cat {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.rot-action-text {
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @media (forced-colors: active) {

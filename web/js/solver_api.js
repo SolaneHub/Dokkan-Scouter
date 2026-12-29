@@ -129,7 +129,7 @@ export function mapPythonSolveSquad(result, store) {
  */
 export function mapPythonTacticalNotes(result) {
   if (!Array.isArray(result?.tactical_notes)) return null;
-  return result.tactical_notes.slice(0, 6).map((n) => ({
+  return result.tactical_notes.slice(0, 14).map((n) => ({
     tone:
       n?.severity === "critical" || n?.severity === "bad"
         ? "is-error"
@@ -138,6 +138,7 @@ export function mapPythonTacticalNotes(result) {
           : "is-ok",
     title: String(n?.title ?? n?.category ?? "Tactical Note"),
     detail: String(n?.detail ?? ""),
+    timing: typeof n?.timing === "string" ? n.timing : "",
   }));
 }
 
