@@ -269,16 +269,18 @@ def _parse_stage_ref(stage_ref: int | str) -> tuple[str, int, int | None] | None
         return None
 
     lowered = text.lower()
-    if "dokkandb.com/" in lowered:
+    if "/" in text:
         normalized_url = (
             text if lowered.startswith(("http://", "https://")) else f"https://{text.lstrip('/')}"
         )
         parsed = urlparse(normalized_url)
-        parts = [p for p in parsed.path.split("/") if p]
-        if len(parts) >= 2 and parts[-2].isdigit() and parts[-1].isdigit():
-            return ("pair", int(parts[-2]), int(parts[-1]))
-        if parts and parts[-1].isdigit():
-            return ("event", int(parts[-1]), None)
+        host = (parsed.hostname or "").lower()
+        if host == "dokkandb.com" or host.endswith(".dokkandb.com"):
+            parts = [p for p in parsed.path.split("/") if p]
+            if len(parts) >= 2 and parts[-2].isdigit() and parts[-1].isdigit():
+                return ("pair", int(parts[-2]), int(parts[-1]))
+            if parts and parts[-1].isdigit():
+                return ("event", int(parts[-1]), None)
 
     pair_match = re.match(r"^\s*(\d+)\s*[/:]\s*(\d+)\s*$", text)
     if pair_match:
