@@ -4,6 +4,7 @@ Measures median per-frame latency of ``StateDetector.detect(frame)`` wrapped in
 ``Vision.frame_context(frame)`` on synthetic 1080x2400 in-memory frames:
 1. Critical interrupt state (``STAMINA_EMPTY``).
 2. Standard gameplay states (``RESULTS_SCREEN`` and ``BATTLE_SCREEN``).
+3. Worst-case ``UNKNOWN`` neutral frame (full scan, no early exit).
 
 Zero network or ADB I/O. Total runtime is kept strictly under 4 seconds.
 Exits with code 0 if all latency & accuracy targets are met, 1 otherwise.
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
 _IS_CI = bool(os.environ.get("CI"))
 TARGET_CRITICAL_MS = 1200.0 if _IS_CI else 350.0
 TARGET_STANDARD_MS = 600.0 if _IS_CI else 250.0
+TARGET_UNKNOWN_MS = 1800.0 if _IS_CI else 850.0
 
 
 def _measure_detect(
@@ -68,6 +70,7 @@ def _measure_detect(
 
 def run_benchmark() -> int:
     """Executes deterministic Vision / StateDetector micro-benchmarks."""
+    import numpy as np
     from tests.harness.fake_vision_frames import (
         create_synthetic_battle_frame,
         create_synthetic_results_frame,
@@ -89,24 +92,34 @@ def run_benchmark() -> int:
     vision = Vision()
     detector = StateDetector(vision)
 
-    scenarios: list[tuple[str, np.ndarray, GameState, float]] = [
+    scenarios: list[tuple[str, np.ndarray, GameState, float, int]] = [
         (
             "Critical Interrupt (STAMINA_EMPTY)",
             create_synthetic_stamina_empty_frame(width=1080, height=2400, vision=vision),
             GameState.STAMINA_EMPTY,
             TARGET_CRITICAL_MS,
+            5,
         ),
         (
             "Standard State (RESULTS_SCREEN)",
             create_synthetic_results_frame(width=1080, height=2400, vision=vision),
             GameState.RESULTS_SCREEN,
             TARGET_STANDARD_MS,
+            3,
         ),
         (
             "Standard State (BATTLE_SCREEN)",
             create_synthetic_battle_frame(width=1080, height=2400, vision=vision),
             GameState.BATTLE_SCREEN,
             TARGET_STANDARD_MS,
+            3,
+        ),
+        (
+            "Unknown Frame (full scan, no early exit)",
+            np.full((2400, 1080, 3), 127, dtype=np.uint8),
+            GameState.UNKNOWN,
+            TARGET_UNKNOWN_MS,
+            3,
         ),
     ]
 
@@ -118,8 +131,10 @@ def run_benchmark() -> int:
     table.add_column("Status", justify="center")
 
     all_passed = True
-    for label, frame, expected_state, target_ms in scenarios:
-        median_ms, min_ms, max_ms, detected_state = _measure_detect(vision, detector, frame)
+    for label, frame, expected_state, target_ms, iterations in scenarios:
+        median_ms, min_ms, max_ms, detected_state = _measure_detect(
+            vision, detector, frame, iterations=iterations
+        )
         passed = median_ms < target_ms and detected_state is expected_state
         if not passed:
             all_passed = False
