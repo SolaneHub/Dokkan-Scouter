@@ -535,8 +535,8 @@
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 162%;
-  height: 162%;
+  width: 160%;
+  height: 160%;
   transform: translate(-50%, -50%);
   z-index: 1;
   pointer-events: none;

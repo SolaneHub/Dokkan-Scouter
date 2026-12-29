@@ -623,9 +623,9 @@ describe("web/js end-to-end in-memory flows", () => {
         return null;
       };
       try {
-        const unitBtn = [...dom.document.querySelectorAll("#cmdk-results button.cmdk-item")].find(
-          (btn) => btn.querySelector(".cmdk-item-title")?.textContent === String(unit.name),
-        );
+        const unitBtn = [
+          ...dom.document.querySelectorAll("#cmdk-results button.cmdk-unit-tile"),
+        ].find((btn) => btn.getAttribute("aria-label") === String(unit.name));
         assert.ok(unitBtn, "Expected matching unit item in ⌘K Command Palette");
         unitBtn.click();
       } finally {

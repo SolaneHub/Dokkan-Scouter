@@ -13,6 +13,7 @@ import {
   setSelectedMissionIds,
 } from "./missions.js";
 import { elementClass, escapeHtml, renderBossPlaybookModal } from "./modal_boss.js";
+import { getOfficialFrameUrls, toCachedAssetUrl } from "./store.js";
 
 /**
  * Installs click backdrop light-dismiss fallback when `closedby` is unsupported.
@@ -519,7 +520,8 @@ export function initModals(store) {
     let q = "";
     let activeIdx = 0;
 
-    const CMDK_LIMIT = 12;
+    const CMDK_EVENTS_LIMIT = 12;
+    const CMDK_UNITS_DEFAULT = 24;
 
     /** @returns {{ items: Array<{ kind: "event" | "unit", title: string, sub: string, badge: string, id: string | number, payload: Record<string, unknown> }>, totalEvents: number, totalUnits: number }} */
     const getItems = () => {
@@ -533,7 +535,7 @@ export function initModals(store) {
         return haystack.includes(needle);
       });
 
-      const evItems = matchedEvents.slice(0, CMDK_LIMIT).map((ev) => ({
+      const evItems = matchedEvents.slice(0, CMDK_EVENTS_LIMIT).map((ev) => ({
         kind: /** @type {const} */ ("event"),
         title: String(ev.name ?? ""),
         sub: String(ev.stage ?? ""),
@@ -551,7 +553,8 @@ export function initModals(store) {
         return haystack.includes(needle);
       });
 
-      const unitItems = matchedUnits.slice(0, CMDK_LIMIT).map((c) => ({
+      const unitLimit = needle ? matchedUnits.length : CMDK_UNITS_DEFAULT;
+      const unitItems = matchedUnits.slice(0, unitLimit).map((c) => ({
         kind: /** @type {const} */ ("unit"),
         title: String(c.name ?? ""),
         sub: String(c.subname ?? ""),
@@ -609,19 +612,11 @@ export function initModals(store) {
 
       const rowHtml = (item) => {
         const myIdx = idx++;
-        let badgeHtml = "";
-        if (item.kind === "event") {
-          badgeHtml = `<span class="badge-cat" data-category="${escapeHtml(item.badge)}">${escapeHtml(item.badge)}</span>`;
-        } else {
-          const el = String(item.payload?.element ?? "").toUpperCase();
-          const rarity = String(item.payload?.rarity ?? "UR").toUpperCase();
-          badgeHtml = `
-            <span class="cmdk-badges">
-              ${el ? `<span class="badge-el ${elementClass(el)}">${escapeHtml(el)}</span>` : ""}
-              <span class="badge-rarity" data-rarity="${escapeHtml(rarity)}">${escapeHtml(rarity)}</span>
-            </span>
-          `;
-        }
+        const bannerUrl = String(item.payload?.banner_url ?? "");
+        const thumbHtml = bannerUrl
+          ? `<span class="cmdk-thumb is-event"><img src="${escapeHtml(bannerUrl)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.parentElement.classList.add('is-fallback');this.remove()" /></span>`
+          : `<span class="cmdk-thumb is-event is-fallback" aria-hidden="true"></span>`;
+        const badgeHtml = `<span class="badge-cat" data-category="${escapeHtml(item.badge)}">${escapeHtml(item.badge)}</span>`;
         return `
           <button
             type="button"
@@ -630,11 +625,60 @@ export function initModals(store) {
             role="option"
             aria-selected="${myIdx === activeIdx ? "true" : "false"}"
           >
+            ${thumbHtml}
             <span class="cmdk-item-main">
               <span class="cmdk-item-title">${escapeHtml(item.title)}</span>
               <span class="cmdk-item-sub">${escapeHtml(item.sub)}</span>
             </span>
             ${badgeHtml}
+          </button>
+        `;
+      };
+
+      const unitTileHtml = (item) => {
+        const myIdx = idx++;
+        const el = String(item.payload?.element ?? "").toUpperCase();
+        const cardClass = String(item.payload?.card_class ?? "Super");
+        const rarity = String(item.payload?.rarity ?? "UR").toUpperCase();
+        const isSeza = Boolean(item.payload?.is_seza);
+        const isEza = !isSeza && Boolean(item.payload?.is_eza);
+        const rawThumb = String(item.payload?.thumb_url ?? item.payload?.art_url ?? "");
+        const thumbUrl = toCachedAssetUrl(rawThumb);
+        const frameUrls = getOfficialFrameUrls(el, cardClass, rarity);
+        const sezaEffect = isSeza
+          ? `<span class="char-tile-seza-frame" aria-hidden="true"></span><span class="char-tile-seza-effect" aria-hidden="true"></span>`
+          : "";
+        const lrLightning =
+          rarity === "LR" ? `<span class="char-tile-lr-lightning" aria-hidden="true"></span>` : "";
+        const sezaBadgeImg = isSeza
+          ? `<img class="char-tile-seza-badge" src="https://www.dokkandb.com/assets/images/seza-badge-ai-soft-global-small-v1-150.png" alt="SEZA" width="60" height="39" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
+          : isEza
+            ? `<img class="char-tile-seza-badge" src="https://www.dokkandb.com/assets/images/eza-badge-ai-soft-global-small-v1-150.png" alt="EZA" width="60" height="39" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
+            : "";
+        return `
+          <button
+            type="button"
+            class="char-tile cmdk-unit-tile ${isSeza ? "is-seza" : ""} ${myIdx === activeIdx ? "is-active" : ""}"
+            data-el="${escapeHtml(el)}"
+            data-cmdk-idx="${myIdx}"
+            role="option"
+            aria-selected="${myIdx === activeIdx ? "true" : "false"}"
+            aria-label="${escapeHtml(item.title)}"
+            title="${escapeHtml(item.title)}${item.sub ? ` — ${escapeHtml(item.sub)}` : ""}"
+          >
+            <div class="char-tile-icon" aria-hidden="true">
+              ${frameUrls ? `<img class="char-tile-bg" src="${escapeHtml(frameUrls.bgUrl)}" alt="" width="126" height="126" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />` : ""}
+              ${sezaEffect}
+              ${lrLightning}
+              ${thumbUrl ? `<img class="char-tile-art" src="${escapeHtml(thumbUrl)}" alt="" width="158" height="158" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />` : ""}
+              ${
+                frameUrls
+                  ? `<img class="char-tile-rarity" src="${escapeHtml(frameUrls.rarityUrl)}" alt="" width="88" height="88" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />
+                     <img class="char-tile-type" src="${escapeHtml(frameUrls.typeUrl)}" alt="" width="54" height="54" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />`
+                  : ""
+              }
+              ${sezaBadgeImg}
+            </div>
           </button>
         `;
       };
@@ -650,7 +694,7 @@ export function initModals(store) {
 
       resultsEl.innerHTML = `
         ${evItems.length ? `<div class="cmdk-group-label">${evLabel}</div>${evItems.map(rowHtml).join("")}` : ""}
-        ${unitItems.length ? `<div class="cmdk-group-label">${unitLabel}</div>${unitItems.map(rowHtml).join("")}` : ""}
+        ${unitItems.length ? `<div class="cmdk-group-label">${unitLabel}</div><div class="cmdk-unit-grid">${unitItems.map(unitTileHtml).join("")}</div>` : ""}
       `;
 
       for (const btn of resultsEl.querySelectorAll("[data-cmdk-idx]")) {
