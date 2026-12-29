@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import contextlib
-import gzip
 import logging
 import os
 import shutil
@@ -205,6 +204,11 @@ class ADBClient:
                 "no devices/emulators found",
                 "protocol fault",
                 "closed",
+                "connection reset",
+                "broken pipe",
+                "eof",
+                "cannot connect",
+                "unable to connect",
             )
         )
 
@@ -390,8 +394,6 @@ class ADBClient:
         try:
             for dev in authorized:
                 serial = str(dev["serial"])
-                if not adb_discovery.is_wireless_serial(serial):
-                    continue
                 self.serial = serial
                 if self._query_device_id() == target_device_id:
                     return dev
@@ -412,6 +414,26 @@ class ADBClient:
         target_id = self.device_id or adb_discovery.lookup_cached_device_id(old_serial)
         try:
             self._close_shell()
+            # Prefer USB handoff if the same phone was plugged in while Wi-Fi dropped
+            with contextlib.suppress(*_ADB_CMD_ERRORS):
+                usb_online = [
+                    d
+                    for d in self.list_devices(discover_wireless=False)
+                    if d["status"] == "device" and adb_discovery.is_usb_serial(str(d["serial"]))
+                ]
+                if usb_online:
+                    usb_match = (
+                        self._match_device_by_id(usb_online, target_id)
+                        if target_id
+                        else usb_online[0]
+                    )
+                    if usb_match is not None:
+                        self.serial = str(usb_match["serial"])
+                        self._screen_size = None
+                        logger.info(
+                            f"Switched dropped wireless device {old_serial} -> USB {self.serial}"
+                        )
+                        return True
             with contextlib.suppress(*_ADB_CMD_ERRORS):
                 self.run_cmd(["disconnect", old_serial], timeout=3)
             self.probe_and_connect_wireless()
@@ -600,23 +622,11 @@ class ADBClient:
             return self._frame_buffer.copy()
 
     def _screencap_impl(self, *, allow_reconnect: bool = True) -> np.ndarray:
-        # Over Wi-Fi ADB, gzip -1 on raw screencap (~1.4s) is ~2.5x faster than PNG (~3.8s)
-        # and ~2x faster than uncompressed 10MB RGBA (~2.6s). Over USB, raw screencap is fastest.
+        # Over USB/emulators, raw RGBA screencap avoids PNG encoding overhead.
+        # Over Wi-Fi ADB, PNG (`screencap -p`) is ~30-38% smaller and significantly faster
+        # to transfer than gzip-1 of raw RGBA (~1.5s vs ~2.4s on link screen, ~4.4s vs ~5.2s on map).
         is_wireless = bool(self.serial and adb_discovery.is_wireless_serial(self.serial))
-        if is_wireless:
-            try:
-                cmd = self._build_cmd(["exec-out", "screencap | gzip -1"])
-                proc = (self._run_fn or subprocess.run)(
-                    cmd, capture_output=True, env=sanitize_process_env(), timeout=8, check=False
-                )
-                if proc.returncode == 0 and len(proc.stdout) >= 16:
-                    raw = gzip.decompress(proc.stdout)
-                    img = self._decode_raw_rgba(raw)
-                    if img is not None:
-                        return img
-            except (OSError, ValueError, subprocess.SubprocessError, cv2.error, EOFError) as e:
-                logger.debug(f"Wireless gzip screencap failed, falling back to PNG: {e}")
-        else:
+        if not is_wireless:
             try:
                 cmd = self._build_cmd(["exec-out", "screencap"])
                 proc = (self._run_fn or subprocess.run)(
@@ -629,17 +639,29 @@ class ADBClient:
             except (OSError, ValueError, subprocess.SubprocessError, cv2.error) as e:
                 logger.debug(f"Fast raw screencap failed, falling back to PNG: {e}")
 
-        # Fallback to standard PNG screencap
+        # Standard PNG screencap (primary path for Wi-Fi ADB, fallback for USB/emulators)
         cmd = self._build_cmd(["exec-out", "screencap", "-p"])
-        proc = (self._run_fn or subprocess.run)(
-            cmd, capture_output=True, env=sanitize_process_env(), check=False
-        )
+        try:
+            proc = (self._run_fn or subprocess.run)(
+                cmd,
+                capture_output=True,
+                env=sanitize_process_env(),
+                timeout=12 if is_wireless else None,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as e:
+            if allow_reconnect and is_wireless:
+                logger.debug("Wireless screencap timed out, closing shell and reconnecting...")
+                self._close_shell()
+                if self._try_reconnect_wireless():
+                    return self._screencap_impl(allow_reconnect=False)
+            raise TimeoutError(f"Screen capture timed out after 12s ({' '.join(cmd)})") from e
+
         if proc.returncode != 0 or not proc.stdout:
             stderr = proc.stderr.decode("utf-8", errors="ignore")
             if (
                 allow_reconnect
-                and self.serial
-                and adb_discovery.is_wireless_serial(self.serial)
+                and is_wireless
                 and self._is_device_lost_error(stderr)
                 and self._try_reconnect_wireless()
             ):
@@ -649,6 +671,9 @@ class ADBClient:
         img_array = np.frombuffer(proc.stdout, dtype=np.uint8)
         img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
         if img is None:
+            if allow_reconnect and is_wireless:
+                logger.debug("Decoded truncated/corrupt wireless PNG frame, retrying once...")
+                return self._screencap_impl(allow_reconnect=False)
             raise RuntimeError("Decoding screenshot image buffer failed.")
         return img
 
