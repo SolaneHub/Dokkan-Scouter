@@ -83,7 +83,7 @@ _ADD_SA_COUNT_RE = re.compile(
     r"launches?\s+(?:(\d+)\s+)?additional\s+super\s+attacks?", re.IGNORECASE
 )
 
-_ALLY_LINE_RE = re.compile(r"allies['\u2019]?[^.\n]+", re.IGNORECASE)
+_ALLY_LINE_RE = re.compile(r"allies['\u2019]?(?:(?!\s+-\s+)[^.*\n])+", re.IGNORECASE)
 _ALLY_KI_RE = re.compile(r"ki\s*\+(\d+)", re.IGNORECASE)
 _ALLY_ATK_DEF_RE = re.compile(r"atk\s*(?:&|and)\s*def\s*\+?(\d+)%", re.IGNORECASE)
 _ALLY_ATK_RE = re.compile(r"\batk\s*\+?(\d+)%", re.IGNORECASE)

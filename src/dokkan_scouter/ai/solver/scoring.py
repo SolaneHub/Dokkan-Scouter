@@ -334,13 +334,23 @@ def evaluate_card(
 
     counter_points: list[str] = []
     penalty_points: list[str] = []
+    eval_team: list[DokkanCard] | None = selected_team
+    if eval_team is None and prof.team_conditional_buffs:
+        # In standalone/pre-shortlist evaluation, check conditions already satisfied by
+        # card + leader (+ friend), e.g. 'all allies are Super Class' or '1 category ally'.
+        solo_team = [card]
+        if leader.id != card.id:
+            solo_team.append(leader)
+        if friend_leader is not None and friend_leader.id not in {c.id for c in solo_team}:
+            solo_team.append(friend_leader)
+        eval_team = solo_team
     team_def: dict[str, Any] = (
-        calculate_team_conditional_defense(card, selected_team)
-        if (selected_team and prof.team_conditional_buffs)
+        calculate_team_conditional_defense(card, eval_team)
+        if (eval_team and prof.team_conditional_buffs)
         else {}
     )
     if eval_cache is not None and not (
-        selected_team
+        eval_team
         and (
             prof.team_conditional_buffs
             or prof.has_team_exchange_condition
@@ -353,8 +363,8 @@ def evaluate_card(
         base_s1 = is_slot1_viable(
             card,
             boss_stage,
-            team=selected_team,
-            team_def_override=team_def if selected_team else {},
+            team=eval_team,
+            team_def_override=team_def if eval_team else {},
         )
 
     score = score_slot_and_kit_components(

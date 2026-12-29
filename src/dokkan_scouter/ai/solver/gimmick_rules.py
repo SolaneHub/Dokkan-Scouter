@@ -305,6 +305,13 @@ def score_enemy_conditional_gimmick(
         return 0.0
     req_desc = ", ".join([*prof.enemy_conditional_categories, *prof.enemy_conditional_classes])
     if not enemy_cond_matched:
+        has_fallback_defense = (
+            (prof.is_guard_permanent and prof.is_guard_unconditional)
+            or prof.permanent_dr >= 40
+            or any(getattr(b, "or_group_id", 0) > 0 for b in (prof.team_conditional_buffs or ()))
+        )
+        if has_fallback_defense:
+            return 0.0
         penalty_amount = 35.0 * len(failing_phases)
         failing_str = ", ".join(str(p) for p in failing_phases)
         penalties.append(

@@ -209,8 +209,9 @@ def score_leader_friend_pair(
     locks_slots = bool(ctx is not None and any(ps.phase.locks_slots for ps in ctx.phases))
     weakest_link_penalty = compute_weakest_link_penalty(roster_evs, locks_slots=locks_slots)
     compressed_sum = sum(_compress_unit_surplus(ev.score) for ev in roster_evs)
+    # Light tie-breaker only: 41.9% of community expert builds use asymmetric friend leads
     mirror_bonus = (
-        24.0 if (leader.id == friend.id and not getattr(leader, "has_domain", False)) else 0.0
+        8.0 if (leader.id == friend.id and not getattr(leader, "has_domain", False)) else 0.0
     )
     mech_team_delta = 0.0
     stage_mech = boss_stage.mechanics if boss_stage is not None else None
@@ -432,7 +433,7 @@ def select_best_leader_and_friend(
                                 )
                             )
                     tested_non_mirror += 1
-                    if tested_non_mirror >= 2:
+                    if tested_non_mirror >= 4:
                         break
 
         prelim.sort(key=lambda it: it[2] * 0.18 + it[3] * 0.22, reverse=True)

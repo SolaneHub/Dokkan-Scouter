@@ -70,6 +70,47 @@ def _relies_on_post_sa_def(card: DokkanCard, *, cancels_dodge: bool) -> bool:
     return not has_pre_hit_safety
 
 
+def is_first_appearance_slot1_only(card: DokkanCard) -> bool:
+    """True when a unit has temporary intro Guard/DR (<=5 turns) without permanent Slot 1 mitigation."""
+    prof = get_defense_profile(card)
+    temp_guard = (
+        prof.has_guard
+        and not prof.is_guard_permanent
+        and prof.guard_turns_limit is not None
+        and prof.guard_turns_limit <= 5
+    )
+    temp_dr = (
+        prof.dr_turns_limit is not None and prof.dr_turns_limit <= 5 and prof.permanent_dr < 40
+    )
+    has_perm_safety = (prof.is_guard_permanent and prof.is_guard_unconditional) or (
+        prof.permanent_dr >= 40
+    )
+    return (temp_guard or temp_dr) and not has_perm_safety
+
+
+def build_dynamic_rotation_notes(
+    rot_a: RotationPair,
+    rot_b: RotationPair,
+    floaters: list[DokkanCard],
+    boss_stage: Any = None,
+) -> list[str]:
+    """Generates concise dynamic rotation notes for temporary Slot 1 / first-appearance units."""
+    phases: list[Any] = list(getattr(boss_stage, "phases", None) or ())
+    if boss_stage is not None and len(phases) < 3:
+        return []
+    notes = [
+        f"{fl.name}: Slot 1 on first appearance (temporary Guard/DR), then float in Slot 3."
+        for fl in floaters
+        if is_first_appearance_slot1_only(fl)
+    ]
+    notes.extend(
+        f"{rot.slot1.name}: holds Slot 1 initially; float to Slot 3 once temporary Guard/DR expires."
+        for rot in (rot_a, rot_b)
+        if is_first_appearance_slot1_only(rot.slot1)
+    )
+    return notes
+
+
 def _pre_hit_aoe_bonus(card: DokkanCard, *, cancels_dodge: bool) -> float:
     """Scores pre-hit DR/Guard/Dodge readiness for Slot 2/3 units during AoE stages."""
     prof = get_defense_profile(card)
@@ -218,6 +259,12 @@ def optimize_rotations_for_team(
 
     locks_slots_any = has_coercion_lock(boss_stage)
     sa_seals_any, has_aoe_any, cancels_dodge_any = _stage_flags(boss_stage, stage_ctx)
+    is_long_event = bool(
+        getattr(stage_ctx, "is_long_event", False)
+        if stage_ctx is not None
+        else len(getattr(boss_stage, "phases", None) or ()) >= 4
+    )
+    first_app_s1_map = {id(c): is_first_appearance_slot1_only(c) for c in cards}
     s1_map = {
         id(c): (
             is_slot1_viable(c, boss_stage, team=cards)
@@ -364,6 +411,9 @@ def optimize_rotations_for_team(
             delta -= 8.0
         if has_aoe_any:
             delta += _pre_hit_aoe_bonus(fl, cancels_dodge=cancels_dodge_any)
+        # Community dynamic rotation rule: temporary-intro units hold Slot 1 on Turn 1, then float
+        if is_long_event and first_app_s1_map[fid] and not fl_stacks:
+            delta += 10.0
         floater_base_delta[fid] = delta
 
     avg_boost_map: dict[int, float] = {}
@@ -405,6 +455,8 @@ def optimize_rotations_for_team(
             p_tot -= 35.0
         if has_aoe_any:
             p_tot += _pre_hit_aoe_bonus(u2, cancels_dodge=cancels_dodge_any)
+        if is_long_event and first_app_s1_map[id(u1)]:
+            p_tot -= 10.0
         pair_extra_score[pk] = p_tot + rot_unit_bonus[id(u1)] + rot_unit_bonus[id(u2)]
 
     all_idx = tuple(range(n))
