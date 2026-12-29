@@ -362,4 +362,101 @@ describe("Contract parity harness (Python <-> JS)", () => {
       }
     }
   });
+
+  it("JS solver_engine.js stays within performance budget on a 100-card box", async () => {
+    const { solveTeam } = await import(SOLVER_JS_URL);
+    const isCi = Boolean(process.env.CI);
+    const maxMedianMs = isCi ? 150.0 : 50.0;
+
+    const categoryPool = [
+      "Pure Saiyans",
+      "Hybrid Saiyans",
+      "Super Heroes",
+      "Kamehameha",
+      "Realm of Gods",
+      "Goku's Family",
+      "Vegeta's Family",
+      "Bond of Parent and Child",
+    ];
+    const linkPool = [
+      "Fierce Battle",
+      "Prepared for Battle",
+      "Shocking Speed",
+      "Super Saiyan",
+      "Golden Warrior",
+      "Legendary Power",
+      "Kamehameha",
+      "Big Bad Bosses",
+    ];
+    const elements = ["AGL", "TEQ", "INT", "STR", "PHY"];
+    const classes = ["Super", "Extreme"];
+
+    const cards = Array.from({ length: 100 }, (_, i) => {
+      const catA = categoryPool[i % categoryPool.length];
+      const catB = categoryPool[(i * 3 + 1) % categoryPool.length];
+      const catC = categoryPool[(i * 5 + 2) % categoryPool.length];
+      const categories = [...new Set([catA, catB, catC])];
+      const links = [
+        linkPool[i % linkPool.length],
+        linkPool[(i + 1) % linkPool.length],
+        linkPool[(i + 2) % linkPool.length],
+        linkPool[(i + 4) % linkPool.length],
+      ];
+      return {
+        id: 1000000 + i,
+        name: `Bench Unit ${i}`,
+        title: `Synthetic Card ${i}`,
+        rarity: i % 4 === 0 ? "LR" : "UR",
+        class: classes[i % 2],
+        element: elements[i % elements.length],
+        leaderSkill: `"${catA}" or "${catB}" Category Ki +3 and HP, ATK & DEF +${i % 3 === 0 ? 200 : 170}%`,
+        categories,
+        links,
+        tierScore: 60 + (i % 40),
+        slot1: i % 3 === 0,
+        damageReduction: (i % 5) * 10,
+        guard: i % 4 === 0,
+        dodge: (i % 3) * 15,
+      };
+    });
+
+    const cardCategoriesMap = new Map(cards.map((c) => [Number(c.id), new Set(c.categories)]));
+    const fakeStore = {
+      cards,
+      box: { ownedIds: [], excludedIds: [] },
+      cardCategoriesMap,
+      countSharedLinks(a, b) {
+        const setA = new Set(Array.isArray(a?.links) ? a.links : []);
+        const listB = Array.isArray(b?.links) ? b.links : [];
+        let shared = 0;
+        for (const lnk of listB) {
+          if (setA.has(lnk)) shared += 1;
+        }
+        return shared;
+      },
+    };
+
+    // Warmup
+    let lastResult = solveTeam(cards, fakeStore);
+
+    const iterations = 7;
+    const samples = [];
+    for (let i = 0; i < iterations; i += 1) {
+      const t0 = performance.now();
+      lastResult = solveTeam(cards, fakeStore);
+      samples.push(performance.now() - t0);
+    }
+
+    samples.sort((a, b) => a - b);
+    const medianMs = samples[Math.floor(samples.length / 2)];
+
+    assert.ok(lastResult && Array.isArray(lastResult.squad), "Expected non-empty squad result");
+    assert.ok(lastResult.squad.length >= 6, `Expected >= 6 units in squad, got ${lastResult.squad.length}`);
+    const ownTeamIds = lastResult.squad.slice(0, 6).map((c) => Number(c.id));
+    assert.equal(new Set(ownTeamIds).size, 6, "Expected 6 unique unit IDs in solved team");
+    assert.ok(
+      medianMs < maxMedianMs,
+      `JS solver median latency ${medianMs.toFixed(2)} ms exceeded budget < ${maxMedianMs.toFixed(1)} ms (CI=${isCi})`,
+    );
+  });
 });

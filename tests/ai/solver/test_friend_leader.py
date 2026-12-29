@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -19,8 +18,6 @@ from dokkan_scouter.ai.parsers.skill_parser import parse_passive_snapshot
 from dokkan_scouter.ai.solver.engine import ConstraintSolverResult, DokkanConstraintSolver
 from dokkan_scouter.ai.solver.mission_solver import MissionBatch
 from dokkan_scouter.core.catalogs import load_catalog_pool
-from dokkan_scouter.core.system_tools import AppPaths
-from dokkan_scouter.integrations.dokkandb.dokkaninfo_fallback import parse_dokkaninfo_datajson
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -365,50 +362,6 @@ def test_no_selection_vs_result_score_divergence() -> None:
         rt.sub_evaluations[981].score
         > _solve(np, forced_leader=nl, friend_pool=np).sub_evaluations[981].score + 20.0
     )
-
-
-def test_load_catalog_pool_aborts_early_on_consecutive_403(tmp_path: Path) -> None:
-    assert AppPaths.get_base_dir() != os.path.join(os.path.expanduser("~"), ".dokkan-scouter")
-    db = _CatalogDB(str(tmp_path), blocked=True)
-    with pytest.raises(RuntimeError, match="HTTP 403"):
-        load_catalog_pool(cast("Any", db))
-    assert db.calls == 5
-
-
-def test_dokkaninfo_fallback_parses_datajson_into_dokkancard() -> None:
-    raw: dict[str, Any] = json.loads(
-        '{"rarity":5,"max_eza_step":0,"transformations":[{"id":1029051,"name":"Goku (UI -Sign-)",'
-        '"element":"11","def_max":8913}],"leader_skill":{"name":"T","description":"\\"Realm of Gods\\"'
-        ' Category Ki +3 and HP, ATK & DEF +170%"},"passive_skill":{"itemized_description":'
-        '"*Basic effect(s)*\\n- ATK & DEF 200%\\n- Damage reduction rate 15%\\n"},"active_skill":'
-        '{"name":"A","effect_description":"Awakens; creates the Domain \\"Void\\" for 3 turns",'
-        '"condition_description":"T5"},"links":[{"id":47,"name":"Kamehameha"},'
-        '{"id":109,"name":"Fierce Battle"}],"categories":[{"id":6,"name":"Universe Survival Saga"},'
-        '{"id":91,"name":"Tournament Participants"}],"super_attacks":[{"attack":{"description":'
-        '"Raises DEF for 1 turn"}}]}'
-    )
-    parsed = parse_dokkaninfo_datajson(1029051, raw)
-    assert parsed is not None
-    card = DokkanCard.from_dokkandb(parsed)
-    pr = get_defense_profile(card)
-    assert (card.name, card.element, pr.has_domain, pr.permanent_dr) == (
-        "Goku (UI -Sign-)",
-        11,
-        True,
-        15,
-    )
-    assert card.links == ["Kamehameha", "Fierce Battle"]
-    assert "Tournament Participants" in card.categories
-
-
-def test_stats_engine_returns_empty_profile_when_calc_missing() -> None:
-    fake_db = FakeDokkanDBClient(catalog=[])
-    fake_db.seed_card(
-        999501,
-        {"id": 999501, "element": 11, "rarity": 5, "def_max": 8913, "category_ids": [6]},
-    )
-    sp = compute_defense_profile(999501, lead_pct=200.0, client=fake_db)
-    assert (sp.base_def_55, sp.pre_attack_def, sp.post_attack_def) == (0, 0.0, 0.0)
 
 
 def test_self_orb_changer_credits_orb_conditional_dr() -> None:

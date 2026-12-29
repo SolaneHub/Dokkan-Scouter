@@ -4,13 +4,18 @@ import html
 import json
 import os
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 import requests
 from tests.harness.fake_http import FakeHTTPResponse, FakeHTTPTransport
 
+from dokkan_scouter.ai.combat.card_heuristics import get_defense_profile
+from dokkan_scouter.ai.models.card_models import DokkanCard
+from dokkan_scouter.core.catalogs import load_catalog_pool
+from dokkan_scouter.core.system_tools import AppPaths
 from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
+from dokkan_scouter.integrations.dokkandb.dokkaninfo_fallback import parse_dokkaninfo_datajson
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -259,3 +264,52 @@ class TestDokkanDBCacheAndFallback:
         links = client.cache.read_link_skills("glb")
         links["2"] = {"id": 2, "name": "Mutated"}
         assert "2" not in client.cache.read_link_skills("glb")
+
+    def test_load_catalog_pool_aborts_early_on_consecutive_403(self, tmp_path: Path) -> None:
+        class _BlockedCatalogDB:
+            def __init__(self, cache_dir: str) -> None:
+                self.cache_dir = cache_dir
+                self.calls = 0
+                self.last_http_status: int | None = None
+
+            def get_playable_catalog(self, **_k: object) -> list[dict[str, object]]:
+                return [{"id": 1000 + i, "name": f"S{i}"} for i in range(20)]
+
+            def resolve_category_ids(self, *_a: object, **_k: object) -> set[int]:
+                return set()
+
+            def get_card(self, _cid: int, **_k: object) -> dict[str, Any] | None:
+                self.calls += 1
+                self.last_http_status = 403
+                return None
+
+        assert AppPaths.get_base_dir() != os.path.join(os.path.expanduser("~"), ".dokkan-scouter")
+        db = _BlockedCatalogDB(str(tmp_path))
+        with pytest.raises(RuntimeError, match="HTTP 403"):
+            load_catalog_pool(cast("Any", db))
+        assert db.calls == 5
+
+    def test_dokkaninfo_fallback_parses_datajson_into_dokkancard(self) -> None:
+        raw: dict[str, Any] = json.loads(
+            '{"rarity":5,"max_eza_step":0,"transformations":[{"id":1029051,"name":"Goku (UI -Sign-)",'
+            '"element":"11","def_max":8913}],"leader_skill":{"name":"T","description":"\\"Realm of Gods\\"'
+            ' Category Ki +3 and HP, ATK & DEF +170%"},"passive_skill":{"itemized_description":'
+            '"*Basic effect(s)*\\n- ATK & DEF 200%\\n- Damage reduction rate 15%\\n"},"active_skill":'
+            '{"name":"A","effect_description":"Awakens; creates the Domain \\"Void\\" for 3 turns",'
+            '"condition_description":"T5"},"links":[{"id":47,"name":"Kamehameha"},'
+            '{"id":109,"name":"Fierce Battle"}],"categories":[{"id":6,"name":"Universe Survival Saga"},'
+            '{"id":91,"name":"Tournament Participants"}],"super_attacks":[{"attack":{"description":'
+            '"Raises DEF for 1 turn"}}]}'
+        )
+        parsed = parse_dokkaninfo_datajson(1029051, raw)
+        assert parsed is not None
+        card = DokkanCard.from_dokkandb(parsed)
+        pr = get_defense_profile(card)
+        assert (card.name, card.element, pr.has_domain, pr.permanent_dr) == (
+            "Goku (UI -Sign-)",
+            11,
+            True,
+            15,
+        )
+        assert card.links == ["Kamehameha", "Fierce Battle"]
+        assert "Tournament Participants" in card.categories

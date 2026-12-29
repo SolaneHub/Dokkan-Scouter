@@ -59,6 +59,12 @@ class TestSystemTools:
         assert "install_help" in diag
 
 
+@pytest.fixture
+def scouter_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
+    return tmp_path
+
+
 class TestAppPaths:
     """Verifies AppPaths single source of truth, fallbacks, and env overrides."""
 
@@ -153,20 +159,15 @@ class TestAppPaths:
             os.chmod(readonly_dir, stat.S_IRWXU)
 
     def test_canonical_user_box_resolution_with_runtime_home_override(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self, scouter_home: Path
     ) -> None:
-        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
-        canonical_user_box = tmp_path / "user_box.json"
+        canonical_user_box = scouter_home / "user_box.json"
         canonical_user_box.write_text('{"cards": []}', encoding="utf-8")
 
         resolved = resolve_box_path()
         assert resolved == str(canonical_user_box)
 
-    def test_box_scanner_task_runtime_override(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
-
+    def test_box_scanner_task_runtime_override(self, scouter_home: Path) -> None:
         def _empty_ocr(_img: Any) -> tuple[None, float]:
             return None, 0.0
 
@@ -176,14 +177,11 @@ class TestAppPaths:
             {},
             ocr_engine=_empty_ocr,
         )
-        assert task.output_file == str(tmp_path / "user_box.json")
-        assert task.log_file == str(tmp_path / "box_scan.log")
+        assert task.output_file == str(scouter_home / "user_box.json")
+        assert task.log_file == str(scouter_home / "box_scan.log")
 
-    def test_dokkandb_client_candidate_paths_honors_apppaths(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
-        box_file = tmp_path / "user_box.json"
+    def test_dokkandb_client_candidate_paths_honors_apppaths(self, scouter_home: Path) -> None:
+        box_file = scouter_home / "user_box.json"
         box_file.write_text('{"cards": [{"id": 9999999}]}', encoding="utf-8")
 
         ids = get_user_box_card_ids()
@@ -280,7 +278,6 @@ class TestAppPaths:
         for env_var in ("ADB_PATH", "ANDROID_HOME", "ANDROID_SDK_ROOT"):
             monkeypatch.delenv(env_var, raising=False)
         monkeypatch.setattr(ToolLocator, "_cached_adb", None)
-        monkeypatch.setattr(ToolLocator, "_cached_scrcpy", None)
 
         def _no_file(_path: Any) -> bool:
             return False

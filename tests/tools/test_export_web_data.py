@@ -3,14 +3,35 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from tests.harness.fake_dokkandb import FakeDokkanDBClient
 from tools.generators import export_web_data
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 WEB_DATA_DIR = REPO_ROOT / "web" / "data"
+
+
+@dataclass(slots=True)
+class _ExportEnv:
+    out_dir: Path
+    cache_dir: Path
+    user_box_path: Path
+
+
+@pytest.fixture
+def export_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _ExportEnv:
+    """Isolates AppPaths via DOKKAN_SCOUTER_HOME and redirects WEB_DATA_DIR to tmp_path."""
+    home = tmp_path / "home"
+    out_dir = tmp_path / "out"
+    cache_dir = home / "cache"
+    user_box_path = home / "user_box.json"
+    monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(home))
+    monkeypatch.setattr(export_web_data, "WEB_DATA_DIR", out_dir)
+    return _ExportEnv(out_dir=out_dir, cache_dir=cache_dir, user_box_path=user_box_path)
 
 
 @pytest.mark.fast
@@ -68,16 +89,12 @@ def test_resolve_card_artwork_and_banner_url() -> None:
 
 
 @pytest.mark.fast
-def test_export_web_data_fixtures_mode_compact(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(export_web_data, "WEB_DATA_DIR", tmp_path)
-
+def test_export_web_data_fixtures_mode_compact(export_env: _ExportEnv) -> None:
     exit_code = export_web_data.main(["--source", "fixtures"])
 
     assert exit_code == 0
     for filename in ("events.json", "cards.json"):
-        bundle_path = tmp_path / filename
+        bundle_path = export_env.out_dir / filename
         assert bundle_path.is_file()
         raw = bundle_path.read_text(encoding="utf-8")
         assert "\n" not in raw
@@ -85,49 +102,41 @@ def test_export_web_data_fixtures_mode_compact(
         assert isinstance(parsed, dict)
 
     events_data = cast(
-        "dict[str, Any]", json.loads((tmp_path / "events.json").read_text(encoding="utf-8"))
+        "dict[str, Any]",
+        json.loads((export_env.out_dir / "events.json").read_text(encoding="utf-8")),
     )
     cards_data = cast(
-        "dict[str, Any]", json.loads((tmp_path / "cards.json").read_text(encoding="utf-8"))
+        "dict[str, Any]",
+        json.loads((export_env.out_dir / "cards.json").read_text(encoding="utf-8")),
     )
     assert len(cast("list[dict[str, Any]]", events_data["events"])) >= 26
     assert len(cast("list[dict[str, Any]]", cards_data["cards"])) >= 20
 
 
 @pytest.mark.fast
-def test_export_web_data_auto_fallback_to_fixtures(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    out_dir = tmp_path / "out"
-    missing_cache = tmp_path / "does_not_exist"
-    missing_box = tmp_path / "missing_box.json"
-
-    monkeypatch.setattr(export_web_data, "WEB_DATA_DIR", out_dir)
-    monkeypatch.setattr(export_web_data.AppPaths, "get_cache_dir", lambda: str(missing_cache))
-    monkeypatch.setattr(export_web_data.AppPaths, "get_user_box_path", lambda: str(missing_box))
-
+def test_export_web_data_auto_fallback_to_fixtures(export_env: _ExportEnv) -> None:
     exit_code = export_web_data.main(["--source", "auto"])
     assert exit_code == 0
 
     events_data = cast(
-        "dict[str, Any]", json.loads((out_dir / "events.json").read_text(encoding="utf-8"))
+        "dict[str, Any]",
+        json.loads((export_env.out_dir / "events.json").read_text(encoding="utf-8")),
     )
     cards_data = cast(
-        "dict[str, Any]", json.loads((out_dir / "cards.json").read_text(encoding="utf-8"))
+        "dict[str, Any]",
+        json.loads((export_env.out_dir / "cards.json").read_text(encoding="utf-8")),
     )
     assert len(cast("list[dict[str, Any]]", events_data["events"])) >= 26
     assert len(cast("list[dict[str, Any]]", cards_data["cards"])) >= 20
 
 
 @pytest.mark.fast
-def test_export_web_data_cache_multi_card_and_multi_event(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    out_dir = tmp_path / "out"
-    cache_dir = tmp_path / "cache"
+def test_export_web_data_cache_multi_card_and_multi_event(export_env: _ExportEnv) -> None:
+    out_dir = export_env.out_dir
+    cache_dir = export_env.cache_dir
     cards_dir = cache_dir / "cards"
     cards_dir.mkdir(parents=True)
-    user_box_path = tmp_path / "user_box.json"
+    user_box_path = export_env.user_box_path
 
     (cache_dir / "dokkandb_links_glb.json").write_text(
         json.dumps(
@@ -323,10 +332,6 @@ def test_export_web_data_cache_multi_card_and_multi_event(
         encoding="utf-8",
     )
 
-    monkeypatch.setattr(export_web_data, "WEB_DATA_DIR", out_dir)
-    monkeypatch.setattr(export_web_data.AppPaths, "get_cache_dir", lambda: str(cache_dir))
-    monkeypatch.setattr(export_web_data.AppPaths, "get_user_box_path", lambda: str(user_box_path))
-
     exit_code = export_web_data.main(["--source", "cache"])
     assert exit_code == 0
 
@@ -367,25 +372,17 @@ def test_export_web_data_cache_multi_card_and_multi_event(
 
 
 @pytest.mark.fast
-def test_export_web_data_from_cache_missing_dir_fallback(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    out_dir = tmp_path / "out"
-    missing_cache = tmp_path / "does_not_exist"
-    missing_box = tmp_path / "missing_box.json"
-
-    monkeypatch.setattr(export_web_data, "WEB_DATA_DIR", out_dir)
-    monkeypatch.setattr(export_web_data.AppPaths, "get_cache_dir", lambda: str(missing_cache))
-    monkeypatch.setattr(export_web_data.AppPaths, "get_user_box_path", lambda: str(missing_box))
-
+def test_export_web_data_from_cache_missing_dir_fallback(export_env: _ExportEnv) -> None:
     exit_code = export_web_data.main(["--from-cache"])
     assert exit_code == 0
 
     events_data = cast(
-        "dict[str, Any]", json.loads((out_dir / "events.json").read_text(encoding="utf-8"))
+        "dict[str, Any]",
+        json.loads((export_env.out_dir / "events.json").read_text(encoding="utf-8")),
     )
     cards_data = cast(
-        "dict[str, Any]", json.loads((out_dir / "cards.json").read_text(encoding="utf-8"))
+        "dict[str, Any]",
+        json.loads((export_env.out_dir / "cards.json").read_text(encoding="utf-8")),
     )
     assert len(cast("list[dict[str, Any]]", events_data["events"])) >= 26
     assert len(cast("list[dict[str, Any]]", cards_data["cards"])) >= 20
@@ -445,8 +442,6 @@ def test_merge_events_preserving_existing_keeps_stages_and_missions() -> None:
 def test_check_live_updates_detects_new_cards_and_events(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
-
     data_dir = tmp_path / "web_data"
     cache_dir = tmp_path / "cache"
     data_dir.mkdir()
@@ -456,8 +451,22 @@ def test_check_live_updates_detects_new_cards_and_events(
     )
     (data_dir / "cards.json").write_text(json.dumps({"cards": [{"id": 1000001}]}), encoding="utf-8")
 
-    def _fake_catalog(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
-        return [
+    from dokkan_scouter.integrations.dokkandb.cache import DokkanDBCache
+
+    class _LiveUpdateFakeDB(FakeDokkanDBClient):
+        def __init__(self, cache_dir: str, catalog: list[dict[str, Any]]) -> None:
+            super().__init__(cache_dir=cache_dir, catalog=catalog)
+            self.cache = DokkanDBCache(cache_dir=cache_dir)
+
+        def get_area_tabs(
+            self, region: str = "glb", force_refresh: bool = False
+        ) -> list[dict[str, Any]]:
+            _ = (region, force_refresh)
+            return []
+
+    client = _LiveUpdateFakeDB(
+        cache_dir=str(cache_dir),
+        catalog=[
             {"id": 1000001, "name": "Old", "rarity": "LR", "open_at_card": "2020-01-01T00:00:00"},
             {"id": 1000002, "name": "New", "rarity": "LR", "open_at_card": "2020-01-01T00:00:00"},
             {
@@ -466,40 +475,32 @@ def test_check_live_updates_detects_new_cards_and_events(
                 "rarity": "LR",
                 "open_at_card": "2099-01-01T00:00:00",
             },
-        ]
-
-    def _fake_events(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
-        return [
-            {
-                "id": 100,
-                "category": 9,
-                "active": "normal",
-                "start_at": "2020-01-01T00:00:00",
-            },
-            {
-                "id": 200,
-                "category": 9,
-                "active": "normal",
-                "start_at": "2020-01-01T00:00:00",
-            },
-            {
-                "id": 300,
-                "category": 9,
-                "active": "normal",
-                "start_at": "2099-01-01T00:00:00",
-            },
-        ]
-
-    def _fake_tabs(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
-        return []
+        ],
+    )
+    client.events = [
+        {
+            "id": 100,
+            "category": 9,
+            "active": "normal",
+            "start_at": "2020-01-01T00:00:00",
+        },
+        {
+            "id": 200,
+            "category": 9,
+            "active": "normal",
+            "start_at": "2020-01-01T00:00:00",
+        },
+        {
+            "id": 300,
+            "category": 9,
+            "active": "normal",
+            "start_at": "2099-01-01T00:00:00",
+        },
+    ]
 
     def _fake_cats(_cache_dir: Path) -> set[int]:
         return {9}
 
-    client = DokkanDBClient(cache_dir=str(cache_dir))
-    monkeypatch.setattr(client, "get_cards_catalog", _fake_catalog)
-    monkeypatch.setattr(client, "get_events", _fake_events)
-    monkeypatch.setattr(client, "get_area_tabs", _fake_tabs)
     monkeypatch.setattr(export_web_data, "_load_challenge_category_ids", _fake_cats)
 
     has_updates, new_cards, new_events = export_web_data.check_live_updates(

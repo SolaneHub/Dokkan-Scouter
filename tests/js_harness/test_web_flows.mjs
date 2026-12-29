@@ -901,4 +901,83 @@ describe("web/js end-to-end in-memory flows", () => {
       dom.restoreGlobals();
     }
   });
+
+  it("preserves bundle missions on handoff from #missions/:eventId to #solver/:eventId", async () => {
+    const solveRequests = [];
+    const baseEvent =
+      EVENTS_SUBSET.find((e) => Array.isArray(e.missions) && e.missions.length >= 2) ??
+      EVENTS_SUBSET[0];
+    const mIds = baseEvent.missions.slice(0, 2).map((m) => String(m.id));
+    const bundleEvent = {
+      ...baseEvent,
+      bundles: [
+        {
+          id: "bundle_test_1",
+          label: "Test Bundle",
+          mission_ids: mIds,
+        },
+      ],
+    };
+    const eventsWithBundle = EVENTS_SUBSET.map((e) =>
+      String(e.id) === String(baseEvent.id) ? bundleEvent : e,
+    );
+
+    const dom = createFakeDom({
+      html: WEB_HTML,
+      url: `http://127.0.0.1:8000/#missions/${encodeURIComponent(bundleEvent.id)}`,
+      fetchHandler: async (url, init) => {
+        if (url.endsWith("/data/events.json")) return { body: { events: eventsWithBundle } };
+        if (url.endsWith("/data/cards.json")) return { body: { cards: CARDS_SUBSET } };
+        if (url === "/api/solve") {
+          solveRequests.push(JSON.parse(String(init?.body ?? "{}")));
+          return { body: makePythonSolvePayload(CARDS_SUBSET) };
+        }
+        return { status: 404, body: { ok: false } };
+      },
+    });
+    dom.installGlobals();
+
+    try {
+      const { ScouterStore } = await import(webModuleUrl("store.js", "case=missions-handoff"));
+      const { initMissionsView, getSelectedMissionIds } = await import(webModuleUrl("missions.js"));
+      const { initSolverView } = await import(webModuleUrl("solver.js", "case=missions-handoff"));
+
+      const store = new ScouterStore();
+      await store.init();
+      store.route = { route: "missions", eventId: bundleEvent.id };
+
+      const missionsContainer = dom.document.getElementById("view-missions");
+      const solverContainer = dom.document.getElementById("view-solver");
+      assert.ok(missionsContainer);
+      assert.ok(solverContainer);
+
+      const missionsView = initMissionsView(missionsContainer, store);
+      const solverView = initSolverView(solverContainer, store);
+
+      missionsView.render(bundleEvent.id);
+      const applyBtn = missionsContainer.querySelector('[data-apply-bundle="bundle_test_1"]');
+      assert.ok(applyBtn, "Expected Apply Bundle button in missions view");
+
+      applyBtn.click();
+      assert.equal(store.route.route, "solver");
+      assert.equal(String(store.route.eventId), String(bundleEvent.id));
+
+      solverView.render(bundleEvent.id);
+      await flushMicrotasks();
+
+      const activeAfterHandoff = getSelectedMissionIds(bundleEvent);
+      for (const id of mIds) {
+        assert.equal(activeAfterHandoff.has(id), true, `Expected mission ${id} to be preserved`);
+      }
+
+      assert.ok(solveRequests.length > 0, "Expected POST /api/solve to be called");
+      const lastBody = solveRequests[solveRequests.length - 1];
+      const sentIds = Array.isArray(lastBody.missionIds) ? lastBody.missionIds.map(String) : [];
+      for (const id of mIds) {
+        assert.equal(sentIds.includes(id), true, `Expected mission ${id} in POST /api/solve`);
+      }
+    } finally {
+      dom.restoreGlobals();
+    }
+  });
 });

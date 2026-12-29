@@ -15,10 +15,7 @@ from dokkan_scouter.ui.desktop_api import DesktopScouterApi
 def desktop_api(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> tuple[DesktopScouterApi, FakeDesktopEngine]:
-    monkeypatch.setattr(
-        "dokkan_scouter.core.system_tools.AppPaths.get_base_dir",
-        lambda: str(tmp_path),
-    )
+    monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
     engine = FakeDesktopEngine()
     return DesktopScouterApi(engine), engine
 
@@ -230,14 +227,11 @@ def test_desktop_api_safety_config_and_diagnostics_bundle(
 
 
 def test_desktop_api_adb_quick_actions_and_error_resilience(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(
-        "dokkan_scouter.core.system_tools.AppPaths.get_base_dir",
-        lambda: str(tmp_path),
-    )
-    engine = FakeDesktopEngine()
-    api = DesktopScouterApi(engine)
+    api, engine = desktop_api
 
     assert api.adb_quick_action("restart_adb")["ok"] is True
     assert api.adb_quick_action("wake_screen")["ok"] is True
@@ -257,16 +251,19 @@ def test_desktop_api_adb_quick_actions_and_error_resilience(
         raise RuntimeError(msg)
 
     engine.connect_error = RuntimeError("device not found")
-    monkeypatch.setattr(engine.adb, "connect_usb", _boom)
-    monkeypatch.setattr(engine.adb, "build_wireless_qr_payload", _boom)
-    monkeypatch.setattr(engine.adb, "pair_wireless_qr", _boom)
-    monkeypatch.setattr(engine.adb, "enable_wifi_from_usb", _boom)
-    monkeypatch.setattr(engine.adb, "get_device_telemetry", _boom)
-    monkeypatch.setattr(engine.adb, "restart_server", _boom)
-    monkeypatch.setattr(engine, "start_scrcpy", _boom)
-    monkeypatch.setattr(engine, "diagnose_environment", _boom)
-    monkeypatch.setattr(engine, "inspect_current_state", _boom)
-    monkeypatch.setattr(engine, "save_screenshot_to_file", _boom)
+    for target, attr in (
+        (engine.adb, "connect_usb"),
+        (engine.adb, "build_wireless_qr_payload"),
+        (engine.adb, "pair_wireless_qr"),
+        (engine.adb, "enable_wifi_from_usb"),
+        (engine.adb, "get_device_telemetry"),
+        (engine.adb, "restart_server"),
+        (engine, "start_scrcpy"),
+        (engine, "diagnose_environment"),
+        (engine, "inspect_current_state"),
+        (engine, "save_screenshot_to_file"),
+    ):
+        monkeypatch.setattr(target, attr, _boom)
 
     assert api.connect_device()["ok"] is False
     assert api.connect_device()["devices"] == []

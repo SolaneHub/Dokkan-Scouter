@@ -650,3 +650,13 @@ def test_slot23_calc0_dodge_and_survive_ko_and_cau51_timed_buffs() -> None:
     assert p2.temp_dodge_turns == 6
     assert p2.temp_dodge_chance == 90.0  # 55% + 35%
     assert p2.has_survive_ko is True
+
+
+def test_stats_engine_returns_empty_profile_when_calc_missing() -> None:
+    fake_db = FakeDokkanDBClient(catalog=[])
+    fake_db.seed_card(
+        999501,
+        {"id": 999501, "element": 11, "rarity": 5, "def_max": 8913, "category_ids": [6]},
+    )
+    sp = compute_defense_profile(999501, lead_pct=200.0, client=fake_db)
+    assert (sp.base_def_55, sp.pre_attack_def, sp.post_attack_def) == (0, 0.0, 0.0)

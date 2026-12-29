@@ -46,8 +46,9 @@ function loadPublicDesktopApiMethods() {
 /**
  * Boots the assembled Desktop Studio UI inside a fresh node:vm context.
  * @param {Set<string>} allowedMethods
+ * @param {Record<string, (...args: any[]) => any>} [apiOverrides]
  */
-function bootDesktopStudioVm(allowedMethods) {
+function bootDesktopStudioVm(allowedMethods, apiOverrides = {}) {
   const html = assembleHtmlWithIncludes(path.join(UI_DIR, "scouter.html"));
   assert.ok(!html.includes("<!-- @include"), "Unresolved @include directive found in scouter.html");
 
@@ -126,6 +127,7 @@ function bootDesktopStudioVm(allowedMethods) {
       logs: ["12:00:00 INFO Starting EZA loop"],
     }),
     update_safety_config: async (payload) => ({ ok: true, config: payload }),
+    ...apiOverrides,
   };
 
   const apiProxy = new Proxy(apiImpl, {
@@ -262,6 +264,299 @@ describe("Desktop Studio UI flows (node:vm + DesktopScouterApi Proxy)", () => {
       for (const method of calledMethods) {
         assert.ok(allowedMethods.has(method), `Unexpected method recorded: ${method}`);
       }
+    } finally {
+      env.cleanup();
+    }
+  });
+
+  it("surfaces API error payloads across queue, mirror, device picker, and telemetry flows", async () => {
+    const env = bootDesktopStudioVm(allowedMethods, {
+      start_queue: async () => ({
+        ok: false,
+        error: "ADB device offline",
+        jobs: [{ id: "job-1", mode: "eza", label: "EZA 999 Climb", config: { target: "999" }, status: "error" }],
+      }),
+      connect_device: async () => ({
+        ok: false,
+        error: "device unauthorized",
+        devices: [],
+      }),
+      adb_quick_action: async () => ({
+        ok: false,
+        error: "ADB server unreachable",
+      }),
+      update_safety_config: async () => ({
+        ok: false,
+        error: "Invalid watchdog timeout",
+      }),
+    });
+    try {
+      const { dom, ctx, calledMethods } = env;
+
+      await vm.runInContext("initApp()", ctx);
+
+      // 1. start_queue error stays on Queue view and shows #q-err
+      vm.runInContext("switchTab('queue')", ctx);
+      await flushAsync();
+      vm.runInContext("openNewJobModal('eza_999')", ctx);
+      await vm.runInContext("submitNewJob(false)", ctx);
+      await vm.runInContext("runQueuePipeline()", ctx);
+
+      const qErr = dom.document.getElementById("q-err");
+      assert.equal(qErr?.classList.contains("hidden"), false);
+      assert.ok(qErr?.textContent.includes("ADB device offline"));
+      assert.equal(vm.runInContext("studioState.botRunning", ctx), false);
+      assert.equal(dom.document.getElementById("view-live")?.classList.contains("hidden"), true);
+
+      // 2. connect_device error in Device Picker shows error in #diag-msg
+      await vm.runInContext("openDeviceModal()", ctx);
+      await flushAsync();
+      await vm.runInContext("pickerConnectDevice('emulator-5554')", ctx);
+      assert.ok(dom.document.getElementById("diag-msg")?.textContent.includes("device unauthorized"));
+      vm.runInContext("closeModal()", ctx);
+
+      // 3. adb_quick_action error shows #mirror-err
+      await vm.runInContext("adbQuickAction('restart_adb')", ctx);
+      const mirrorErr = dom.document.getElementById("mirror-err");
+      assert.equal(mirrorErr?.classList.contains("hidden"), false);
+      assert.ok(mirrorErr?.textContent.includes("ADB server unreachable"));
+
+      // 4. update_safety_config rejection shows #tel-err
+      await vm.runInContext("saveTelemetrySafetyConfig()", ctx);
+      const telErr = dom.document.getElementById("tel-err");
+      assert.equal(telErr?.classList.contains("hidden"), false);
+      assert.ok(telErr?.textContent.includes("Invalid watchdog timeout"));
+
+      for (const method of ["start_queue", "connect_device", "adb_quick_action", "update_safety_config"]) {
+        assert.ok(calledMethods.includes(method), `Expected API method ${method} to be called`);
+      }
+    } finally {
+      env.cleanup();
+    }
+  });
+
+  it("updates safety guard configuration and persists it across telemetry refreshes", async () => {
+    let persistedSafety = {
+      stone_guard: true,
+      max_runs: 10,
+      watchdog_timeout_s: 180,
+      refill_policy: "meat_only",
+    };
+
+    const env = bootDesktopStudioVm(allowedMethods, {
+      get_safety_config: async () => ({ ok: true, config: { ...persistedSafety } }),
+      update_safety_config: async (payload) => {
+        persistedSafety = { ...persistedSafety, ...payload };
+        return { ok: true, config: { ...persistedSafety } };
+      },
+    });
+    try {
+      const { dom, ctx, calledMethods } = env;
+
+      await vm.runInContext("initApp()", ctx);
+      vm.runInContext("switchTab('telemetry')", ctx);
+      await flushAsync();
+
+      // Verify initial values loaded from get_safety_config
+      assert.equal(dom.document.getElementById("tel-stone-guard")?.checked, true);
+      assert.equal(dom.document.getElementById("tel-max-runs")?.value, "10");
+      assert.equal(dom.document.getElementById("tel-watchdog-s")?.value, "180");
+
+      // Modify safety guard fields and save
+      dom.document.getElementById("tel-stone-guard").checked = false;
+      dom.document.getElementById("tel-max-runs").value = "25";
+      dom.document.getElementById("tel-watchdog-s").value = "300";
+      await vm.runInContext("saveTelemetrySafetyConfig()", ctx);
+
+      assert.ok(calledMethods.includes("update_safety_config"));
+      assert.equal(dom.document.getElementById("tel-safety-msg")?.textContent, "Safety config saved.");
+      assert.equal(vm.runInContext("studioState.safety.stone_guard", ctx), false);
+      assert.equal(vm.runInContext("studioState.safety.max_runs", ctx), 25);
+      assert.equal(vm.runInContext("studioState.safety.watchdog_timeout_s", ctx), 300);
+
+      // Re-entering telemetry view reloads persisted config into UI state and inputs
+      await vm.runInContext("refreshTelemetryView()", ctx);
+      assert.equal(dom.document.getElementById("tel-stone-guard")?.checked, false);
+      assert.equal(dom.document.getElementById("tel-max-runs")?.value, "25");
+      assert.equal(dom.document.getElementById("tel-watchdog-s")?.value, "300");
+      assert.equal(vm.runInContext("studioState.safety.max_runs", ctx), 25);
+
+      // Queue refill policy update keeps stone_guard enforced and updates refill_policy
+      dom.document.getElementById("pol-refill-mode").value = "no_refill";
+      await vm.runInContext("saveQueueSafetyPolicy()", ctx);
+      assert.equal(vm.runInContext("studioState.safety.refill_policy", ctx), "no_refill");
+      assert.equal(vm.runInContext("studioState.safety.stone_guard", ctx), true);
+      assert.equal(persistedSafety.refill_policy, "no_refill");
+    } finally {
+      env.cleanup();
+    }
+  });
+
+  it("drives live-run controls (start_bot, pause_bot, resume_bot, stop_bot) and updates view state", async () => {
+    let running = false;
+    let state = "IDLE";
+
+    const env = bootDesktopStudioVm(allowedMethods, {
+      start_bot: async () => {
+        running = true;
+        state = "RUNNING";
+        return {
+          ok: true,
+          status: { state, runs_completed: 2, target_level: 999, latency_ms: 11 },
+        };
+      },
+      pause_bot: async () => {
+        state = "PAUSED";
+        return {
+          ok: true,
+          status: { state, runs_completed: 3, target_level: 999, latency_ms: 12 },
+        };
+      },
+      resume_bot: async () => {
+        state = "RUNNING";
+        return {
+          ok: true,
+          status: { state, runs_completed: 3, target_level: 999, latency_ms: 10 },
+        };
+      },
+      stop_bot: async () => {
+        running = false;
+        state = "IDLE";
+        return {
+          ok: true,
+          status: { state, runs_completed: 4, target_level: 999 },
+        };
+      },
+      get_bot_status: async () => ({
+        ok: true,
+        running,
+        status: { state, runs_completed: 2, target_level: 999, latency_ms: 11 },
+        logs: ["12:01:00 INFO Tick active"],
+      }),
+    });
+    try {
+      const { dom, ctx, calledMethods } = env;
+
+      await vm.runInContext("initApp()", ctx);
+
+      // Start immediately from New Job modal
+      vm.runInContext("openNewJobModal('eza_999')", ctx);
+      await vm.runInContext("submitNewJob(true)", ctx);
+      assert.ok(calledMethods.includes("start_bot"));
+      assert.equal(dom.document.getElementById("view-live")?.classList.contains("hidden"), false);
+      assert.equal(vm.runInContext("studioState.botRunning", ctx), true);
+      assert.equal(dom.document.getElementById("live-status-pill")?.textContent, "RUNNING");
+      assert.equal(dom.document.getElementById("live-pause-btn")?.disabled, false);
+      assert.equal(dom.document.getElementById("live-pause-btn")?.textContent, "Pause");
+      assert.equal(dom.document.getElementById("live-stop-btn")?.disabled, false);
+
+      // Pause
+      await vm.runInContext("toggleLivePause()", ctx);
+      assert.ok(calledMethods.includes("pause_bot"));
+      assert.equal(vm.runInContext("studioState.botPaused", ctx), true);
+      assert.equal(dom.document.getElementById("live-status-pill")?.textContent, "PAUSED");
+      assert.equal(dom.document.getElementById("live-pause-btn")?.textContent, "Resume");
+
+      // Resume
+      await vm.runInContext("toggleLivePause()", ctx);
+      assert.ok(calledMethods.includes("resume_bot"));
+      assert.equal(vm.runInContext("studioState.botPaused", ctx), false);
+      assert.equal(dom.document.getElementById("live-status-pill")?.textContent, "RUNNING");
+      assert.equal(dom.document.getElementById("live-pause-btn")?.textContent, "Pause");
+
+      // Stop
+      await vm.runInContext("stopLiveRun()", ctx);
+      assert.ok(calledMethods.includes("stop_bot"));
+      assert.equal(vm.runInContext("studioState.botRunning", ctx), false);
+      assert.equal(dom.document.getElementById("live-status-pill")?.textContent, "IDLE");
+      assert.equal(dom.document.getElementById("live-pause-btn")?.disabled, true);
+      assert.equal(dom.document.getElementById("live-stop-btn")?.disabled, true);
+    } finally {
+      env.cleanup();
+    }
+  });
+
+  it("handles disconnected telemetry refresh and wireless QR pairing + connect_device flow", async () => {
+    let devices = [];
+    let telemetry = {};
+    let pairedSerial = "192.168.1.99:5555";
+
+    const env = bootDesktopStudioVm(allowedMethods, {
+      bootstrap: async () => ({
+        version: "6.0.0",
+        devices,
+      }),
+      diagnose_environment: async () => ({
+        ok: true,
+        report: {
+          adb_ok: true,
+          adb_version: "35.0.2",
+          scrcpy_ok: true,
+          scrcpy_version: "2.7",
+          devices,
+        },
+      }),
+      get_device_telemetry: async () =>
+        devices.length
+          ? { ok: true, telemetry }
+          : { ok: false, error: "device not found", telemetry: {} },
+      build_wireless_qr: async () => ({
+        ok: true,
+        service_name: "adb-qr-svc",
+        password: "482910",
+        qr_svg: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>",
+      }),
+      complete_wireless_qr: async (svc, pwd) => {
+        assert.equal(svc, "adb-qr-svc");
+        assert.equal(pwd, "482910");
+        devices = [{ serial: pairedSerial, model: "Pixel 9", status: "device" }];
+        telemetry = {
+          serial: pairedSerial,
+          shell_alive: true,
+          latency_ms: 19,
+          resolution: "1080x2424",
+          android_os: "Android 15",
+        };
+        return { ok: true, serial: pairedSerial, devices };
+      },
+      connect_device: async (serial) => ({
+        ok: true,
+        serial,
+        devices,
+      }),
+    });
+    try {
+      const { dom, ctx, calledMethods } = env;
+
+      await vm.runInContext("initApp()", ctx);
+
+      // 1. Disconnected device telemetry refresh
+      await vm.runInContext("refreshAdbPanel()", ctx);
+      assert.equal(dom.document.getElementById("adb-health-pill")?.textContent, "OFFLINE");
+      assert.equal(dom.document.getElementById("spec-transport")?.textContent, "Disconnected");
+      assert.equal(dom.document.getElementById("spec-resolution")?.textContent, "—");
+      assert.equal(dom.document.getElementById("adb-chip")?.classList.contains("online"), false);
+
+      // 2. Wireless QR pairing modal generates QR and completes pairing
+      vm.runInContext("openWirelessPairingModal()", ctx);
+      await flushAsync();
+      assert.ok(calledMethods.includes("build_wireless_qr"));
+      assert.equal(dom.document.getElementById("pair-qr-img")?.classList.contains("hidden"), false);
+      assert.equal(dom.document.getElementById("pair-code")?.getAttribute("placeholder"), "482910");
+
+      await vm.runInContext("submitWirelessPair()", ctx);
+      assert.ok(calledMethods.includes("complete_wireless_qr"));
+      assert.equal(dom.document.getElementById("modal")?.classList.contains("hidden"), true);
+      assert.equal(dom.document.getElementById("adb-chip")?.classList.contains("online"), true);
+      assert.equal(dom.document.getElementById("spec-transport")?.textContent, "Wi-Fi");
+      assert.equal(dom.document.getElementById("spec-resolution")?.textContent, "1080x2424");
+
+      // 3. Connect paired device explicitly via Device Picker
+      await vm.runInContext("openDeviceModal()", ctx);
+      await flushAsync();
+      await vm.runInContext(`pickerConnectDevice('${pairedSerial}')`, ctx);
+      assert.ok(calledMethods.includes("connect_device"));
+      assert.ok(dom.document.getElementById("diag-msg")?.textContent.includes(pairedSerial));
     } finally {
       env.cleanup();
     }

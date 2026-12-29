@@ -37,9 +37,44 @@ from dokkan_scouter.core.updater import (
 from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
     from tests.harness.fake_clock import VirtualClock
+
+
+@pytest.fixture
+def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Isolates AppPaths state under tmp_path via DOKKAN_SCOUTER_HOME."""
+    home = tmp_path / "home"
+    home.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(home))
+    return home
+
+
+@pytest.fixture
+def syncer_env(isolated_home: Path) -> tuple[DokkanSyncer, Path]:
+    """Provides a DokkanSyncer wired to an isolated cache directory."""
+    cache_dir = isolated_home / "cache"
+    client = DokkanDBClient(cache_dir=str(cache_dir))
+    syncer = DokkanSyncer(cache_dir=str(cache_dir), client=client)
+    return syncer, cache_dir
+
+
+@pytest.fixture
+def requests_transport(monkeypatch: pytest.MonkeyPatch) -> Generator[FakeHTTPTransport]:
+    """Provides a FakeHTTPTransport patched onto requests.get."""
+    transport = FakeHTTPTransport()
+    with transport.patch_requests(monkeypatch):
+        yield transport
+
+
+@pytest.fixture
+def urlopen_transport(monkeypatch: pytest.MonkeyPatch) -> Generator[FakeHTTPTransport]:
+    """Provides a FakeHTTPTransport patched onto urllib.request.urlopen."""
+    transport = FakeHTTPTransport()
+    with transport.patch_urlopen(monkeypatch):
+        yield transport
 
 
 def _sample_card_detail(
@@ -148,14 +183,13 @@ class TestCatalogSyncerIntegration:
     """End-to-end integration tests for DokkanSyncer over FakeHTTPTransport."""
 
     def test_full_catalog_sync_filters_deduplicates_and_persists_atomically(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self,
+        syncer_env: tuple[DokkanSyncer, Path],
+        requests_transport: FakeHTTPTransport,
     ) -> None:
-        cache_dir = tmp_path / "sync_cache"
-        client = DokkanDBClient(cache_dir=str(cache_dir))
-        syncer = DokkanSyncer(cache_dir=str(cache_dir), client=client)
+        syncer, cache_dir = syncer_env
 
-        transport = FakeHTTPTransport()
-        transport.add_route(
+        requests_transport.add_route(
             "chunk=1",
             FakeHTTPResponse(
                 json_data=[
@@ -166,7 +200,7 @@ class TestCatalogSyncerIntegration:
                 ]
             ),
         )
-        transport.add_route(
+        requests_transport.add_route(
             "chunk=2",
             FakeHTTPResponse(
                 json_data=[
@@ -176,10 +210,9 @@ class TestCatalogSyncerIntegration:
                 ]
             ),
         )
-        transport.add_route("chunk=3", FakeHTTPResponse(404, json_data=[]))
+        requests_transport.add_route("chunk=3", FakeHTTPResponse(404, json_data=[]))
 
-        with transport.patch_requests(monkeypatch):
-            synced = syncer.sync_catalog(rarities=(4, 5))
+        synced = syncer.sync_catalog(rarities=(4, 5))
 
         assert [c["id"] for c in synced] == [1001, 1002, 1005]
         catalog_file = cache_dir / "dokkandb_catalog.json"
@@ -189,14 +222,14 @@ class TestCatalogSyncerIntegration:
         persisted = json.loads(catalog_file.read_text(encoding="utf-8"))
         # SSR (rarity 3) is retained in cache alongside UR/LR, R (rarity 2) is dropped
         assert [c["id"] for c in persisted] == [1001, 1002, 1003, 1005]
-        assert len(transport.urls) == 3
+        assert len(requests_transport.urls) == 3
 
     def test_catalog_cache_hit_missing_ssr_invalidation_and_force_refresh(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self,
+        syncer_env: tuple[DokkanSyncer, Path],
+        requests_transport: FakeHTTPTransport,
     ) -> None:
-        cache_dir = tmp_path / "sync_cache"
-        client = DokkanDBClient(cache_dir=str(cache_dir))
-        syncer = DokkanSyncer(cache_dir=str(cache_dir), client=client)
+        syncer, cache_dir = syncer_env
 
         cached_ur_only = [{"id": 2000 + i, "name": f"Card {i}", "rarity": 4} for i in range(805)]
         (cache_dir / "dokkandb_catalog.json").write_text(
@@ -204,86 +237,75 @@ class TestCatalogSyncerIntegration:
         )
 
         # 1. Cache hit when requesting UR/LR only (zero network calls)
-        offline_transport = FakeHTTPTransport(default=requests.ConnectionError("offline"))
-        with offline_transport.patch_requests(monkeypatch):
-            loaded = syncer.sync_catalog(rarities=(4, 5))
+        requests_transport.set_default(requests.ConnectionError("offline"))
+        loaded = syncer.sync_catalog(rarities=(4, 5))
         assert len(loaded) == 805
-        assert offline_transport.urls == []
+        assert requests_transport.urls == []
 
         # 2. Missing SSR triggers refresh when rarity 3 is requested
-        refresh_transport = FakeHTTPTransport()
-        refresh_transport.add_route(
+        requests_transport.reset_requests()
+        requests_transport.add_sequence(
             "chunk=1",
-            FakeHTTPResponse(
-                json_data=[
-                    {"id": 3001, "name": "SSR Goku", "rarity": 3},
-                    {"id": 3002, "name": "UR Goku", "rarity": 4},
-                ]
-            ),
+            [
+                FakeHTTPResponse(
+                    json_data=[
+                        {"id": 3001, "name": "SSR Goku", "rarity": 3},
+                        {"id": 3002, "name": "UR Goku", "rarity": 4},
+                    ]
+                ),
+                FakeHTTPResponse(json_data=[{"id": 4001, "name": "LR Gogeta", "rarity": 5}]),
+            ],
         )
-        refresh_transport.add_route("chunk=2", FakeHTTPResponse(404, json_data=[]))
-        with refresh_transport.patch_requests(monkeypatch):
-            refreshed = syncer.sync_catalog(rarities=(3, 4, 5))
+        requests_transport.add_route("chunk=2", FakeHTTPResponse(404, json_data=[]))
+        refreshed = syncer.sync_catalog(rarities=(3, 4, 5))
         assert [c["id"] for c in refreshed] == [3001, 3002]
-        assert len(refresh_transport.urls) == 2
+        assert len(requests_transport.urls) == 2
 
         # 3. Force refresh re-downloads even with fresh cache
-        force_transport = FakeHTTPTransport()
-        force_transport.add_route(
-            "chunk=1",
-            FakeHTTPResponse(json_data=[{"id": 4001, "name": "LR Gogeta", "rarity": 5}]),
-        )
-        force_transport.add_route("chunk=2", FakeHTTPResponse(404, json_data=[]))
-        with force_transport.patch_requests(monkeypatch):
-            forced = syncer.sync_catalog(force=True, rarities=(5,))
+        requests_transport.reset_requests()
+        forced = syncer.sync_catalog(force=True, rarities=(5,))
         assert [c["id"] for c in forced] == [4001]
-        assert len(force_transport.urls) == 2
+        assert len(requests_transport.urls) == 2
 
     def test_categories_sync_cache_and_http_error_resilience(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self,
+        syncer_env: tuple[DokkanSyncer, Path],
+        requests_transport: FakeHTTPTransport,
     ) -> None:
-        cache_dir = tmp_path / "sync_cache"
-        client = DokkanDBClient(cache_dir=str(cache_dir))
-        syncer = DokkanSyncer(cache_dir=str(cache_dir), client=client)
+        syncer, cache_dir = syncer_env
 
-        failing = FakeHTTPTransport(default=FakeHTTPResponse(500, json_data={"error": "down"}))
-        with failing.patch_requests(monkeypatch):
-            assert syncer.get_categories() == []
+        requests_transport.set_default(FakeHTTPResponse(500, json_data={"error": "down"}))
+        assert syncer.get_categories() == []
 
-        ok_transport = FakeHTTPTransport()
-        ok_transport.add_route(
+        requests_transport.add_route(
             "/categories",
             FakeHTTPResponse(json_data=[{"id": 1, "name": "Pure Saiyans"}]),
         )
-        with ok_transport.patch_requests(monkeypatch):
-            cats = syncer.get_categories()
+        cats = syncer.get_categories()
         assert cats == [{"id": 1, "name": "Pure Saiyans"}]
         assert (cache_dir / "dokkandb_categories.json").exists()
         _assert_no_temp_artifacts(cache_dir)
 
         # Second call served from memory/disk cache without HTTP
-        ok_transport.reset_requests()
-        with ok_transport.patch_requests(monkeypatch):
-            assert syncer.get_categories() == [{"id": 1, "name": "Pure Saiyans"}]
-        assert ok_transport.urls == []
+        requests_transport.reset_requests()
+        assert syncer.get_categories() == [{"id": 1, "name": "Pure Saiyans"}]
+        assert requests_transport.urls == []
 
     def test_corrupted_catalog_cache_recovers_from_http(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self,
+        syncer_env: tuple[DokkanSyncer, Path],
+        requests_transport: FakeHTTPTransport,
     ) -> None:
-        cache_dir = tmp_path / "sync_cache"
-        client = DokkanDBClient(cache_dir=str(cache_dir))
-        syncer = DokkanSyncer(cache_dir=str(cache_dir), client=client)
+        syncer, cache_dir = syncer_env
 
         (cache_dir / "dokkandb_catalog.json").write_text("{corrupt json", encoding="utf-8")
-        transport = FakeHTTPTransport()
-        transport.add_route(
+        requests_transport.add_route(
             "chunk=1",
             FakeHTTPResponse(json_data=[{"id": 1001, "name": "LR Goku", "rarity": 5}]),
         )
-        transport.add_route("chunk=2", FakeHTTPResponse(404, json_data=[]))
+        requests_transport.add_route("chunk=2", FakeHTTPResponse(404, json_data=[]))
 
-        with transport.patch_requests(monkeypatch):
-            recovered = syncer.sync_catalog(rarities=(5,))
+        recovered = syncer.sync_catalog(rarities=(5,))
 
         assert [c["id"] for c in recovered] == [1001]
         assert json.loads((cache_dir / "dokkandb_catalog.json").read_text(encoding="utf-8")) == [
@@ -291,11 +313,11 @@ class TestCatalogSyncerIntegration:
         ]
 
     def test_thumbnails_sync_skips_existing_and_tolerates_partial_errors(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self,
+        syncer_env: tuple[DokkanSyncer, Path],
+        requests_transport: FakeHTTPTransport,
     ) -> None:
-        cache_dir = tmp_path / "sync_cache"
-        client = DokkanDBClient(cache_dir=str(cache_dir))
-        syncer = DokkanSyncer(cache_dir=str(cache_dir), client=client)
+        syncer, cache_dir = syncer_env
 
         valid_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 200
         cards = [
@@ -303,63 +325,60 @@ class TestCatalogSyncerIntegration:
             {"id": 10021, "name": "Card B"},
         ]
 
-        transport = FakeHTTPTransport()
-        transport.add_route("card_10010_thumb.png", FakeHTTPResponse(200, content=valid_png))
-        transport.add_route("card_10020_thumb.png", FakeHTTPResponse(500, text="boom"))
+        requests_transport.add_route(
+            "card_10010_thumb.png", FakeHTTPResponse(200, content=valid_png)
+        )
+        requests_transport.add_route("card_10020_thumb.png", FakeHTTPResponse(500, text="boom"))
 
-        with transport.patch_requests(monkeypatch):
-            downloaded = syncer.sync_thumbnails(cards=cards, max_workers=2)
+        downloaded = syncer.sync_thumbnails(cards=cards, max_workers=2)
 
         assert downloaded == 1
         assert (cache_dir / "thumbs" / "card_10010_thumb.png").exists()
         assert not (cache_dir / "thumbs" / "card_10020_thumb.png").exists()
 
         # Re-running with card A already cached and card B still failing downloads 0 new files
-        transport.reset_requests()
-        with transport.patch_requests(monkeypatch):
-            downloaded_again = syncer.sync_thumbnails(cards=cards, max_workers=2)
+        requests_transport.reset_requests()
+        downloaded_again = syncer.sync_thumbnails(cards=cards, max_workers=2)
         assert downloaded_again == 0
-        assert all("card_10010_thumb.png" not in u for u in transport.urls)
+        assert all("card_10010_thumb.png" not in u for u in requests_transport.urls)
 
     def test_fetch_card_detail_sync_retries_429_and_falls_back_to_cache(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self,
+        syncer_env: tuple[DokkanSyncer, Path],
+        requests_transport: FakeHTTPTransport,
     ) -> None:
-        cache_dir = tmp_path / "sync_cache"
-        client = DokkanDBClient(cache_dir=str(cache_dir))
-        syncer = DokkanSyncer(cache_dir=str(cache_dir), client=client)
+        syncer, cache_dir = syncer_env
 
         detail_1001 = _sample_card_detail(1001, "LR Goku")
-        transport = FakeHTTPTransport()
-        transport.add_sequence(
+        requests_transport.add_sequence(
             "code=1001",
             [
                 FakeHTTPResponse(429, headers={"Retry-After": "1"}),
                 FakeHTTPResponse(200, json_data=[detail_1001]),
+                FakeHTTPResponse(500, text="server error"),
             ],
         )
 
-        with transport.patch_requests(monkeypatch):
-            fetched = syncer.fetch_card_detail_sync(1001)
+        fetched = syncer.fetch_card_detail_sync(1001)
 
         assert fetched is not None
         assert fetched["name"] == "LR Goku"
         card_file = cache_dir / "cards" / "card_1001_glb.json"
         assert card_file.exists()
-        assert len(transport.urls) == 2
+        assert len(requests_transport.urls) == 2
 
         # Force refresh hitting HTTP 500 smoothly falls back to persisted disk cache
-        fallback_transport = FakeHTTPTransport(default=FakeHTTPResponse(500, text="server error"))
-        with fallback_transport.patch_requests(monkeypatch):
-            fallback = syncer.fetch_card_detail_sync(1001, force=True)
+        fallback = syncer.fetch_card_detail_sync(1001, force=True)
         assert fallback is not None
         assert fallback["id"] == 1001
 
     def test_sync_box_details_enriches_and_persists_user_box_atomically(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self,
+        syncer_env: tuple[DokkanSyncer, Path],
+        requests_transport: FakeHTTPTransport,
+        tmp_path: Path,
     ) -> None:
-        cache_dir = tmp_path / "sync_cache"
-        client = DokkanDBClient(cache_dir=str(cache_dir))
-        syncer = DokkanSyncer(cache_dir=str(cache_dir), client=client)
+        syncer, _cache_dir = syncer_env
 
         box_path = tmp_path / "user_box.json"
         box_payload = {
@@ -377,19 +396,17 @@ class TestCatalogSyncerIntegration:
         }
         box_path.write_text(json.dumps(box_payload), encoding="utf-8")
 
-        transport = FakeHTTPTransport()
-        transport.add_route(
+        requests_transport.add_route(
             "/categories",
             FakeHTTPResponse(json_data=[{"id": 1, "name": "Pure Saiyans"}]),
         )
-        transport.add_route(
+        requests_transport.add_route(
             "code=1001",
             FakeHTTPResponse(json_data=[_sample_card_detail(1001, "LR Goku")]),
         )
-        transport.add_route("code=9001", FakeHTTPResponse(404, json_data=[]))
+        requests_transport.add_route("code=9001", FakeHTTPResponse(404, json_data=[]))
 
-        with transport.patch_requests(monkeypatch):
-            enriched = syncer.sync_box_details(box_file=str(box_path), concurrency=2)
+        enriched = syncer.sync_box_details(box_file=str(box_path), concurrency=2)
 
         assert {c.id for c in enriched} == {1001, 9001}
         _assert_no_temp_artifacts(tmp_path)
@@ -577,7 +594,7 @@ class TestUpdaterIntegration:
     """End-to-end integration tests for updater via FakeHTTPTransport."""
 
     def test_check_for_updates_returns_release_info_when_newer(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, urlopen_transport: FakeHTTPTransport
     ) -> None:
         release_payload = {
             "tag_name": "v2.5.1",
@@ -585,11 +602,11 @@ class TestUpdaterIntegration:
             "assets": [{"name": "DokkanScouter.exe", "browser_download_url": "https://example/dl"}],
             "body": "Bug fixes and improvements.",
         }
-        transport = FakeHTTPTransport()
-        transport.add_route(GITHUB_API_LATEST, FakeHTTPResponse(200, json_data=release_payload))
+        urlopen_transport.add_route(
+            GITHUB_API_LATEST, FakeHTTPResponse(200, json_data=release_payload)
+        )
 
-        with transport.patch_urlopen(monkeypatch):
-            update = check_for_updates("2.4.0")
+        update = check_for_updates("2.4.0")
 
         assert update == {
             "tag": "v2.5.1",
@@ -598,8 +615,8 @@ class TestUpdaterIntegration:
             "assets": release_payload["assets"],
             "body": release_payload["body"],
         }
-        assert len(transport.requests) == 1
-        req = transport.requests[0]
+        assert len(urlopen_transport.requests) == 1
+        req = urlopen_transport.requests[0]
         assert req.url == GITHUB_API_LATEST
         assert req.headers.get("User-agent") == "Dokkan-Scouter/2.4.0"
         assert req.headers.get("Accept") == "application/vnd.github.v3+json"
@@ -615,16 +632,17 @@ class TestUpdaterIntegration:
         ],
     )
     def test_check_for_updates_returns_none_when_up_to_date_or_invalid_tag(
-        self, monkeypatch: pytest.MonkeyPatch, current_version: str, remote_tag: str
+        self,
+        urlopen_transport: FakeHTTPTransport,
+        current_version: str,
+        remote_tag: str,
     ) -> None:
-        transport = FakeHTTPTransport()
-        transport.add_route(
+        urlopen_transport.add_route(
             GITHUB_API_LATEST,
             FakeHTTPResponse(200, json_data={"tag_name": remote_tag, "html_url": "https://x"}),
         )
 
-        with transport.patch_urlopen(monkeypatch):
-            assert check_for_updates(current_version) is None
+        assert check_for_updates(current_version) is None
 
     @pytest.mark.parametrize(
         "failure",
@@ -638,13 +656,13 @@ class TestUpdaterIntegration:
         ],
     )
     def test_check_for_updates_handles_http_and_network_errors(
-        self, monkeypatch: pytest.MonkeyPatch, failure: FakeHTTPResponse | Exception
+        self,
+        urlopen_transport: FakeHTTPTransport,
+        failure: FakeHTTPResponse | Exception,
     ) -> None:
-        transport = FakeHTTPTransport()
-        transport.add_route(GITHUB_API_LATEST, failure)
+        urlopen_transport.add_route(GITHUB_API_LATEST, failure)
 
-        with transport.patch_urlopen(monkeypatch):
-            assert check_for_updates("1.0.0") is None
+        assert check_for_updates("1.0.0") is None
 
     def test_sha256_computation_and_verification(self, tmp_path: Path) -> None:
         artifact = tmp_path / "release.bin"

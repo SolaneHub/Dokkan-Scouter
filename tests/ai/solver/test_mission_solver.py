@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import pytest
+
 from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
 from dokkan_scouter.ai.models.card_models import CardForm, DokkanCard
 from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec, PassiveTags
@@ -18,30 +20,40 @@ from dokkan_scouter.ai.solver.team_builder import TeamBuilder
 def make_card(
     cid: int,
     name: str,
-    element: int,
+    element: int = 10,
     card_class: str = "Super",
     categories: list[str] | None = None,
+    cat_ids: list[int] | None = None,
     main_cats: list[int] | None = None,
+    extra_cats: list[int] | None = None,
     base_boost: float = 170.0,
+    extra_boost: float = 30.0,
     has_guard: bool = False,
     dr: int = 0,
     dodge: int = 0,
+    passive_skill: str | None = None,
 ) -> DokkanCard:
     cats = categories or ["Time Travelers"]
-    spec = None
-    if main_cats:
-        spec = LeaderSkillSpec(
+    spec = (
+        LeaderSkillSpec(
             main_category_ids=main_cats,
+            extra_category_ids=extra_cats if extra_cats is not None else [],
             base_boost_pct=base_boost,
-            extra_boost_pct=30.0,
+            extra_boost_pct=extra_boost,
         )
+        if main_cats
+        else None
+    )
+    resolved_passive = (
+        passive_skill if passive_skill is not None else ("Guards all attacks" if has_guard else "")
+    )
     return DokkanCard(
         id=cid,
         name=name,
         element=element,
         card_class=card_class,
         categories=cats,
-        category_ids=[1, 2, 3] if main_cats else [1],
+        category_ids=cat_ids if cat_ids is not None else ([1, 2, 3] if main_cats else [1]),
         leader_skill="Lead Boost" if spec else "",
         leader_spec=spec,
         base_form=CardForm(
@@ -55,67 +67,91 @@ def make_card(
                 dodge_chance_percent=dodge,
             ),
         ),
-        passive_skill="Guards all attacks" if has_guard else "",
+        passive_skill=resolved_passive,
     )
 
 
 class TestMissionParser:
-    def test_parse_category_mission(self) -> None:
-        raw = {
-            "id": 101,
-            "name": "Clear Stage 77 with 6 characters of the specified Category.",
-            "description": 'Clear Stage 77 of the Challenge Event "Ultimate Red Zone" once with 6 "Time Travelers" Category characters on your team!\n* Friends do not count.',
-        }
-        mission = MissionParser.parse(raw)
-        assert mission.id == 101
-        assert mission.stage_num == 77
-        assert mission.applicable_stages == [77]
-        assert mission.categories == [(6, "Time Travelers")]
+    @pytest.mark.parametrize(
+        ("mid", "name", "description", "expected_stage", "expected_cats"),
+        [
+            (
+                101,
+                "Clear Stage 77 with 6 characters of the specified Category.",
+                (
+                    'Clear Stage 77 of the Challenge Event "Ultimate Red Zone" once with 6 '
+                    '"Time Travelers" Category characters on your team!\n* Friends do not count.'
+                ),
+                77,
+                [(6, "Time Travelers")],
+            ),
+            (
+                102,
+                "Clear Stage 78 with at least 5 characters of the specified Category.",
+                (
+                    'Clear Stage 78 of the Challenge Event "Ultimate Red Zone" once with '
+                    'at least 5 "Terrifying Conquerors" Category characters on your team!'
+                ),
+                78,
+                [(5, "Terrifying Conquerors")],
+            ),
+            (
+                103,
+                "Clear Stage 62 with 6 characters of the specified Category.",
+                (
+                    'Clear Stage 62 of the Challenge Event "Ultimate Red Zone" once with 6 '
+                    '"Goku\'s Family" Category characters on your team!'
+                ),
+                62,
+                [(6, "Goku's Family")],
+            ),
+        ],
+    )
+    def test_parse_category_mission(
+        self,
+        mid: int,
+        name: str,
+        description: str,
+        expected_stage: int,
+        expected_cats: list[tuple[int, str]],
+    ) -> None:
+        mission = MissionParser.parse({"id": mid, "name": name, "description": description})
+        assert mission.id == mid
+        assert mission.stage_num == expected_stage
+        assert mission.applicable_stages == [expected_stage]
+        assert mission.categories == expected_cats
         assert not mission.rainbow_types
         assert mission.is_restricted
 
-    def test_parse_at_least_category_mission(self) -> None:
+    @pytest.mark.parametrize(
+        ("mid", "alignment", "article", "expect_super", "expect_extreme"),
+        [
+            (201, "Super", "a", True, False),
+            (202, "Extreme", "an", False, True),
+        ],
+    )
+    def test_parse_super_and_extreme_rainbow_missions(
+        self,
+        mid: int,
+        alignment: str,
+        article: str,
+        expect_super: bool,
+        expect_extreme: bool,
+    ) -> None:
         raw = {
-            "id": 102,
-            "name": "Clear Stage 78 with at least 5 characters of the specified Category.",
-            "description": 'Clear Stage 78 of the Challenge Event "Ultimate Red Zone" once with at least 5 "Terrifying Conquerors" Category characters on your team!',
+            "id": mid,
+            "name": f"Clear Stage 79 once with a team that includes all five {alignment} Types.",
+            "description": (
+                f"Clear Stage 79 with {article} {alignment} AGL Type character, "
+                f"{article} {alignment} TEQ Type character, {article} {alignment} INT Type "
+                f"character, {article} {alignment} STR Type character and {article} {alignment} "
+                "PHY Type character on your team!"
+            ),
         }
-        mission = MissionParser.parse(raw)
-        assert mission.stage_num == 78
-        assert mission.categories == [(5, "Terrifying Conquerors")]
-        assert mission.is_restricted
-
-    def test_parse_apostrophe_category_mission(self) -> None:
-        raw = {
-            "id": 103,
-            "name": "Clear Stage 62 with 6 characters of the specified Category.",
-            "description": 'Clear Stage 62 of the Challenge Event "Ultimate Red Zone" once with 6 "Goku\'s Family" Category characters on your team!',
-        }
-        mission = MissionParser.parse(raw)
-        assert mission.stage_num == 62
-        assert mission.categories == [(6, "Goku's Family")]
-        assert mission.is_restricted
-
-    def test_parse_super_and_extreme_rainbow_missions(self) -> None:
-        raw_super = {
-            "id": 201,
-            "name": "Clear Stage 79 once with a team that includes all five Super Types.",
-            "description": "Clear Stage 79 with a Super AGL Type character, a Super TEQ Type character, a Super INT Type character, a Super STR Type character and a Super PHY Type character on your team!",
-        }
-        m_sup = MissionParser.parse(raw_super)
-        assert m_sup.requires_all_super
-        assert not m_sup.requires_all_extreme
-        assert m_sup.rainbow_types
-
-        raw_ext = {
-            "id": 202,
-            "name": "Clear Stage 79 once with a team that includes all five Extreme Types.",
-            "description": "Clear Stage 79 with an Extreme AGL Type character, an Extreme TEQ Type character, an Extreme INT Type character, an Extreme STR Type character and an Extreme PHY Type character on your team!",
-        }
-        m_ext = MissionParser.parse(raw_ext)
-        assert m_ext.requires_all_extreme
-        assert not m_ext.requires_all_super
-        assert m_ext.rainbow_types
+        m = MissionParser.parse(raw)
+        assert m.requires_all_super is expect_super
+        assert m.requires_all_extreme is expect_extreme
+        assert m.rainbow_types
 
     def test_parse_turns_and_no_items(self) -> None:
         raw = {
@@ -150,12 +186,12 @@ class TestMissionBundler:
 
     def test_matches_team_verification(self) -> None:
         cards = [
-            make_card(1, "Lead", 10, card_class="Super", categories=["Time Travelers"]),
-            make_card(2, "Sub1", 11, card_class="Super", categories=["Time Travelers"]),
-            make_card(3, "Sub2", 12, card_class="Super", categories=["Time Travelers"]),
-            make_card(4, "Sub3", 13, card_class="Super", categories=["Time Travelers"]),
-            make_card(5, "Sub4", 14, card_class="Super", categories=["Time Travelers"]),
-            make_card(6, "Sub5", 10, card_class="Super", categories=["Pure Saiyans"]),  # Missing TT
+            make_card(1, "Lead", 10, categories=["Time Travelers"]),
+            *[
+                make_card(2 + i, f"Sub{i + 1}", 11 + i, categories=["Time Travelers"])
+                for i in range(4)
+            ],
+            make_card(6, "Sub5", 10, categories=["Pure Saiyans"]),
         ]
         batch = MissionBatch(missions=[], required_categories=[(6, "Time Travelers")])
         passed, reasons = batch.matches_team(cards)
@@ -165,29 +201,25 @@ class TestMissionBundler:
 
 class TestSolverMissionIntegration:
     def test_solve_with_6x_category_mission(self) -> None:
-        solver = DokkanConstraintSolver()
-        # Pool with mix of Time Travelers and others
         pool = [
             make_card(
                 1, "Lead TT", 10, categories=["Time Travelers"], main_cats=[1], has_guard=True
             ),
             make_card(2, "TT 1", 11, categories=["Time Travelers"], has_guard=True),
             make_card(3, "TT 2", 12, categories=["Time Travelers"], dr=50),
-            make_card(4, "TT 3", 13, categories=["Time Travelers"]),
-            make_card(5, "TT 4", 14, categories=["Time Travelers"]),
-            make_card(6, "TT 5", 10, categories=["Time Travelers"]),
+            *[
+                make_card(4 + i, f"TT {3 + i}", 13 + (i - 3) % 5, categories=["Time Travelers"])
+                for i in range(3)
+            ],
             make_card(7, "Non TT 1", 11, categories=["Pure Saiyans"]),
             make_card(8, "Non TT 2", 12, categories=["Pure Saiyans"]),
         ]
         batch = MissionBatch(missions=[], required_categories=[(6, "Time Travelers")])
-        res = solver.solve(pool, mission_batch=batch)
+        res = DokkanConstraintSolver().solve(pool, mission_batch=batch)
         assert len(res.team_cards) == 6
-        for c in res.team_cards:
-            assert "Time Travelers" in c.categories
+        assert all("Time Travelers" in c.categories for c in res.team_cards)
 
     def test_solve_with_rainbow_mission(self) -> None:
-        solver = DokkanConstraintSolver()
-        # Elements: 10 (AGL), 11 (TEQ), 12 (INT), 13 (STR), 14 (PHY)
         pool = [
             make_card(
                 1, "Lead AGL", 10, categories=["Pure Saiyans"], main_cats=[1], has_guard=True
@@ -199,42 +231,19 @@ class TestSolverMissionIntegration:
             make_card(6, "Sub Extra AGL", 10, categories=["Pure Saiyans"]),
         ]
         batch = MissionBatch(missions=[], requires_rainbow=True)
-        res = solver.solve(pool, mission_batch=batch)
-        team_types = {c.element % 10 for c in res.team_cards}
-        assert team_types == {0, 1, 2, 3, 4}
+        res = DokkanConstraintSolver().solve(pool, mission_batch=batch)
+        assert {c.element % 10 for c in res.team_cards} == {0, 1, 2, 3, 4}
 
     def test_solve_with_partial_category_and_rainbow_mission(self) -> None:
-        solver = DokkanConstraintSolver()
-        # Leader is PHY + Storied Figures. 4 other SF cover AGL, TEQ, STR, PHY;
-        # only a flex non-SF card covers INT. Solver must reserve the flex slot for INT.
+        # Only a flex non-SF card covers INT; solver must reserve the flex slot for INT.
+        cats = ["Storied Figures", "Pure Saiyans"]
         pool = [
-            make_card(
-                10,
-                "Lead PHY SF",
-                14,
-                categories=["Storied Figures", "Pure Saiyans"],
-                main_cats=[1],
-                has_guard=True,
-                dr=50,
-            ),
-            make_card(
-                11,
-                "Sub AGL SF",
-                10,
-                categories=["Storied Figures", "Pure Saiyans"],
-                has_guard=True,
-            ),
-            make_card(12, "Sub TEQ SF", 11, categories=["Storied Figures", "Pure Saiyans"]),
-            make_card(13, "Sub STR SF", 13, categories=["Storied Figures", "Pure Saiyans"]),
-            make_card(14, "Sub PHY SF 2", 14, categories=["Storied Figures", "Pure Saiyans"]),
-            make_card(
-                15,
-                "Flex Op STR",
-                13,
-                categories=["Pure Saiyans"],
-                has_guard=True,
-                dr=80,
-            ),
+            make_card(10, "Lead PHY SF", 14, categories=cats, main_cats=[1], has_guard=True, dr=50),
+            make_card(11, "Sub AGL SF", 10, categories=cats, has_guard=True),
+            make_card(12, "Sub TEQ SF", 11, categories=cats),
+            make_card(13, "Sub STR SF", 13, categories=cats),
+            make_card(14, "Sub PHY SF 2", 14, categories=cats),
+            make_card(15, "Flex Op STR", 13, categories=["Pure Saiyans"], has_guard=True, dr=80),
             make_card(16, "Flex INT", 12, categories=["Pure Saiyans"]),
         ]
         batch = MissionBatch(
@@ -243,7 +252,7 @@ class TestSolverMissionIntegration:
             requires_rainbow=True,
             requires_all_super=True,
         )
-        res = solver.solve(pool, mission_batch=batch)
+        res = DokkanConstraintSolver().solve(pool, mission_batch=batch)
         assert len(res.team_cards) == 6
         assert {c.element % 10 for c in res.team_cards} == {0, 1, 2, 3, 4}
         assert sum(1 for c in res.team_cards if "Storied Figures" in c.categories) >= 5
@@ -252,107 +261,94 @@ class TestSolverMissionIntegration:
 
 class TestTeamBuilderMissionIntegration:
     def test_team_builder_attaches_mission_summary(self) -> None:
-        builder = TeamBuilder()
         pool = [
             make_card(
                 1, "Lead TT", 10, categories=["Time Travelers"], main_cats=[1], has_guard=True
             ),
             make_card(2, "TT 1", 11, categories=["Time Travelers"], has_guard=True),
             make_card(3, "TT 2", 12, categories=["Time Travelers"], dr=50),
-            make_card(4, "TT 3", 13, categories=["Time Travelers"]),
-            make_card(5, "TT 4", 14, categories=["Time Travelers"]),
-            make_card(6, "TT 5", 10, categories=["Time Travelers"]),
+            *[
+                make_card(4 + i, f"TT {3 + i}", 13 + (i - 3) % 5, categories=["Time Travelers"])
+                for i in range(3)
+            ],
         ]
         m = ChallengeMission(
             id=77, name="Clear with TT", description="", categories=[(6, "Time Travelers")]
         )
         batch = MissionBatch(missions=[m], required_categories=[(6, "Time Travelers")])
 
-        rec, _ = builder.select_best_team_for_boss(
-            candidate_pool=pool,
-            mission_batch=batch,
-        )
+        rec, _ = TeamBuilder().select_best_team_for_boss(candidate_pool=pool, mission_batch=batch)
         assert rec.mission_summary is not None
         assert "Time Travelers" in rec.mission_summary
         assert len(rec.target_missions) == 1
 
 
-def _make_leader_card(
-    cid: int,
-    name: str,
-    categories: list[str],
-    cat_ids: list[int],
-    leader_spec: LeaderSkillSpec | None = None,
-    leader_skill: str = "",
-    element: int = 10,
-    passive_skill: str = "Guards all attacks; damage reduction rate 50%",
-) -> DokkanCard:
-    c = DokkanCard(
-        id=cid,
-        name=name,
-        subname=f"Title {name}",
-        element=element,
-        rarity=5,
-        leader_skill=leader_skill,
-        passive_skill=passive_skill,
-        categories=categories,
-        category_ids=cat_ids,
+def _solve_with_mock_db(
+    pool: list[DokkanCard],
+    batch: MissionBatch,
+    categories: list[dict[str, object]],
+) -> list[DokkanCard]:
+    mock_db = MagicMock()
+    mock_db.get_category_leaders_map.return_value = {}
+    mock_db.get_categories.return_value = categories
+    boss = BossStage(
+        stage_id=1,
+        event_id=1,
+        stage_name="Boss",
+        event_name="Event",
+        phases=[BossPhase(atk=100000, estimated_sa_damage=500000)],
     )
-    c.leader_spec = leader_spec
-    return c
+    return (
+        DokkanConstraintSolver(dokkandb=mock_db)
+        .solve(candidate_pool=pool, boss_stage=boss, mission_batch=batch)
+        .team_cards
+    )
 
 
 class TestMissionLeaderSelection:
     def test_leader_selection_disqualifies_leader_unable_to_cover_mission_categories(self) -> None:
-        """Verify that a leader cannot be selected if the leader + its covered subs lack sufficient mission category cards."""
-        lead_spec_unrelated = LeaderSkillSpec(
-            base_boost_pct=170.0,
-            extra_boost_pct=50.0,
-            main_category_ids=[1],
-            extra_category_ids=[1],
-        )
-        unrelated_220_lead = _make_leader_card(
-            cid=1001,
-            name="Unrelated 220% Leader",
-            categories=["Pure Saiyans"],
-            cat_ids=[1],
-            leader_spec=lead_spec_unrelated,
-        )
-        unrelated_subs = [
-            _make_leader_card(
-                cid=1010 + i,
-                name=f"Pure Saiyan Sub {i}",
+        passive = "Guards all attacks; damage reduction rate 50%"
+        pool = [
+            make_card(
+                1001,
+                "Unrelated 220% Leader",
                 categories=["Pure Saiyans"],
                 cat_ids=[1],
-            )
-            for i in range(5)
-        ]
-
-        lead_spec_tg = LeaderSkillSpec(
-            base_boost_pct=170.0,
-            extra_boost_pct=0.0,
-            main_category_ids=[2],
-            extra_category_ids=[],
-        )
-        tg_lead = _make_leader_card(
-            cid=2001,
-            name="Target Goku Leader",
-            categories=["Target: Goku"],
-            cat_ids=[2],
-            leader_spec=lead_spec_tg,
-        )
-        tg_subs = [
-            _make_leader_card(
-                cid=2010 + i,
-                name=f"Target Goku Sub {i}",
+                main_cats=[1],
+                extra_cats=[1],
+                extra_boost=50.0,
+                passive_skill=passive,
+            ),
+            *[
+                make_card(
+                    1010 + i,
+                    f"Pure Saiyan Sub {i}",
+                    categories=["Pure Saiyans"],
+                    cat_ids=[1],
+                    passive_skill=passive,
+                )
+                for i in range(5)
+            ],
+            make_card(
+                2001,
+                "Target Goku Leader",
                 categories=["Target: Goku"],
                 cat_ids=[2],
-            )
-            for i in range(5)
+                main_cats=[2],
+                extra_boost=0.0,
+                passive_skill=passive,
+            ),
+            *[
+                make_card(
+                    2010 + i,
+                    f"Target Goku Sub {i}",
+                    categories=["Target: Goku"],
+                    cat_ids=[2],
+                    passive_skill=passive,
+                )
+                for i in range(5)
+            ],
         ]
-
-        pool = [unrelated_220_lead, *unrelated_subs, tg_lead, *tg_subs]
-
         mission = ChallengeMission(
             id=999,
             name="Target Goku Mission",
@@ -360,71 +356,47 @@ class TestMissionLeaderSelection:
             categories=[(3, "Target: Goku")],
         )
         batch = MissionBatch(missions=[mission], required_categories=[(3, "Target: Goku")])
-
-        mock_db = MagicMock()
-        mock_db.get_category_leaders_map.return_value = {}
-        mock_db.get_categories.return_value = [
-            {"id": 1, "name": "Pure Saiyans"},
-            {"id": 2, "name": "Target: Goku"},
-        ]
-
-        solver = DokkanConstraintSolver(dokkandb=mock_db)
-        boss = BossStage(
-            stage_id=1,
-            event_id=1,
-            stage_name="Boss",
-            event_name="Event",
-            phases=[BossPhase(atk=100000, estimated_sa_damage=500000)],
+        team = _solve_with_mock_db(
+            pool,
+            batch,
+            [{"id": 1, "name": "Pure Saiyans"}, {"id": 2, "name": "Target: Goku"}],
         )
-
-        res = solver.solve(candidate_pool=pool, boss_stage=boss, mission_batch=batch)
-
-        assert res.team_cards[0].id == 2001
-        tg_count = sum(1 for c in res.team_cards if "Target: Goku" in c.categories)
-        assert tg_count >= 3
+        assert team[0].id == 2001
+        assert sum(1 for c in team if "Target: Goku" in c.categories) >= 3
 
     def test_leader_selection_prioritizes_200pct_category_lead_over_generic_220pct(self) -> None:
-        """Verify that a 200% leader whose main category skill matches the mission category takes priority over a generic 220% leader."""
-        gen_spec = LeaderSkillSpec(
-            base_boost_pct=170.0,
-            extra_boost_pct=50.0,
-            main_category_ids=[10],
-            extra_category_ids=[],
-        )
-        gen_lead = _make_leader_card(
-            cid=3001,
-            name="Generic 220 Lead",
-            categories=["Category 10", "Androids/Cell Saga"],
-            cat_ids=[10, 41],
-            leader_spec=gen_spec,
-        )
-
-        android_spec = LeaderSkillSpec(
-            base_boost_pct=170.0,
-            extra_boost_pct=30.0,
-            main_category_ids=[41],
-            extra_category_ids=[41],
-        )
-        android_lead = _make_leader_card(
-            cid=4001,
-            name="Androids/Cell Saga 200 Lead",
-            categories=["Androids/Cell Saga"],
-            cat_ids=[41],
-            leader_spec=android_spec,
-        )
-
-        subs = [
-            _make_leader_card(
-                cid=5010 + i,
-                name=f"Android Sub {i}",
-                categories=["Androids/Cell Saga", "Category 10"],
-                cat_ids=[41, 10],
-            )
-            for i in range(5)
+        passive = "Guards all attacks; damage reduction rate 50%"
+        pool = [
+            make_card(
+                3001,
+                "Generic 220 Lead",
+                categories=["Category 10", "Androids/Cell Saga"],
+                cat_ids=[10, 41],
+                main_cats=[10],
+                extra_boost=50.0,
+                passive_skill=passive,
+            ),
+            make_card(
+                4001,
+                "Androids/Cell Saga 200 Lead",
+                categories=["Androids/Cell Saga"],
+                cat_ids=[41],
+                main_cats=[41],
+                extra_cats=[41],
+                extra_boost=30.0,
+                passive_skill=passive,
+            ),
+            *[
+                make_card(
+                    5010 + i,
+                    f"Android Sub {i}",
+                    categories=["Androids/Cell Saga", "Category 10"],
+                    cat_ids=[41, 10],
+                    passive_skill=passive,
+                )
+                for i in range(5)
+            ],
         ]
-
-        pool = [gen_lead, android_lead, *subs]
-
         mission = ChallengeMission(
             id=998,
             name="Androids Mission",
@@ -432,23 +404,9 @@ class TestMissionLeaderSelection:
             categories=[(6, "Androids/Cell Saga")],
         )
         batch = MissionBatch(missions=[mission], required_categories=[(6, "Androids/Cell Saga")])
-
-        mock_db = MagicMock()
-        mock_db.get_category_leaders_map.return_value = {}
-        mock_db.get_categories.return_value = [
-            {"id": 41, "name": "Androids/Cell Saga"},
-            {"id": 10, "name": "Category 10"},
-        ]
-
-        solver = DokkanConstraintSolver(dokkandb=mock_db)
-        boss = BossStage(
-            stage_id=1,
-            event_id=1,
-            stage_name="Boss",
-            event_name="Event",
-            phases=[BossPhase(atk=100000, estimated_sa_damage=500000)],
+        team = _solve_with_mock_db(
+            pool,
+            batch,
+            [{"id": 41, "name": "Androids/Cell Saga"}, {"id": 10, "name": "Category 10"}],
         )
-
-        res = solver.solve(candidate_pool=pool, boss_stage=boss, mission_batch=batch)
-
-        assert res.team_cards[0].id == 4001
+        assert team[0].id == 4001
