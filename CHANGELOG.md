@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.6.0] - 2026-12-29
+
+### Integrations
+- **Stage Parser Modifiers (`integrations/dokkandb/stage_parser.py`)**: extracted percentage-based turn damage (`pct_turn_damage`), guaranteed-crit SA flags (`sa_crits`), DR/crit disable flags (`disables_dr`, `disables_crit`), and per-attack-received / per-attack-performed ATK ramping.
+
+### AI Combat & Solver
+- **Boss & Defense Models (`ai/models/boss_models.py`, `ai/models/defense_profile.py`, `ai/parsers/mechanics_extractor.py`)**: added phase/mechanic fields including `nullifies_guaranteed_hit_turns`.
+- **Combat Formulas & Rotation Logic (`ai/combat/card_heuristics.py`, `ai/combat/stats_formulas.py`, `ai/combat/rotations.py`)**: added revive pair rules and team revive spread, `nullifies_guaranteed_hit_turns` handling, stacking temp DR/dodge, dodge/guard `calc_option` support, survive-KO slot flags, and `causality_type=51` timed entry-turn buffs.
+- **Damage Simulation & Scoring (`ai/solver/damage_sim.py`, `ai/solver/mechanics_scoring.py`)**: accounted for `disables_dr`, `sa_crits`, `disables_crit`, and sustain bonuses against `%` HP turn damage.
+
+### Catalog & UI
+- **Support Memory Catalog & Tactical Notes (`ai/catalogs/support_catalog.py`, `ui/desktop_api.py`, `ui/desktop_tactical.py`)**: verified curated permanent support memories against DokkanDB, passed the 7-unit roster to `build_loadout`, removed duplicate untimed Revive tactical note, and streamlined note builders.
+
+### Web App
+- **Turn Viewer & Link Badges (`web/js/solver.js`, `web/js/solver_turns.js`, `web/styles/solver.css`)**: added rotation turn pills, off-turn/active-turn dimming, multiple mechanic chips per unit, initial Turn 1 state application, and sorted link badge recomputation (paired with `web-v1.5.0`).
+
 ## [v5.5.0] - 2026-12-29
 
 ### AI Combat & Mechanics

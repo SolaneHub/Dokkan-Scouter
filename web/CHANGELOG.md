@@ -5,6 +5,11 @@ All notable changes to **Dokkan-Scouter Web (Event Clearing)** will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the web app follows independent Semantic Versioning (`web-vX.Y.Z`, tracked in `src/dokkan_scouter/_version.py` as `__web_version__`).
 
+## [web-v1.5.0] - 2026-12-29
+
+### Web App & UI
+- **Turn Viewer & Rotation Clarity (`web/js/solver.js`, `web/js/solver_turns.js`, `web/styles/solver.css`)**: added rotation turn pills (`data-rot-turn-pill`), off-turn/active-turn opacity dimming, multi-chip mechanic role labels, automatic `applyGlobalTurn(1)` initialization, and sorted shared link badge recomputation with base-link fallback.
+
 ## [web-v1.4.0] - 2026-12-29
 
 ### Web App & UI
