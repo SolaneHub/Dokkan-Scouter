@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.3.0] - 2026-12-29
+
+### AI Combat, Parser & Solver
+- **Dynamic Rotations & Scoring (`ai.combat.rotations`, `ai.parsers.mechanics_extractor`, `ai.solver.*`)**: added `is_first_appearance_slot1_only()` and `build_dynamic_rotation_notes()` for temporary intro Guard/DR units in long events, tightened `_ALLY_LINE_RE`, added fallback defense checks in `score_enemy_conditional_gimmick()`, lowered mirror lead bonus (`24.0` -> `8.0`) with broader non-mirror search (`2` -> `4`), and built solo `eval_team` context for standalone conditional defense evaluation.
+
+### Automation, Vision & ADB
+- **Wireless ADB Stability (`integrations.adb_client`)**: switched wireless screencap to PNG (`screencap -p`) with 12s timeout and reconnect/retry on timeout or corrupt frames, expanded lost-device error keywords, and added Wi-Fi -> USB handoff.
+- **Vision & Stage Farm (`automation.vision.*`, `automation.tasks.stage_farm`, `assets/templates/glb/popups/`)**: added `GameState.LOADING` detection, `banner_ko.png` and `banner_link_level_up.png` popup templates/ROIs, `post_results` guard on KO, and exponential backoff on screencap errors.
+
+### Web Data
+- **Card Dataset (`web/data/cards.json`)**: refreshed exported stats, passive summaries, leader skills, scores, and kit tags across 421 cards.
+
 ## [v5.2.0] - 2026-12-28
 
 ### Release & Packaging
