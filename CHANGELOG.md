@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.6.2] - 2026-12-30
+
+### Web App & UI
+- **Missions Bundle Grid (`web/styles/missions.css`)**: switched `.bundles-grid` to `auto-fit` and capped `:only-child` bundle card width at `560px` (paired with `web-v1.5.2`).
+
+### CI, Tooling & Tests
+- **Release Smoke Check (`.github/workflows/release.yml`)**: added `--web` `/api/health` startup verification for Windows and macOS release artifacts.
+- **Matrix JS Syntax Gate (`tools/run_matrix.py`)**: extended `node --check` validation to cover `src/dokkan_scouter/assets/ui/js`.
+- **Test Harness & Hygiene (`tests/`)**: extracted reusable `tests/harness/live_web_server.py` with real `web/` E2E coverage, consolidated `core`/`ci`/`tools` fixtures, and removed redundant box/re-export/duplicate unit tests.
+
 ## [v5.6.1] - 2026-12-30
 
 ### Desktop UI

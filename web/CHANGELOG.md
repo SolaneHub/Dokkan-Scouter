@@ -5,6 +5,14 @@ All notable changes to **Dokkan-Scouter Web (Event Clearing)** will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the web app follows independent Semantic Versioning (`web-vX.Y.Z`, tracked in `src/dokkan_scouter/_version.py` as `__web_version__`).
 
+## [web-v1.5.2] - 2026-12-30
+
+### Web App & UI
+- **Missions Bundle Grid (`web/styles/missions.css`)**: switched `.bundles-grid` from `auto-fill` to `auto-fit` and constrained single-card layouts with `max-inline-size: 560px`.
+
+### Tests
+- **JS Harness (`tests/js_harness/test_web_flows.mjs`)**: asserted `.bundles-grid` container rendering and single `.bundle-card` count in missions flow coverage.
+
 ## [web-v1.5.1] - 2026-12-30
 
 ### Web App & UI
