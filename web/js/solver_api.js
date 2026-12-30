@@ -7,7 +7,9 @@
 import { SOLVE_TIMEOUT_MS, normalizePythonSlot } from "./solver_engine.js";
 
 export const WARMUP_POLL_MS = 2_000;
-export const WARMUP_MAX_MS = 120_000;
+export const WARMUP_MAX_MS = 300_000;
+const WARMUP_TIMEOUT_MESSAGE =
+  "Catalog warm-up is still in progress on the server. Wait a moment and click Retry Solve.";
 
 /**
  * Fetches `/api/health` once and returns its JSON payload or null.
@@ -25,12 +27,17 @@ export async function fetchHealth(signal) {
 
 /**
  * Waits for the Python backend catalog warmup to finish via `/api/health` polling.
+ * Returns `true` when ready (or when `/api/health` is unavailable), `false` when
+ * aborted/superseded, or `"warming"` if the deadline expires while the server
+ * still reports `catalog_ready === false && catalog_warming === true`.
  * @param {AbortSignal} signal
  * @param {() => boolean} isCurrent
  * @param {import("./store.js").ScouterStore} store
+ * @returns {Promise<boolean | "warming">}
  */
 export async function waitForCatalogReady(signal, isCurrent, store) {
   const deadline = Date.now() + WARMUP_MAX_MS;
+  let lastStillWarming = false;
   while (!signal.aborted && isCurrent() && Date.now() < deadline) {
     const health = await fetchHealth(signal);
     if (signal.aborted || !isCurrent()) return false;
@@ -38,6 +45,8 @@ export async function waitForCatalogReady(signal, isCurrent, store) {
     store.catalogReady = health.catalog_ready;
     if (health.catalog_ready) return true;
     if (!health.catalog_warming) return true;
+    lastStillWarming = true;
+    if (Date.now() >= deadline) break;
     await new Promise((resolve) => {
       const timer = globalThis.setTimeout(resolve, WARMUP_POLL_MS);
       signal.addEventListener(
@@ -50,7 +59,8 @@ export async function waitForCatalogReady(signal, isCurrent, store) {
       );
     });
   }
-  return !signal.aborted && isCurrent();
+  if (signal.aborted || !isCurrent()) return false;
+  return lastStillWarming ? "warming" : true;
 }
 
 /**
@@ -277,6 +287,12 @@ export function createSolverApiClient({ store, onUpdate }) {
         onUpdate();
         const ready = await waitForCatalogReady(controller.signal, isCurrent, store);
         if (!ready || !isCurrent()) return;
+        if (ready === "warming") {
+          lastKey = key;
+          result = null;
+          error = WARMUP_TIMEOUT_MESSAGE;
+          return;
+        }
         isWarmingUp = false;
         onUpdate();
       }
@@ -335,6 +351,12 @@ export function createSolverApiClient({ store, onUpdate }) {
               onUpdate();
               const ready = await waitForCatalogReady(controller.signal, isCurrent, store);
               if (!ready || !isCurrent()) return;
+              if (ready === "warming") {
+                lastKey = key;
+                result = null;
+                error = WARMUP_TIMEOUT_MESSAGE;
+                return;
+              }
               isWarmingUp = false;
               onUpdate();
               continue;

@@ -1072,4 +1072,64 @@ describe("web/js end-to-end in-memory flows", () => {
       dom.restoreGlobals();
     }
   });
+
+  it("does not POST /api/solve when warmup deadline expires while catalog is still warming", async () => {
+    let healthChecks = 0;
+    let solveCalls = 0;
+    let nowMs = 1_000_000;
+    const realDateNow = Date.now;
+
+    const dom = createFakeDom({
+      html: WEB_HTML,
+      url: "http://127.0.0.1:8000/#solver",
+      fetchHandler: async (url) => {
+        if (url.endsWith("/data/events.json")) return { body: { events: EVENTS_SUBSET } };
+        if (url.endsWith("/data/cards.json")) return { body: { cards: CARDS_SUBSET } };
+        if (url === "./api/health") {
+          healthChecks += 1;
+          // Jump past the 300_000ms warmup deadline on the health response
+          nowMs += 300_001;
+          return {
+            body: { ok: true, catalog_ready: false, catalog_warming: true },
+          };
+        }
+        if (url === "/api/solve") {
+          solveCalls += 1;
+          return { body: makePythonSolvePayload(CARDS_SUBSET) };
+        }
+        return { status: 404, body: { ok: false } };
+      },
+    });
+    dom.installGlobals();
+    Date.now = () => nowMs;
+
+    try {
+      const apiMod = await import(webModuleUrl("solver_api.js", "case=warmup-deadline"));
+      assert.equal(apiMod.WARMUP_MAX_MS, 300_000);
+
+      const { ScouterStore } = await import(webModuleUrl("store.js", "case=warmup-deadline"));
+      const { initSolverView } = await import(webModuleUrl("solver.js", "case=warmup-deadline"));
+
+      const store = new ScouterStore();
+      await store.init();
+      store.catalogReady = false;
+      store.setBox(DEMO_BOX);
+      store.route = { route: "solver", eventId: EVENTS_SUBSET[0].id };
+
+      const solverContainer = dom.document.getElementById("view-solver");
+      assert.ok(solverContainer);
+      const solverView = initSolverView(solverContainer, store);
+      solverView.render(EVENTS_SUBSET[0].id);
+      await flushMicrotasks(12);
+
+      assert.equal(healthChecks, 1);
+      assert.equal(solveCalls, 0);
+      assert.equal(store.catalogReady, false);
+      assert.match(solverContainer.innerHTML, /warm-up is still in progress/i);
+      assert.ok(solverContainer.querySelector("#btn-solver-retry"));
+    } finally {
+      Date.now = realDateNow;
+      dom.restoreGlobals();
+    }
+  });
 });
