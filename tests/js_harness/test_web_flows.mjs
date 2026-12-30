@@ -955,6 +955,13 @@ describe("web/js end-to-end in-memory flows", () => {
       const solverView = initSolverView(solverContainer, store);
 
       missionsView.render(bundleEvent.id);
+      const bundlesGrid = missionsContainer.querySelector(".bundles-grid");
+      assert.ok(bundlesGrid, "Expected .bundles-grid container in missions view");
+      assert.equal(
+        bundlesGrid.querySelectorAll(".bundle-card").length,
+        1,
+        "Expected single bundle card rendered inside .bundles-grid",
+      );
       const applyBtn = missionsContainer.querySelector('[data-apply-bundle="bundle_test_1"]');
       assert.ok(applyBtn, "Expected Apply Bundle button in missions view");
 
