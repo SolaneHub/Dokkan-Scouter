@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import contextlib
 import os
 import threading
@@ -20,12 +19,11 @@ from dokkan_scouter.ai.solver.mission_solver import (
 from dokkan_scouter.core.catalogs import load_catalog_pool
 from dokkan_scouter.core.storage.ownership_store import OwnershipStore
 from dokkan_scouter.core.system_tools import AppPaths
+from dokkan_scouter.ui.desktop_device import DesktopDeviceService
 from dokkan_scouter.ui.desktop_queue import (
     QueueManager,
     apply_potential_overrides,
     detect_platform_os,
-    normalize_doctor_report,
-    run_adb_quick_action,
     window_control,
 )
 from dokkan_scouter.ui.desktop_serializers import (
@@ -55,6 +53,8 @@ from dokkan_scouter.ui.desktop_tactical import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from dokkan_scouter.core.bot_engine import BotEngineProtocol
 
 
@@ -66,6 +66,8 @@ class DesktopScouterApi:
         engine: BotEngineProtocol,
         *,
         studio_state_path: str | None = None,
+        platform_provider: Callable[[], dict[str, Any]] | None = None,
+        device_service: DesktopDeviceService | None = None,
     ) -> None:
         self._engine = engine
         self._catalog_cache: list[Any] | None = None
@@ -80,6 +82,14 @@ class DesktopScouterApi:
         self._window: Any = None
         self._window_maximized: bool = False
         self._queue = QueueManager(state_path=studio_state_path)
+        self._platform_provider: Callable[[], dict[str, Any]] = (
+            platform_provider if platform_provider is not None else detect_platform_os
+        )
+        self._device = (
+            device_service
+            if device_service is not None
+            else DesktopDeviceService(engine=engine, queue=self._queue)
+        )
         with contextlib.suppress(Exception):
             self._engine.register_log_callback(self._on_log)
 
@@ -110,7 +120,7 @@ class DesktopScouterApi:
 
     def get_platform_info(self) -> dict[str, str]:
         """Return normalized host OS identifier (`darwin`, `win32`, or `linux`)."""
-        return dict(detect_platform_os())
+        return dict(self._platform_provider())
 
     def get_queue_state(self) -> dict[str, Any]:
         """Return current in-memory queue jobs, active index, and saved presets."""
@@ -172,11 +182,7 @@ class DesktopScouterApi:
 
     def export_diagnostics_bundle(self) -> dict[str, Any]:
         """Return JSON-serializable bundle of environment, telemetry, and safety config."""
-        return self._queue.build_diagnostics_bundle(
-            version=__version__,
-            environment=self.diagnose_environment(),
-            telemetry=self.get_device_telemetry(),
-        )
+        return self._device.export_diagnostics_bundle()
 
     def _on_log(self, msg: str) -> None:
         self._logs.append(str(msg))
@@ -801,159 +807,50 @@ class DesktopScouterApi:
 
     def connect_device(self, serial: str | None = None) -> dict[str, Any]:
         """Connects to an ADB device and returns updated device list."""
-        try:
-            connected = self._engine.connect(serial=serial or None)
-            return {"ok": True, "serial": connected, "devices": self._engine.list_devices()}
-        except Exception as exc:
-            return {"ok": False, "error": str(exc), "devices": []}
+        return self._device.connect_device(serial=serial)
 
     def connect_usb(self) -> dict[str, Any]:
         """Connects directly to an authorized USB-attached Android device via cable."""
-        try:
-            connected = self._engine.adb.connect_usb()
-            return {"ok": True, "serial": connected, "devices": self._engine.list_devices()}
-        except Exception as exc:
-            return {"ok": False, "error": str(exc), "devices": []}
+        return self._device.connect_usb()
 
     def toggle_scrcpy(
         self, enable: bool = True, video_profile: str | None = None
     ) -> dict[str, Any]:
         """Starts or stops scrcpy screen mirroring."""
-        try:
-            if enable:
-                safety_cfg = cast("dict[str, Any]", self._queue.get_safety_config()["config"])
-                profile = (
-                    str(video_profile).strip()
-                    if video_profile is not None and str(video_profile).strip()
-                    else str(safety_cfg.get("video_profile", "60fps_8m"))
-                )
-                ok = self._engine.start_scrcpy(video_profile=profile)
-            else:
-                self._engine.stop_scrcpy()
-                ok = True
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
-        else:
-            return {"ok": ok}
+        return self._device.toggle_scrcpy(enable=enable, video_profile=video_profile)
 
     def diagnose_environment(self) -> dict[str, Any]:
         """Runs Doctor environment diagnostics and normalizes flat UI keys."""
-        try:
-            raw_report = normalize_doctor_report(dict(self._engine.diagnose_environment() or {}))
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
-        else:
-            return {"ok": True, "report": raw_report}
+        return self._device.diagnose_environment()
 
     def inspect_screen_state(self) -> dict[str, Any]:
         """Captures one ADB frame and detects current GameState."""
-        try:
-            st = self._engine.inspect_current_state()
-            return {"ok": True, "state": getattr(st, "value", str(st))}
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
+        return self._device.inspect_screen_state()
 
     def build_wireless_qr(self) -> dict[str, Any]:
         """Generates a Wireless Debugging QR payload, vector SVG data URI, and terminal art."""
-        try:
-            svc, pwd, payload = self._engine.adb.build_wireless_qr_payload()
-            qr_text = self._engine.adb.render_qr_terminal(payload)
-            qr_svg_fn = getattr(self._engine.adb, "render_qr_svg_data_uri", None)
-            qr_svg = str(qr_svg_fn(payload)) if callable(qr_svg_fn) else ""
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
-        else:
-            return {
-                "ok": True,
-                "service_name": svc,
-                "password": pwd,
-                "qr_text": qr_text,
-                "qr_svg": qr_svg,
-            }
+        return self._device.build_wireless_qr()
 
     def get_device_telemetry(self) -> dict[str, Any]:
         """Queries live Android resolution, OS version, latency, and persistent shell health."""
-        try:
-            fn = getattr(self._engine.adb, "get_device_telemetry", None)
-            data = cast("dict[str, Any]", fn()) if callable(fn) else {}
-        except Exception as exc:
-            return {"ok": False, "error": str(exc), "telemetry": {}}
-        else:
-            return {"ok": True, "telemetry": data}
+        return self._device.get_device_telemetry()
 
     def adb_quick_action(self, action: str) -> dict[str, Any]:
         """Executes a quick ADB diagnostic command: restart_adb, wake_screen, tap_center, save_snapshot."""
-        return run_adb_quick_action(
-            action,
-            self._engine.adb,
-            AppPaths.get_base_dir(),
-            self._engine.save_screenshot_to_file,
-        )
+        return self._device.adb_quick_action(action)
 
     def pair_wireless(self, host_port: str, pairing_code: str) -> dict[str, Any]:
         """Pairs an Android device via Wireless Debugging host:port and 6-digit code."""
-        hp = str(host_port or "").strip()
-        code = str(pairing_code or "").strip()
-        host, sep, port = hp.rpartition(":")
-        if (
-            not hp
-            or not sep
-            or not host.strip()
-            or not port.isdigit()
-            or not (1 <= int(port) <= 65535)
-        ):
-            return {"ok": False, "error": "host_port must be in host:port format."}
-        if not code or not code.isdigit() or len(code) != 6:
-            return {"ok": False, "error": "pairing_code must be a 6-digit numeric code."}
-        try:
-            msg = self._engine.adb.pair_wireless(hp, code)
-            serial = self._engine.connect()
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
-        else:
-            return {
-                "ok": True,
-                "message": str(msg),
-                "serial": serial,
-                "devices": self._engine.list_devices(),
-            }
+        return self._device.pair_wireless(host_port, pairing_code)
 
     def complete_wireless_qr(self, service_name: str, password: str) -> dict[str, Any]:
         """Waits for QR pairing confirmation and connects to the device."""
-        try:
-            msg = self._engine.adb.pair_wireless_qr(service_name, password)
-            serial = self._engine.connect()
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
-        else:
-            return {
-                "ok": True,
-                "message": str(msg),
-                "serial": serial,
-                "devices": self._engine.list_devices(),
-            }
+        return self._device.complete_wireless_qr(service_name, password)
 
     def enable_wifi_adb(self) -> dict[str, Any]:
         """Switches a USB-connected ADB device to TCP/IP Wi-Fi mode."""
-        try:
-            serial = self._engine.adb.enable_wifi_from_usb()
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
-        else:
-            return {"ok": True, "serial": serial, "devices": self._engine.list_devices()}
+        return self._device.enable_wifi_adb()
 
     def capture_screenshot(self) -> dict[str, Any]:
         """Captures an ADB frame via BotEngine and returns a PNG data URL."""
-        shot_path = os.path.join(AppPaths.get_base_dir(), "_desktop_shot.png")
-        try:
-            self._engine.save_screenshot_to_file(shot_path)
-            with open(shot_path, "rb") as f:
-                encoded = base64.b64encode(f.read()).decode("ascii")
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
-        else:
-            return {"ok": True, "data_url": f"data:image/png;base64,{encoded}"}
-        finally:
-            if os.path.exists(shot_path):
-                with contextlib.suppress(OSError):
-                    os.unlink(shot_path)
+        return self._device.capture_screenshot()

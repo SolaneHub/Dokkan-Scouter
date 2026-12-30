@@ -179,10 +179,7 @@ def _assert_solve_error_schema(payload: dict[str, Any]) -> None:
 def desktop_api(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> tuple[DesktopScouterApi, FakeDesktopEngine]:
-    monkeypatch.setattr(
-        "dokkan_scouter.core.system_tools.AppPaths.get_base_dir",
-        lambda: str(tmp_path),
-    )
+    monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
     engine = FakeDesktopEngine()
     return DesktopScouterApi(engine), engine
 
@@ -382,10 +379,7 @@ def test_desktop_api_queue_failure_and_cancellation_paths(
 def test_desktop_api_tactical_solve_end_to_end_schema(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(
-        "dokkan_scouter.core.system_tools.AppPaths.get_base_dir",
-        lambda: str(tmp_path),
-    )
+    monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
     stage_payload = _load_fixture_stage("smb_beast_gohan")
     fixture_cards = _load_fixture_cards()
 
@@ -450,10 +444,7 @@ def test_desktop_api_tactical_solve_end_to_end_schema(
 def test_desktop_api_missions_bootstrap_box_and_scanned_mode(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(
-        "dokkan_scouter.core.system_tools.AppPaths.get_base_dir",
-        lambda: str(tmp_path),
-    )
+    monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
     # Seed user_box.json and ownership.json in tmp_path.
     box_path = Path(AppPaths.get_user_box_path())
     box_path.write_text(json.dumps({"cards": []}), encoding="utf-8")
@@ -558,10 +549,7 @@ def test_desktop_api_missions_bootstrap_box_and_scanned_mode(
 def test_desktop_api_corrupt_box_and_dokkandb_failures(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(
-        "dokkan_scouter.core.system_tools.AppPaths.get_base_dir",
-        lambda: str(tmp_path),
-    )
+    monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
     corrupt_box = Path(AppPaths.get_user_box_path())
     corrupt_box.write_text("{not valid json", encoding="utf-8")
 
@@ -742,10 +730,7 @@ def test_build_tactical_notes_emits_burst_active_skill_suggestion() -> None:
 
 
 def test_app_paths_studio_state_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(
-        "dokkan_scouter.core.system_tools.AppPaths.get_base_dir",
-        lambda: str(tmp_path),
-    )
+    monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
     assert Path(AppPaths.get_studio_state_path()) == tmp_path / "studio_state.json"
 
 

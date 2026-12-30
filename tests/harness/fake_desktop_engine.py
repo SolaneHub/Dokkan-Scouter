@@ -33,20 +33,29 @@ def make_test_card(cid: int, name: str, elem: int = 3) -> DokkanCard:
 class FakeDesktopADB(FakeADBClient):
     """FakeADBClient extended with wireless QR and Wi-Fi ADB methods for Desktop UI."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, adb_error: Exception | None = None) -> None:
         super().__init__(serial="emulator-5554")
+        self.adb_error = adb_error
+
+    def _check_error(self) -> None:
+        if self.adb_error is not None:
+            raise self.adb_error
 
     def build_wireless_qr_payload(self) -> tuple[str, str, str]:
+        self._check_error()
         return ("adb-qr-svc", "123456", "WIFI:T:ADB;S:adb-qr-svc;P:123456;;")
 
     def render_qr_terminal(self, payload: str) -> str:
+        self._check_error()
         return f"[QR:{payload}]"
 
     def render_qr_svg_data_uri(self, payload: str) -> str:
+        self._check_error()
         _ = payload
         return "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>"
 
     def get_device_telemetry(self) -> dict[str, Any]:
+        self._check_error()
         return {
             "serial": self.serial or "",
             "connection_type": "Emulator",
@@ -57,24 +66,31 @@ class FakeDesktopADB(FakeADBClient):
         }
 
     def restart_server(self) -> str:
+        self._check_error()
         return "ADB server restarted."
 
     def wake_screen(self) -> str:
+        self._check_error()
         return "Wake signal sent."
 
     def tap_center(self) -> str:
+        self._check_error()
         return "Tapped center (540, 1200)."
 
     def pair_wireless(self, host_port: str, pairing_code: str) -> str:
+        self._check_error()
         return f"Paired {host_port} ({pairing_code})"
 
     def pair_wireless_qr(self, service_name: str, password: str) -> str:
+        self._check_error()
         return f"QR-paired {service_name}:{password}"
 
     def enable_wifi_from_usb(self) -> str:
+        self._check_error()
         return "192.168.1.50:5555"
 
     def connect_usb(self) -> str:
+        self._check_error()
         return "R5CT123456A"
 
 
@@ -177,6 +193,10 @@ class FakeDesktopEngine:
         connect_error: Exception | None = None,
         load_user_box_error: Exception | None = None,
         list_devices_error: Exception | None = None,
+        scrcpy_error: Exception | None = None,
+        diagnose_error: Exception | None = None,
+        inspect_state_error: Exception | None = None,
+        screenshot_error: Exception | None = None,
     ) -> None:
         self.config: dict[str, Any] = {}
         self.dokkandb: Any = dokkandb if dokkandb is not None else FakeDesktopDokkanDB()
@@ -187,6 +207,10 @@ class FakeDesktopEngine:
         self.connect_error = connect_error
         self.load_user_box_error = load_user_box_error
         self.list_devices_error = list_devices_error
+        self.scrcpy_error = scrcpy_error
+        self.diagnose_error = diagnose_error
+        self.inspect_state_error = inspect_state_error
+        self.screenshot_error = screenshot_error
         self.start_eza_calls: list[dict[str, Any]] = []
         self.start_stage_calls: list[dict[str, Any]] = []
         self.start_scan_calls: list[dict[str, Any]] = []
@@ -397,6 +421,8 @@ class FakeDesktopEngine:
         return True
 
     def start_scrcpy(self, video_profile: str = "60fps_8m") -> bool:
+        if self.scrcpy_error is not None:
+            raise self.scrcpy_error
         self.start_scrcpy_calls.append(video_profile)
         return True
 
@@ -404,6 +430,8 @@ class FakeDesktopEngine:
         return None
 
     def diagnose_environment(self) -> dict[str, Any]:
+        if self.diagnose_error is not None:
+            raise self.diagnose_error
         return {
             "python_version": "3.12.15",
             "adb": {
@@ -420,12 +448,16 @@ class FakeDesktopEngine:
         }
 
     def inspect_current_state(self) -> GameState:
+        if self.inspect_state_error is not None:
+            raise self.inspect_state_error
         return GameState.HOME_SCREEN
 
     def get_screenshot(self) -> np.ndarray:
         return np.zeros((10, 10, 3), dtype=np.uint8)
 
     def save_screenshot_to_file(self, output_path: str) -> str:
+        if self.screenshot_error is not None:
+            raise self.screenshot_error
         Path(output_path).write_bytes(b"\x89PNG\r\n\x1a\nfake")
         return output_path
 

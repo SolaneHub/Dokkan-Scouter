@@ -3,7 +3,6 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
-from typing import Any
 
 import pytest
 from tests.harness.fake_desktop_engine import FakeDesktopEngine
@@ -145,9 +144,9 @@ def test_desktop_api_adb_qr_scrcpy_and_screenshot(
 
 def test_desktop_api_window_controls_and_platform(
     desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
-    api, _ = desktop_api
+    api, engine = desktop_api
 
     # Safe no-ops when window is detached (None)
     assert api.window_minimize() == {"ok": True}
@@ -173,12 +172,13 @@ def test_desktop_api_window_controls_and_platform(
     assert api.window_close() == {"ok": True}
     assert calls == ["minimize", "toggle_fullscreen", "toggle_fullscreen", "destroy"]
 
-    monkeypatch.setattr("sys.platform", "darwin")
-    assert api.get_platform_info() == {"os": "darwin"}
-    monkeypatch.setattr("sys.platform", "win32")
-    assert api.get_platform_info() == {"os": "win32"}
-    monkeypatch.setattr("sys.platform", "linux")
-    assert api.get_platform_info() == {"os": "linux"}
+    for plat in ("darwin", "win32", "linux"):
+        plat_api = DesktopScouterApi(
+            engine,
+            studio_state_path=str(tmp_path / f"studio_state_{plat}.json"),
+            platform_provider=lambda p=plat: {"os": p},
+        )
+        assert plat_api.get_platform_info() == {"os": plat}
 
 
 def test_desktop_api_safety_config_and_diagnostics_bundle(
@@ -231,7 +231,6 @@ def test_desktop_api_safety_config_and_diagnostics_bundle(
 
 def test_desktop_api_adb_quick_actions_and_error_resilience(
     desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
-    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     api, engine = desktop_api
@@ -249,24 +248,13 @@ def test_desktop_api_adb_quick_actions_and_error_resilience(
     assert "Unknown ADB action" in bad_action["error"]
 
     # Disconnected device / failing ADB methods return clean {ok: False, error: ...}.
-    def _boom(*_args: Any, **_kwargs: Any) -> Any:
-        msg = "device not found"
-        raise RuntimeError(msg)
-
-    engine.connect_error = RuntimeError("device not found")
-    for target, attr in (
-        (engine.adb, "connect_usb"),
-        (engine.adb, "build_wireless_qr_payload"),
-        (engine.adb, "pair_wireless_qr"),
-        (engine.adb, "enable_wifi_from_usb"),
-        (engine.adb, "get_device_telemetry"),
-        (engine.adb, "restart_server"),
-        (engine, "start_scrcpy"),
-        (engine, "diagnose_environment"),
-        (engine, "inspect_current_state"),
-        (engine, "save_screenshot_to_file"),
-    ):
-        monkeypatch.setattr(target, attr, _boom)
+    boom = RuntimeError("device not found")
+    engine.connect_error = boom
+    engine.adb.adb_error = boom
+    engine.scrcpy_error = boom
+    engine.diagnose_error = boom
+    engine.inspect_state_error = boom
+    engine.screenshot_error = boom
 
     assert api.connect_device()["ok"] is False
     assert api.connect_device()["devices"] == []
@@ -290,7 +278,6 @@ def test_desktop_api_adb_quick_actions_and_error_resilience(
 
 def test_desktop_api_pair_wireless_validation_and_success(
     desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     api, engine = desktop_api
 
@@ -311,11 +298,7 @@ def test_desktop_api_pair_wireless_validation_and_success(
     assert api.pair_wireless("192.168.1.50:37000", "abcdef")["ok"] is False
 
     # Exception from adb.pair_wireless
-    def _boom(*_args: Any, **_kwargs: Any) -> Any:
-        msg = "pairing refused"
-        raise RuntimeError(msg)
-
-    monkeypatch.setattr(engine.adb, "pair_wireless", _boom)
+    engine.adb.adb_error = RuntimeError("pairing refused")
     failed = api.pair_wireless("192.168.1.50:37000", "123456")
     assert failed == {"ok": False, "error": "pairing refused"}
 
