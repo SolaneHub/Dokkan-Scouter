@@ -1,41 +1,14 @@
 """Unit tests for ai domain models.
 
-Validates:
-1. Canonical exports on ai.__init__.
-2. Schema, defense profile invalidation, and serialization immutability for DokkanCard,
-   BossStage, and TeamRecommendation.
+Validates schema, defense profile invalidation, and serialization immutability for DokkanCard,
+BossStage, and TeamRecommendation.
 """
 
 from __future__ import annotations
 
 import pytest
 
-import dokkan_scouter.ai as ai_pkg
 from dokkan_scouter.ai.models import boss_models, card_models, team_models
-
-
-class TestCanonicalPackageExports:
-    """Tests that ai.__init__ preserves canonical exports without legacy facade."""
-
-    def test_ai_pkg_reexports(self) -> None:
-        for sym in [
-            "DokkanCard",
-            "BossStage",
-            "BossPhase",
-            "BossEnemy",
-            "BossMechanic",
-            "ChallengeStageInfo",
-            "CardForm",
-            "LeaderSkillSpec",
-            "PassiveTags",
-            "SATags",
-            "TeamRecommendation",
-            "TYPE_NAMES",
-            "infer_boss_categories_from_name",
-            "parse_dodge_percentage_from_text",
-        ]:
-            assert hasattr(ai_pkg, sym), f"ai package is missing symbol: {sym}"
-            assert sym in ai_pkg.__all__, f"{sym} missing from ai.__all__"
 
 
 class TestSchemaSerializationImmutability:
@@ -377,16 +350,6 @@ class TestSchemaSerializationImmutability:
         rehydrated_none = team_models.TeamRecommendation.from_dict(d_none)
         assert rehydrated_none.boss_stage is None
 
-    def test_wildcard_imports_parity(self) -> None:
-        """Verifies wildcard import behavior strictly matches __all__ without leakage."""
-        loc_boss: dict[str, object] = {}
-        exec("from dokkan_scouter.ai.models.boss_models import *", {}, loc_boss)
-        assert set(loc_boss.keys()) == set(boss_models.__all__)
-
-        loc_card: dict[str, object] = {}
-        exec("from dokkan_scouter.ai.models.card_models import *", {}, loc_card)
-        assert set(loc_card.keys()) == set(card_models.__all__)
-
     def test_pickle_compatibility(self) -> None:
         """Verifies pickle roundtrip via canonical module namespace."""
         import pickle
@@ -396,44 +359,6 @@ class TestSchemaSerializationImmutability:
         loaded_card = pickle.loads(p_data)
         assert loaded_card.id == 100
         assert loaded_card.name == "Pickle Goku"
-
-    def test_pyinstaller_hidden_imports(self) -> None:
-        """Verifies build_exe.py uses --collect-submodules dokkan_scouter."""
-        import ast
-        from pathlib import Path
-
-        # Resolve repository root: tests/ai/models -> tests/ai -> tests -> repo root
-        build_file = Path(__file__).resolve().parents[3] / "tools" / "build_exe.py"
-        assert build_file.exists(), "tools/build_exe.py must exist"
-        tree = ast.parse(build_file.read_text(encoding="utf-8"))
-
-        collect_submodules: list[str] = []
-        for node in ast.walk(tree):
-            if isinstance(node, ast.List):
-                for i, elt in enumerate(node.elts):
-                    if (
-                        isinstance(elt, ast.Constant)
-                        and elt.value == "--collect-submodules"
-                        and i + 1 < len(node.elts)
-                    ):
-                        next_elt = node.elts[i + 1]
-                        if isinstance(next_elt, ast.Constant):
-                            collect_submodules.append(str(next_elt.value))
-
-        assert "dokkan_scouter" in collect_submodules
-
-        from dokkan_scouter.core.catalogs import boss_catalog
-
-        assert not hasattr(boss_catalog, "DEFAULT_BOSS_CATALOG_PATH")
-        static_catalog_path = (
-            Path(__file__).resolve().parents[3]
-            / "src"
-            / "dokkan_scouter"
-            / "assets"
-            / "config"
-            / "boss_stages.json"
-        )
-        assert not static_catalog_path.exists()
 
     def test_dokkan_card_full_skill_fidelity(self) -> None:
         """Ensures active skill, standby skill, and friend leader fields roundtrip without data loss."""

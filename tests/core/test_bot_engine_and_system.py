@@ -26,7 +26,46 @@ from dokkan_scouter.core.system_tools import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
+
+
+@pytest.fixture
+def set_scouter_home(monkeypatch: pytest.MonkeyPatch) -> Callable[[Path | str | None], None]:
+    def _set(home: Path | str | None) -> None:
+        if home is None:
+            monkeypatch.delenv("DOKKAN_SCOUTER_HOME", raising=False)
+        else:
+            monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(home))
+
+    return _set
+
+
+@pytest.fixture
+def scouter_home(set_scouter_home: Callable[[Path | str | None], None], tmp_path: Path) -> Path:
+    set_scouter_home(tmp_path)
+    return tmp_path
+
+
+@pytest.fixture
+def make_bot_engine(tmp_path: Path) -> Callable[..., BotEngine]:
+    def _make(
+        content: str = "bot:\n  loop_delay: 0.5\n",
+        filename: str = "settings.yaml",
+        *,
+        with_fakes: bool = False,
+    ) -> BotEngine:
+        cfg_path = tmp_path / filename
+        cfg_path.write_text(content, encoding="utf-8")
+        engine = BotEngine(config_path=str(cfg_path))
+        if with_fakes:
+            fake_adb = FakeADBClient(screen_size=(10, 10))
+            fake_adb.set_current_frame(np.zeros((10, 10, 3), dtype=np.uint8))
+            engine.adb = cast("Any", fake_adb)
+            engine.vision = cast("Any", FakeVision())
+        return engine
+
+    return _make
 
 
 class TestSystemTools:
@@ -59,17 +98,11 @@ class TestSystemTools:
         assert "install_help" in diag
 
 
-@pytest.fixture
-def scouter_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
-    return tmp_path
-
-
 class TestAppPaths:
     """Verifies AppPaths single source of truth, fallbacks, and env overrides."""
 
-    def test_default_paths(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv("DOKKAN_SCOUTER_HOME", raising=False)
+    def test_default_paths(self, set_scouter_home: Callable[[Path | str | None], None]) -> None:
+        set_scouter_home(None)
         expected_base = os.path.join(os.path.expanduser("~"), ".dokkan-scouter")
 
         assert AppPaths.get_base_dir() == expected_base
@@ -79,10 +112,10 @@ class TestAppPaths:
         assert AppPaths.get_thumbnails_cache_dir() == os.path.join(expected_base, "cache", "thumbs")
 
     def test_custom_dokkan_scouter_home_override(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self, set_scouter_home: Callable[[Path | str | None], None], tmp_path: Path
     ) -> None:
         custom_home = tmp_path / "custom_farmer"
-        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(custom_home))
+        set_scouter_home(custom_home)
 
         expected_base = os.path.abspath(str(custom_home))
         assert AppPaths.get_base_dir() == expected_base
@@ -98,7 +131,10 @@ class TestAppPaths:
         assert os.path.isdir(expected_thumbs)
 
     def test_dokkan_scouter_home_normalization_variants(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self,
+        set_scouter_home: Callable[[Path | str | None], None],
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
     ) -> None:
         default_base = os.path.join(os.path.expanduser("~"), ".dokkan-scouter")
         target_dir = str(tmp_path / "quoted_dir")
@@ -123,19 +159,19 @@ class TestAppPaths:
             (nested_var, os.path.abspath(str(tmp_path / "sub_farmer"))),
         ]
         for env_val, expected in cases:
-            monkeypatch.setenv("DOKKAN_SCOUTER_HOME", env_val)
+            set_scouter_home(env_val)
             assert AppPaths.get_base_dir() == expected
 
-        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(non_ascii_dir))
+        set_scouter_home(non_ascii_dir)
         assert os.path.isdir(AppPaths.get_cache_dir())
         assert os.path.isdir(AppPaths.get_thumbnails_cache_dir())
         assert AppPaths.get_user_box_path() == str(non_ascii_dir / "user_box.json")
 
     def test_automatic_directory_creation(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self, set_scouter_home: Callable[[Path | str | None], None], tmp_path: Path
     ) -> None:
         nested_home = tmp_path / "deep" / "nested" / "farmer_home"
-        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(nested_home))
+        set_scouter_home(nested_home)
 
         assert not nested_home.exists()
         cache_dir = AppPaths.get_cache_dir()
@@ -144,11 +180,11 @@ class TestAppPaths:
         assert os.path.isdir(thumbs_dir)
 
     def test_oserror_directory_creation_resilience(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self, set_scouter_home: Callable[[Path | str | None], None], tmp_path: Path
     ) -> None:
         readonly_dir = tmp_path / "readonly_home"
         readonly_dir.mkdir()
-        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(readonly_dir))
+        set_scouter_home(readonly_dir)
         os.chmod(readonly_dir, stat.S_IRUSR | stat.S_IXUSR)
         try:
             cache_dir = AppPaths.get_cache_dir()
@@ -187,13 +223,10 @@ class TestAppPaths:
         ids = get_user_box_card_ids()
         assert 9999999 in ids
 
-    def test_bot_engine_save_screenshot_delegates_to_vision(self, tmp_path: Path) -> None:
-        cfg_path = tmp_path / "settings.yaml"
-        cfg_path.write_text("bot:\n  loop_delay: 0.5\n", encoding="utf-8")
-        engine = BotEngine(config_path=str(cfg_path))
-        fake_adb = FakeADBClient(screen_size=(10, 10))
-        fake_adb.set_current_frame(np.zeros((10, 10, 3), dtype=np.uint8))
-        engine.adb = cast("Any", fake_adb)
+    def test_bot_engine_save_screenshot_delegates_to_vision(
+        self, make_bot_engine: Callable[..., BotEngine], tmp_path: Path
+    ) -> None:
+        engine = make_bot_engine(with_fakes=True)
 
         out_path = tmp_path / "shot.png"
         result = engine.save_screenshot_to_file(str(out_path))
@@ -221,12 +254,11 @@ class TestAppPaths:
         }
         assert list(tmp_path.glob("*.tmp")) == []
 
-    def test_bot_engine_load_config_deep_merges_defaults(self, tmp_path: Path) -> None:
+    def test_bot_engine_load_config_deep_merges_defaults(
+        self, make_bot_engine: Callable[..., BotEngine], tmp_path: Path
+    ) -> None:
         # Deep-merges user overrides with defaults
-        cfg_path = tmp_path / "settings.yaml"
-        cfg_path.write_text("bot:\n  loop_delay: 1.25\n", encoding="utf-8")
-
-        engine = BotEngine(config_path=str(cfg_path))
+        engine = make_bot_engine("bot:\n  loop_delay: 1.25\n")
         loaded = engine.config
 
         assert loaded["bot"]["loop_delay"] == 1.25
@@ -235,20 +267,15 @@ class TestAppPaths:
         assert "farming" in loaded
 
         # Non-mapping root backs up to .bak and resets cleanly to defaults
-        invalid_path = tmp_path / "invalid_settings.yaml"
-        invalid_path.write_text("- not_a_mapping\n", encoding="utf-8")
-        invalid_engine = BotEngine(config_path=str(invalid_path))
+        invalid_engine = make_bot_engine("- not_a_mapping\n", filename="invalid_settings.yaml")
         assert invalid_engine.config["bot"]["loop_delay"] == 0.4
         assert (tmp_path / "invalid_settings.yaml.bak").exists()
 
     def test_bot_engine_load_config_corrupted_yaml_falls_back_to_defaults(
-        self, tmp_path: Path, caplog: Any
+        self, make_bot_engine: Callable[..., BotEngine], caplog: Any
     ) -> None:
-        cfg_path = tmp_path / "settings.yaml"
-        cfg_path.write_text("bot: [unclosed\n", encoding="utf-8")
-
         with caplog.at_level("WARNING"):
-            engine = BotEngine(config_path=str(cfg_path))
+            engine = make_bot_engine("bot: [unclosed\n")
         loaded = engine.config
 
         assert "bot" in loaded

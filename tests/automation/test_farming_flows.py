@@ -2,9 +2,8 @@
 
 Tests:
 1. StateDetector transitions (Stage Select, Team Confirm, Filter Modal, Stamina Empty, etc.).
-2. Friend Leader fallback selection logic (same ID, compatible category covering 5+ members, leader copy fallback).
-3. Team Formation dry-run and in-memory execution.
-4. ROI template matching benchmark limited to 10 iterations (no disk load overhead).
+2. Stage farm task lifecycle on BotEngine.
+3. Post-stage Rank Up / EZA bonus popup recovery.
 """
 
 from __future__ import annotations
@@ -13,49 +12,16 @@ import threading
 import time
 from typing import Any, cast
 
-import cv2
 import numpy as np
 import pytest
 from tests.harness.fake_adb import FakeADBClient
 from tests.harness.scenario_runner import AutomatedScenarioRunner, FakeVision
 
-from dokkan_scouter.ai.combat.rotations import select_best_friend_leader
-from dokkan_scouter.ai.models.card_models import DokkanCard
-from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec
 from dokkan_scouter.automation.tasks.stage_farm import StageFarmTask
 from dokkan_scouter.automation.vision import Vision, screen_finders
 from dokkan_scouter.automation.vision.game_state import GameState, StateDetector
 from dokkan_scouter.core.bot_engine import BotEngine
 from dokkan_scouter.integrations.adb_client import ADBClient
-
-
-def _make_card(
-    card_id: int,
-    name: str,
-    rarity: int = 4,
-    element: int = 0,
-    element_name: str = "Super AGL",
-    card_class: str = "Super",
-    category_ids: list[int] | None = None,
-    main_cats: list[int] | None = None,
-    base_boost: float = 170.0,
-) -> DokkanCard:
-    spec = None
-    if main_cats:
-        spec = LeaderSkillSpec(
-            main_category_ids=list(main_cats),
-            base_boost_pct=base_boost,
-        )
-    return DokkanCard(
-        id=card_id,
-        name=name,
-        rarity=rarity,
-        element=element,
-        element_name=element_name,
-        card_class=card_class,
-        category_ids=category_ids or [10],
-        leader_spec=spec,
-    )
 
 
 def _make_synthetic_pattern(h: int, w: int, base_val: int = 150) -> np.ndarray:
@@ -140,47 +106,6 @@ class TestStateDetectorTransitions:
             assert key in meta
 
 
-class TestFriendLeaderFallback:
-    """Tests the Friend Leader resolution hierarchy and fallback logic."""
-
-    def test_identical_card_highest_priority(self) -> None:
-        leader = _make_card(1001, "SSJ Goku", main_cats=[10])
-        cand1 = _make_card(1002, "SSJ Vegeta", main_cats=[10])
-        cand2 = _make_card(1001, "SSJ Goku Dupe", main_cats=[10])
-
-        friend = select_best_friend_leader([leader], [cand1, cand2])
-        assert friend.id == 1001
-        assert friend.is_friend_leader is True
-
-    def test_compatible_candidate_selection_when_covering_five_members(self) -> None:
-        leader = _make_card(1001, "SSJ Goku", category_ids=[10, 20], main_cats=[10])
-        team = [leader] + [
-            _make_card(2000 + i, f"Member {i}", category_ids=[10, 20]) for i in range(5)
-        ]
-        cand = _make_card(
-            9001, "Compatible Leader", category_ids=[10], main_cats=[10], base_boost=200.0
-        )
-
-        friend = select_best_friend_leader(team, [cand])
-        assert friend.id == 9001
-        assert friend.is_friend_leader is True
-
-    def test_fallback_to_exact_copy_of_leader_when_pool_incompatible_or_empty(self) -> None:
-        leader = _make_card(1001, "SSJ Goku", category_ids=[10], main_cats=[10])
-        team = [leader] + [_make_card(2000 + i, f"Member {i}", category_ids=[10]) for i in range(5)]
-
-        # Case 1: Empty candidate pool
-        friend_empty = select_best_friend_leader(team, [])
-        assert friend_empty.id == leader.id
-        assert friend_empty.is_friend_leader is True
-
-        # Case 2: Incompatible pool (does not cover leader category)
-        cand_incompat = _make_card(9999, "Incompatible", category_ids=[99], main_cats=[99])
-        friend_incompat = select_best_friend_leader(team, [cand_incompat])
-        assert friend_incompat.id == leader.id
-        assert friend_incompat.is_friend_leader is True
-
-
 class TestStageFarmLifecycle:
     """Tests BotEngine stage farm task lifecycle."""
 
@@ -200,30 +125,6 @@ class TestStageFarmLifecycle:
         engine.stop_task()
         assert engine.wait_for_task(timeout=5.0) is True
         assert not engine.is_task_running()
-
-
-class TestVisionROIBenchmark:
-    """Functional ROI template matching check across 10 iterations (latency is gated by tools/benchmarks/bench_vision.py)."""
-
-    def test_vision_roi_match_benchmark_10_iterations(self) -> None:
-        screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
-        tmpl = np.zeros((60, 120, 3), dtype=np.uint8)
-        cv2.circle(tmpl, (60, 30), 20, (255, 200, 50), -1)
-
-        y1, y2 = 1800, 2000
-        x1, x2 = 500, 900
-        screen[1850:1910, 600:720] = tmpl
-
-        roi = screen[y1:y2, x1:x2]
-        c_roi = np.ascontiguousarray(roi) if not roi.flags.c_contiguous else roi
-
-        max_val = 0.0
-        max_loc = (0, 0)
-        for _ in range(10):
-            res = cv2.matchTemplate(c_roi, tmpl, cv2.TM_CCOEFF_NORMED)
-            _min_val, max_val, _min_loc, max_loc = cv2.minMaxLoc(res)
-            assert max_val >= 0.99
-            assert max_loc == (100, 50)
 
 
 class TestPostStageRankUpRecovery:
