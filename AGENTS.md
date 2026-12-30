@@ -6,7 +6,8 @@ Imperative directives for LLMs and developers modifying this codebase. Zero ambi
 
 Always verify changes using [`uv`](https://github.com/astral-sh/uv). Never push unverified code.
 
-- **5-Tier Verification Matrix (`tools/run_matrix.py`)**:
+- **6-Tier Verification Matrix (`tools/run_matrix.py`)**:
+  - `uv run python tools/run_matrix.py --tier smoke` *(SLA < 5.0s local / < 20.0s CI: ruff lint on `src`/`tests`, `Web JS Syntax` (`node --check`), `@pytest.mark.fast` tests)*
   - `uv run python tools/run_matrix.py --tier fast` *(SLA < 20.0s: ruff lint/format, pyright scoped to `src/dokkan_scouter`, AST/version/persistence gates, `Web JS Syntax` (`node --check`), `JS UI Harness` (`node --test`), fast logical tests)*
   - `uv run python tools/run_matrix.py --tier web` *(SLA < 15.0s: `Web JS Syntax` (`node --check`), `JS UI Harness` (`node --test`), `Contract Parity Harness` (`node --test`), version parity + web server + web export tests)*
   - `uv run python tools/run_matrix.py --tier pr` *(SLA < 25.0s: fast with full workspace pyright + `Contract Parity Harness` + `tools/benchmarks/bench_*.py` + `tools/build_exe.py --help`)*
@@ -24,7 +25,7 @@ Always verify changes using [`uv`](https://github.com/astral-sh/uv). Never push 
    - Tier 1 (`ai/`): `models/` (`skill_models`, …), `parsers/` (`skill_parser_state`, `event_restrictions_parser`, …), `catalogs/` (`support_catalog`, `tactical_dictionary`), `combat/` (`leader_coverage`, …), `solver/` (`leader_selection`, `gimmick_rules`, `scoring_profiles`, …) — 100% pure & I/O-free, internally acyclic (`models/` → `parsers/` → `catalogs/` → `combat/` → `solver/`), zero global client singletons (`stats_engine.py` uses bounded LRU + explicit client injection), zero lazy imports in `combat/` and `solver/`.
    - Tier 2 (`automation/`): `vision/`, `scanner/`, `tasks/`, `stamina_meat` — may only import acyclic leaf `core/` primitive (`core.system_tools`), never `core.bot_engine`/`catalogs`/`storage`/`updater`.
    - Tier 3 (`core/`): `bot_engine`, `catalogs/` (`boss_catalog`, `category_catalog`, `syncer`), `storage/` (`box_store`, `ownership_store`), `system_tools`, `updater` (`system_tools` is an acyclic leaf primitive with zero upward/sibling `core/` imports).
-   - Tier 4 (`ui/`): `desktop_app`, `desktop_api`, `desktop_queue`, `desktop_serializers`, `desktop_tactical`, `web_server`
+   - Tier 4 (`ui/`): `desktop_app`, `desktop_api`, `desktop_device`, `desktop_queue`, `desktop_serializers`, `desktop_tactical`, `web_server`
 3. **Resource-Critical Loop Protection**:
    - *Frame Caching*: Wrap every screen tick in `Vision.frame_context(screen)` so grayscale conversions and scaled pyramids are cached; short-circuit `StateDetector` on critical interrupts and `_DEFAULT_ORDER`.
    - *Zero Global Singletons in `ai/`*: Never define `register_shared_*`/`get_shared_*` in `ai/`; inject clients explicitly (e.g., `DokkanDBStatsProtocol` in `stats_engine.py` with bounded LRU cache) and keep `ai/combat/` and `ai/solver/` free of lazy imports.

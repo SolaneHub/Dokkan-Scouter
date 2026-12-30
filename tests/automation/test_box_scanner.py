@@ -13,10 +13,11 @@ import json
 import os
 import tempfile
 from typing import TYPE_CHECKING, Any, cast
-from unittest.mock import patch
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    import pytest
 
 import numpy as np
 from tests.harness.fake_adb import FakeADBClient
@@ -261,6 +262,10 @@ class TestCardDeduplicationAndAntiCollision:
         assert scanner.is_running is False
         assert box_file.exists()
         assert len(adb.tap_history) >= 20
+        saved_payload = json.loads(box_file.read_text(encoding="utf-8"))
+        saved_cards = saved_payload.get("cards", [])
+        assert len(saved_cards) == 20
+        assert len({int(c["id"]) for c in saved_cards}) == 20
 
 
 class TestDokkanSyncerInMemory:
@@ -349,7 +354,9 @@ class TestDokkanSyncerInMemory:
         assert downloaded == 1
         assert len(fake_client.thumb_calls) == 1
 
-    def test_syncer_429_retry_and_backoff(self, tmp_path: Path) -> None:
+    def test_syncer_429_retry_and_backoff(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Validates that HTTP 429 rate-limiting triggers exponential backoff and retries."""
         from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
@@ -368,19 +375,15 @@ class TestDokkanSyncerInMemory:
             ],
         )
 
-        with (
-            patch(
-                "dokkan_scouter.integrations.dokkandb.client.requests.get",
-                side_effect=transport.get,
-            ),
-            VirtualClock(),
-        ):
+        with transport.patch_requests(monkeypatch), VirtualClock():
             card = syncer.fetch_card_detail_sync(5001, force=True)
             assert card is not None
             assert card["id"] == 5001
             assert len(transport.requests) == 3
 
-    def test_syncer_429_exhausted_falls_back_to_cache(self, tmp_path: Path) -> None:
+    def test_syncer_429_exhausted_falls_back_to_cache(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Validates that if retries are exhausted on 429, it gracefully falls back to existing cache."""
         from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
@@ -395,20 +398,14 @@ class TestDokkanSyncerInMemory:
             default=FakeHTTPResponse(status_code=429, headers={"Retry-After": "0"})
         )
 
-        with (
-            patch(
-                "dokkan_scouter.integrations.dokkandb.client.requests.get",
-                side_effect=transport.get,
-            ),
-            VirtualClock(),
-        ):
+        with transport.patch_requests(monkeypatch), VirtualClock():
             card = syncer.fetch_card_detail_sync(5002, force=True)
             assert card is not None
             assert card["id"] == 5002
             assert card["name"] == "Cached Vegeta"
 
     def test_dokkandb_corrupted_json_cache_logs_warning_and_falls_back(
-        self, tmp_path: Path, caplog: Any
+        self, tmp_path: Path, caplog: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Validates corrupted JSON caches log diagnostics and fall back cleanly."""
         import requests
@@ -420,17 +417,9 @@ class TestDokkanSyncerInMemory:
         events_cache = tmp_path / "dokkandb_events_glb.json"
         events_cache.write_text("{corrupted", encoding="utf-8")
 
-        def _offline_get(*_args: Any, **_kwargs: Any) -> Any:
-            raise requests.exceptions.ConnectionError("offline")
-
+        transport = FakeHTTPTransport(default=requests.exceptions.ConnectionError("offline"))
         client = DokkanDBClient(cache_dir=str(tmp_path))
-        with (
-            patch(
-                "dokkan_scouter.integrations.dokkandb.client.requests.get",
-                side_effect=_offline_get,
-            ),
-            caplog.at_level("WARNING"),
-        ):
+        with transport.patch_requests(monkeypatch), caplog.at_level("WARNING"):
             catalog = client.get_cards_catalog(region="glb", force_refresh=True)
             events = client.get_events(region="glb")
 
@@ -702,7 +691,7 @@ class TestBoxScannerSafetyPolicies:
     def test_watchdog_timeout_stops_with_last_error(self, tmp_path: Path) -> None:
         clock = VirtualClock()
         adb = FakeADBClient(screen_size=(1080, 2400))
-        frame = create_synthetic_card_detail_frame(
+        frame_0 = create_synthetic_card_detail_frame(
             subname="Subname 0",
             name="Card 0",
             card_class="SUPER",
@@ -717,20 +706,43 @@ class TestBoxScannerSafetyPolicies:
             detail_page=3,
             art_seed=1,
         )
-        adb.set_current_frame(frame)
+        frame_1 = create_synthetic_card_detail_frame(
+            subname="Subname 1",
+            name="Card 1",
+            card_class="SUPER",
+            card_element="AGL",
+            is_rainbow=False,
+            curr_level=120,
+            max_level=120,
+            curr_sa=10,
+            max_sa=10,
+            has_right_arrow=True,
+            has_back_button=True,
+            detail_page=3,
+            art_seed=2,
+        )
+        adb.set_current_frame(frame_0)
+        adb.queue_frames([frame_1])
+
+        catalog = [
+            {"id": 1000, "name": "Card 0", "subname": "Subname 0", "rarity": 4},
+            {"id": 1001, "name": "Card 1", "subname": "Subname 1", "rarity": 4},
+        ]
 
         class _InMemorySyncer:
             def sync_catalog(self, include_ssr: bool = False) -> list[dict[str, Any]]:
                 _ = include_ssr
-                return [{"id": 1000, "name": "Card 0", "subname": "Subname 0", "rarity": 4}]
+                return list(catalog)
 
         dokkandb = FakeDokkanDBClient(cache_dir=str(tmp_path))
-        dokkandb.catalog = [{"id": 1000, "name": "Card 0", "subname": "Subname 0", "rarity": 4}]
+        dokkandb.catalog = list(catalog)
 
-        def _details_ocr(crop: np.ndarray) -> tuple[list[Any], float]:
+        def _slow_details_ocr(crop: np.ndarray) -> tuple[list[Any], float]:
             h_c, w_c = crop.shape[:2]
             if h_c == 480 and w_c == 1080:
                 return [([[10, 10], [100, 10], [100, 40], [10, 40]], "GROWTH", 0.99)], 0.99
+            if w_c > 1000 and h_c < 300:
+                clock.advance(25.0)
             return [], 0.0
 
         scanner = BoxScannerTask(
@@ -743,28 +755,11 @@ class TestBoxScannerSafetyPolicies:
             output_file=str(tmp_path / "user_box.json"),
             log_file=str(tmp_path / "box_scan.log"),
             fresh_scan=True,
-            ocr_engine=_details_ocr,
+            ocr_engine=_slow_details_ocr,
         )
         scanner.watchdog_timeout_s = 10
 
-        def _slow_scan(*_args: Any, **_kwargs: Any) -> tuple[None, float, bool, bool, int]:
-            clock.advance(25.0)
-            return None, 0.0, False, False, 0
-
-        def _stay_on_screen(_task: Any, scr: np.ndarray, **_kwargs: Any) -> tuple[np.ndarray, bool]:
-            return scr, True
-
-        with (
-            clock,
-            patch(
-                "dokkan_scouter.automation.tasks.box_scanner.scan_detail_screen",
-                side_effect=_slow_scan,
-            ),
-            patch(
-                "dokkan_scouter.automation.tasks.box_scanner.advance_to_next_card",
-                side_effect=_stay_on_screen,
-            ),
-        ):
+        with clock:
             scanner.run()
 
         assert scanner.is_running is False

@@ -10,7 +10,11 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from tests.harness.fake_desktop_engine import FakeDesktopEngine
+from tests.harness.fake_desktop_engine import (
+    ConfigurableDokkanDB,
+    FakeDesktopEngine,
+    make_test_card,
+)
 from tests.harness.live_web_server import live_web_server
 
 from dokkan_scouter.ui.web_server import create_web_server, parse_numeric_id, warm_cache_cli
@@ -127,19 +131,18 @@ def test_web_server_solve_box_mode_empty_owned_uses_local_user_box(
     box_file.write_text("[]", encoding="utf-8")
     monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
 
-    from tests.harness.fake_desktop_engine import make_test_card
-
-    engine = FakeDesktopEngine()
     local_box_cards = [make_test_card(cid, f"Box Card {cid}") for cid in range(200, 206)]
+
+    class _LocalBoxEngine(FakeDesktopEngine):
+        def load_user_box(self, box_path: str | None = None) -> list[Any]:
+            _ = box_path
+            return list(local_box_cards)
+
+    engine = _LocalBoxEngine()
     engine.pool = [
         *[make_test_card(cid, f"Catalog Card {cid}") for cid in range(100, 107)],
         *local_box_cards,
     ]
-
-    def _load_box(_box_path: Path | None = None) -> list[Any]:
-        return list(local_box_cards)
-
-    monkeypatch.setattr(engine, "load_user_box", _load_box)
 
     (tmp_path / "index.html").write_text("<h1>Dokkan</h1>", encoding="utf-8")
     with live_web_server(web_dir=tmp_path, engine=engine) as server:
@@ -200,11 +203,7 @@ def test_web_server_solve_box_mode_empty_owned_falls_back_when_no_local_box(
 def test_web_server_solve_box_mode_uses_owned_ids_without_user_box(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    missing_box = str(tmp_path / "nonexistent_user_box.json")
-    monkeypatch.setattr(
-        "dokkan_scouter.core.system_tools.AppPaths.get_user_box_path",
-        staticmethod(lambda: missing_box),
-    )
+    monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
     (tmp_path / "index.html").write_text("<h1>Dokkan</h1>", encoding="utf-8")
     with live_web_server(web_dir=tmp_path) as server:
         status, body = server.post_json(
@@ -275,15 +274,17 @@ def test_web_server_prewarm_and_warm_cache_cli(tmp_path: Path) -> None:
 @pytest.mark.fast
 def test_web_server_solve_category_mission_avoids_uncached_http_burst(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import time
-
-    from tests.harness.fake_desktop_engine import make_test_card
-
-    engine = FakeDesktopEngine()
-    engine.dokkandb.cache_dir = str(tmp_path / "empty_dokkandb_cache")
-    engine.dokkandb.catalog = [
+    dokkandb = ConfigurableDokkanDB(
+        challenge_missions=[
+            {
+                "id": 9901,
+                "name": 'Clear Stage 1 with 6 "Pure Saiyans" Category characters',
+            }
+        ]
+    )
+    dokkandb.cache_dir = str(tmp_path / "empty_dokkandb_cache")
+    dokkandb.catalog = [
         {
             "id": 5000 + idx,
             "name": f"Uncached Pure Saiyan {idx}",
@@ -297,39 +298,8 @@ def test_web_server_solve_category_mission_avoids_uncached_http_burst(
         }
         for idx in range(50)
     ]
+    engine = FakeDesktopEngine(dokkandb=dokkandb)
     engine.pool = [make_test_card(100 + idx, f"Warm Card {idx}") for idx in range(7)]
-
-    def _fake_missions(
-        event_name: str | int,
-        region: str = "glb",
-        force_refresh: bool = False,
-        stage_num: int | None = None,
-        event_id: int | None = None,
-    ) -> list[dict[str, Any]]:
-        _ = (event_name, region, force_refresh, stage_num, event_id)
-        return [
-            {
-                "id": 9901,
-                "name": 'Clear Stage 1 with 6 "Pure Saiyans" Category characters',
-            }
-        ]
-
-    get_card_calls: list[int] = []
-    orig_get_card = engine.dokkandb.get_card
-
-    def _spy_get_card(
-        card_id: int,
-        region: str = "glb",
-        force_refresh: bool = False,
-        cache_only: bool = False,
-    ) -> dict[str, Any] | None:
-        get_card_calls.append(card_id)
-        return orig_get_card(
-            card_id, region=region, force_refresh=force_refresh, cache_only=cache_only
-        )
-
-    monkeypatch.setattr(engine.dokkandb, "get_challenge_missions", _fake_missions)
-    monkeypatch.setattr(engine.dokkandb, "get_card", _spy_get_card)
 
     (tmp_path / "index.html").write_text("<h1>Dokkan</h1>", encoding="utf-8")
     with live_web_server(web_dir=tmp_path, engine=engine) as server:
@@ -351,7 +321,7 @@ def test_web_server_solve_category_mission_avoids_uncached_http_burst(
         assert status == 200
         assert body["ok"] is True
         assert body["solver_engine"] == "python"
-        assert len(get_card_calls) == 0
+        assert not any(call.startswith("get_card_") for call in dokkandb.calls_log)
         assert elapsed < 2.0
 
 

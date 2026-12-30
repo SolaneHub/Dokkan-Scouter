@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import os
-import subprocess
-from typing import TYPE_CHECKING, Any, Self
+import sys
+from typing import TYPE_CHECKING
 
 import pytest
 from tools.run_matrix import (
@@ -19,69 +19,17 @@ from tools.run_matrix import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
     from pathlib import Path
-
-
-class FakeMatrixEnv:
-    """Reusable harness simulating run_matrix subprocesses, steps, clock, and CI env."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self._monkeypatch = monkeypatch
-        self.recorded_cmds: list[str] = []
-        self.outcomes: dict[str, tuple[int, str, str]] = {}
-        self._monkeypatch.setattr("tools.run_matrix.subprocess.run", self._run)
-
-    def _run(self, cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
-        token = cmd[-1]
-        self.recorded_cmds.append(token)
-        rc, out, err = self.outcomes.get(token, (0, "", ""))
-        return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr=err)
-
-    def set_steps(self, steps: list[MatrixStep]) -> Self:
-        def _get(_tier: str) -> list[MatrixStep]:
-            return steps
-
-        self._monkeypatch.setattr("tools.run_matrix.get_steps_for_tier", _get)
-        return self
-
-    def set_outcomes(self, outcomes: dict[str, tuple[int, str, str]]) -> Self:
-        self.outcomes = dict(outcomes)
-        return self
-
-    def set_clock_ticks(self, ticks: Sequence[float]) -> Self:
-        tick_iter = iter(ticks)
-        self._monkeypatch.setattr("tools.run_matrix.time.monotonic", lambda: next(tick_iter))
-        return self
-
-    def set_ci(self, *, enabled: bool) -> Self:
-        if enabled:
-            self._monkeypatch.setenv("CI", "true")
-        else:
-            self._monkeypatch.delenv("CI", raising=False)
-        return self
-
-    def set_path(self, path: Path) -> Self:
-        self._monkeypatch.setenv("PATH", str(path))
-        return self
-
-    def run(self, tier: str, *, strict_sla: bool = False) -> int:
-        return run_tier(tier, strict_sla=strict_sla)
-
-
-@pytest.fixture
-def matrix_env(monkeypatch: pytest.MonkeyPatch) -> FakeMatrixEnv:
-    return FakeMatrixEnv(monkeypatch)
 
 
 @pytest.mark.fast
 def test_parse_args_valid_tiers() -> None:
-    for tier in ("fast", "web", "pr", "release", "soak"):
+    for tier in ("smoke", "fast", "web", "pr", "release", "soak"):
         ns = parse_args(["--tier", tier])
         assert ns.tier == tier
         assert ns.strict_sla is False
 
-    ns_strict = parse_args(["--tier", "fast", "--strict-sla"])
+    ns_strict = parse_args(["--tier", "smoke", "--strict-sla"])
     assert ns_strict.strict_sla is True
 
 
@@ -93,19 +41,25 @@ def test_parse_args_invalid_tier_exits() -> None:
 
 @pytest.mark.fast
 def test_tier_step_hierarchy_invariants() -> None:
+    smoke_steps = get_steps_for_tier("smoke")
     fast_steps = get_steps_for_tier("fast")
     web_steps = get_steps_for_tier("web")
     pr_steps = get_steps_for_tier("pr")
     release_steps = get_steps_for_tier("release")
     soak_steps = get_steps_for_tier("soak")
 
-    for steps in (fast_steps, web_steps, pr_steps, release_steps, soak_steps):
+    for steps in (smoke_steps, fast_steps, web_steps, pr_steps, release_steps, soak_steps):
         assert steps
         names = [step.name for step in steps]
         assert len(names) == len(set(names)), f"Duplicate step names: {names}"
         for step in steps:
             assert "npx" not in step.command
             assert "prettier" not in step.command
+
+    smoke_names = [step.name for step in smoke_steps]
+    assert smoke_names == ["Ruff Linting", "Web JS Syntax", "Fast Marker Tests"]
+    assert smoke_steps[0].command[-2:] == ["src", "tests"]
+    assert smoke_steps[2].command[-3:] == ["-m", "fast", "-q"]
 
     fast_names = {step.name for step in fast_steps}
     web_names = {step.name for step in web_steps}
@@ -115,14 +69,27 @@ def test_tier_step_hierarchy_invariants() -> None:
     # Monotonic superset hierarchy: fast < pr < release
     assert fast_names < pr_names < release_names
 
-    # Web tier includes JS checks, contract parity harness, and web verification tests
-    assert {"Web JS Syntax", "JS UI Harness", "Contract Parity Harness"} <= web_names
+    # Web tier includes JS checks, contract parity harness, live E2E harness, and web tests
+    assert {
+        "Web JS Syntax",
+        "JS UI Harness",
+        "Contract Parity Harness",
+        "Web Live E2E Harness",
+    } <= web_names
     web_commands = [" ".join(step.command) for step in web_steps]
     assert any("test_web_server.py" in cmd for cmd in web_commands)
     assert any("test_contract_parity.mjs" in cmd for cmd in web_commands)
+    assert any("test_web_live_e2e.mjs" in cmd for cmd in web_commands)
     assert "Contract Parity Harness" in web_names
     assert "Contract Parity Harness" in pr_names
     assert "Contract Parity Harness" in release_names
+    assert "Web Live E2E Harness" in web_names
+    assert "Web Live E2E Harness" in pr_names
+    assert "Web Live E2E Harness" in release_names
+    live_e2e_step = next(step for step in web_steps if step.name == "Web Live E2E Harness")
+    assert live_e2e_step.requires_node is True
+    assert live_e2e_step.env_overrides is not None
+    assert live_e2e_step.env_overrides["PYTHON_BIN"] == sys.executable
 
     # Web JS Syntax validates both web/js and desktop UI assets/ui/js
     js_syntax_step = next(step for step in web_steps if step.name == "Web JS Syntax")
@@ -158,8 +125,8 @@ def test_pyright_scope_fast_vs_pr() -> None:
 
 
 @pytest.mark.fast
-def test_tier_sla_invariants(matrix_env: FakeMatrixEnv) -> None:
-    for tier in ("fast", "web", "pr", "release"):
+def test_tier_sla_invariants(monkeypatch: pytest.MonkeyPatch) -> None:
+    for tier in ("smoke", "fast", "web", "pr", "release"):
         local_sla = TIER_SLAS[tier]
         ci_sla = CI_TIER_SLAS[tier]
         assert local_sla is not None
@@ -167,22 +134,28 @@ def test_tier_sla_invariants(matrix_env: FakeMatrixEnv) -> None:
         assert ci_sla is not None
         assert ci_sla >= local_sla
 
+    smoke_sla = TIER_SLAS["smoke"]
     web_sla = TIER_SLAS["web"]
     fast_sla = TIER_SLAS["fast"]
     pr_sla = TIER_SLAS["pr"]
     release_sla = TIER_SLAS["release"]
+    assert smoke_sla is not None
+    assert smoke_sla == 5.0
+    assert CI_TIER_SLAS["smoke"] == 20.0
     assert web_sla is not None
     assert fast_sla is not None
     assert pr_sla is not None
     assert release_sla is not None
-    assert web_sla <= fast_sla <= pr_sla <= release_sla
+    assert smoke_sla <= web_sla <= fast_sla <= pr_sla <= release_sla
     assert TIER_SLAS["soak"] is None
     assert CI_TIER_SLAS["soak"] is None
 
-    matrix_env.set_ci(enabled=False)
+    monkeypatch.delenv("CI", raising=False)
+    assert get_sla_for_tier("smoke") == 5.0
     assert get_sla_for_tier("release") == TIER_SLAS["release"]
 
-    matrix_env.set_ci(enabled=True)
+    monkeypatch.setenv("CI", "true")
+    assert get_sla_for_tier("smoke") == 20.0
     assert get_sla_for_tier("release") == CI_TIER_SLAS["release"]
     assert get_sla_for_tier("soak") is None
 
@@ -198,11 +171,8 @@ def test_resolve_tool_command_venv_and_fallbacks(
     fake_ruff = bin_dir / "ruff"
     fake_ruff.write_text("", encoding="utf-8")
 
-    def _use_tool_env(executable: Path, platform: str) -> None:
-        monkeypatch.setattr("tools.run_matrix.sys.executable", str(executable))
-        monkeypatch.setattr("tools.run_matrix.sys.platform", platform)
-
-    _use_tool_env(fake_python, "darwin")
+    monkeypatch.setattr("tools.run_matrix.sys.executable", str(fake_python))
+    monkeypatch.setattr("tools.run_matrix.sys.platform", "darwin")
     assert resolve_tool_command("python", "-m", "pytest") == [str(fake_python), "-m", "pytest"]
     assert resolve_tool_command("ruff", "check") == [str(fake_ruff), "check"]
 
@@ -213,7 +183,8 @@ def test_resolve_tool_command_venv_and_fallbacks(
     fake_pytest = scripts_dir / "pytest.exe"
     fake_pytest.write_text("", encoding="utf-8")
 
-    _use_tool_env(fake_win_python, "win32")
+    monkeypatch.setattr("tools.run_matrix.sys.executable", str(fake_win_python))
+    monkeypatch.setattr("tools.run_matrix.sys.platform", "win32")
     assert resolve_tool_command("pytest", "-m", "fast") == [str(fake_pytest), "-m", "fast"]
 
     path_bin = tmp_path / "path_bin"
@@ -227,9 +198,9 @@ def test_resolve_tool_command_venv_and_fallbacks(
     empty_path.mkdir()
 
     # Restore real host platform so shutil.which() honors PATHEXT for pyright.exe on Windows.
-    _use_tool_env(fake_python, "win32" if os.name == "nt" else "darwin")
+    monkeypatch.setattr("tools.run_matrix.sys.executable", str(fake_python))
+    monkeypatch.setattr("tools.run_matrix.sys.platform", "win32" if os.name == "nt" else "darwin")
     monkeypatch.setenv("PATH", str(path_bin))
-    # Compare with normcase because shutil.which() appends uppercase PATHEXT (".EXE") on Windows.
     resolved_pyright = resolve_tool_command("pyright")
     assert len(resolved_pyright) == 1
     assert os.path.normcase(resolved_pyright[0]) == os.path.normcase(str(fake_pyright))
@@ -239,36 +210,34 @@ def test_resolve_tool_command_venv_and_fallbacks(
 
 
 @pytest.mark.fast
-def test_run_tier_strict_sla_enforced(matrix_env: FakeMatrixEnv) -> None:
-    matrix_env.set_ci(enabled=False).set_steps(
-        [MatrixStep("Dummy Step", ["python", "--version"])]
-    ).set_outcomes({"--version": (0, "", "")})
+def test_run_tier_strict_sla_enforced(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CI", raising=False)
+    step = [MatrixStep("Dummy Step", [sys.executable, "-c", "pass"])]
 
     for ticks, expected_rc in (([0.0, 1.0, 1.5, 25.0], 1), ([0.0, 1.0, 1.5, 2.0], 0)):
-        matrix_env.set_clock_ticks(ticks)
-        assert matrix_env.run("fast", strict_sla=True) == expected_rc
+        tick_iter = iter(ticks)
+        monkeypatch.setattr("tools.run_matrix.time.monotonic", lambda it=tick_iter: next(it))
+        assert run_tier("smoke", strict_sla=True, steps=step) == expected_rc
 
 
 @pytest.mark.fast
 def test_run_tier_parallel_preserves_order_and_propagates_first_failure(
-    matrix_env: FakeMatrixEnv,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    matrix_env.set_steps(
-        [
-            MatrixStep("Step A", ["python", "-c", "a"]),
-            MatrixStep("Step B", ["python", "-c", "b"]),
-            MatrixStep("Step C", ["python", "-c", "c"]),
-        ]
-    ).set_outcomes(
-        {
-            "a": (0, "out-a\n", ""),
-            "b": (2, "out-b\n", "err-b\n"),
-            "c": (3, "out-c\n", ""),
-        }
-    )
+    steps = [
+        MatrixStep("Step A", [sys.executable, "-c", "print('out-a')"]),
+        MatrixStep(
+            "Step B",
+            [
+                sys.executable,
+                "-c",
+                "import sys; print('out-b'); print('err-b', file=sys.stderr); sys.exit(2)",
+            ],
+        ),
+        MatrixStep("Step C", [sys.executable, "-c", "import sys; print('out-c'); sys.exit(3)"]),
+    ]
 
-    rc = matrix_env.run("fast", strict_sla=False)
+    rc = run_tier("smoke", strict_sla=False, steps=steps)
     assert rc == 2
     captured = capsys.readouterr()
     assert (
@@ -278,39 +247,47 @@ def test_run_tier_parallel_preserves_order_and_propagates_first_failure(
 
 
 @pytest.mark.fast
-def test_run_tier_isolates_benchmarks_sequentially(matrix_env: FakeMatrixEnv) -> None:
-    matrix_env.set_steps(
-        [
-            MatrixStep("Step A", ["python", "-c", "a"]),
-            MatrixStep("Solver Benchmark", ["python", "-c", "solver"]),
-            MatrixStep("Step B", ["python", "-c", "b"]),
-            MatrixStep("Vision Benchmark", ["python", "-c", "vision"]),
-            MatrixStep("Hot-Path Benchmark", ["python", "-c", "hotpaths"]),
-            MatrixStep("Slow E2E Tests", ["python", "-c", "slow_e2e"]),
-        ]
-    )
+def test_run_tier_isolates_benchmarks_sequentially(tmp_path: Path) -> None:
+    log_file = tmp_path / "order.log"
 
-    rc = matrix_env.run("release", strict_sla=False)
+    def _log_step(name: str, label: str) -> MatrixStep:
+        code = (
+            f"from pathlib import Path; "
+            f"p = Path({str(log_file)!r}); "
+            f"p.open('a', encoding='utf-8').write('{label}\\n')"
+        )
+        return MatrixStep(name, [sys.executable, "-c", code])
+
+    steps = [
+        _log_step("Step A", "a"),
+        _log_step("Solver Benchmark", "solver"),
+        _log_step("Step B", "b"),
+        _log_step("Vision Benchmark", "vision"),
+        _log_step("Hot-Path Benchmark", "hotpaths"),
+        _log_step("Slow E2E Tests", "slow_e2e"),
+    ]
+
+    rc = run_tier("release", strict_sla=False, steps=steps)
     assert rc == 0
+    order = log_file.read_text(encoding="utf-8").splitlines()
     # CPU-sensitive benchmarks always run after parallel steps and in order;
     # Slow E2E Tests runs in parallel with other non-benchmark checks.
-    assert set(matrix_env.recorded_cmds[:3]) == {"a", "b", "slow_e2e"}
-    assert matrix_env.recorded_cmds[3:] == ["solver", "vision", "hotpaths"]
+    assert set(order[:3]) == {"a", "b", "slow_e2e"}
+    assert order[3:] == ["solver", "vision", "hotpaths"]
 
 
 @pytest.mark.fast
 def test_run_tier_requires_node_skips_locally_and_fails_in_ci(
     tmp_path: Path,
-    matrix_env: FakeMatrixEnv,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     empty_path = tmp_path / "no_node"
     empty_path.mkdir()
-    matrix_env.set_steps(
-        [MatrixStep("Node Check", ["node", "--version"], requires_node=True)]
-    ).set_path(empty_path)
+    steps = [MatrixStep("Node Check", ["node", "--version"], requires_node=True)]
+    monkeypatch.setenv("PATH", str(empty_path))
 
-    matrix_env.set_ci(enabled=False)
-    assert matrix_env.run("pr", strict_sla=False) == 0
+    monkeypatch.delenv("CI", raising=False)
+    assert run_tier("pr", strict_sla=False, steps=steps) == 0
 
-    matrix_env.set_ci(enabled=True)
-    assert matrix_env.run("pr", strict_sla=False) == 1
+    monkeypatch.setenv("CI", "true")
+    assert run_tier("pr", strict_sla=False, steps=steps) == 1

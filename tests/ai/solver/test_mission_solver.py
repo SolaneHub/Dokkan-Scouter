@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from unittest.mock import MagicMock
-
 import pytest
+from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
 from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
 from dokkan_scouter.ai.models.card_models import CardForm, DokkanCard
@@ -283,14 +282,13 @@ class TestTeamBuilderMissionIntegration:
         assert len(rec.target_missions) == 1
 
 
-def _solve_with_mock_db(
+def _solve_with_fake_db(
     pool: list[DokkanCard],
     batch: MissionBatch,
     categories: list[dict[str, object]],
 ) -> list[DokkanCard]:
-    mock_db = MagicMock()
-    mock_db.get_category_leaders_map.return_value = {}
-    mock_db.get_categories.return_value = categories
+    fake_db = FakeDokkanDBClient()
+    fake_db.categories = [dict(c) for c in categories]
     boss = BossStage(
         stage_id=1,
         event_id=1,
@@ -299,7 +297,7 @@ def _solve_with_mock_db(
         phases=[BossPhase(atk=100000, estimated_sa_damage=500000)],
     )
     return (
-        DokkanConstraintSolver(dokkandb=mock_db)
+        DokkanConstraintSolver(dokkandb=fake_db)
         .solve(candidate_pool=pool, boss_stage=boss, mission_batch=batch)
         .team_cards
     )
@@ -356,7 +354,7 @@ class TestMissionLeaderSelection:
             categories=[(3, "Target: Goku")],
         )
         batch = MissionBatch(missions=[mission], required_categories=[(3, "Target: Goku")])
-        team = _solve_with_mock_db(
+        team = _solve_with_fake_db(
             pool,
             batch,
             [{"id": 1, "name": "Pure Saiyans"}, {"id": 2, "name": "Target: Goku"}],
@@ -404,7 +402,7 @@ class TestMissionLeaderSelection:
             categories=[(6, "Androids/Cell Saga")],
         )
         batch = MissionBatch(missions=[mission], required_categories=[(6, "Androids/Cell Saga")])
-        team = _solve_with_mock_db(
+        team = _solve_with_fake_db(
             pool,
             batch,
             [{"id": 41, "name": "Androids/Cell Saga"}, {"id": 10, "name": "Category 10"}],

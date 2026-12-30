@@ -1,6 +1,7 @@
-"""Cross-OS 5-tier verification matrix orchestrator for Dokkan-Scouter.
+"""Cross-OS 6-tier verification matrix orchestrator for Dokkan-Scouter.
 
-Supports five execution granularities:
+Supports six execution granularities:
+- smoke:   Ruff linting (src/tests), Web JS Syntax, `@pytest.mark.fast` tests (SLA < 5.0s)
 - fast:    Ruff lint/format, Pyright (`src/dokkan_scouter`), AST/version/persistence gates, Web JS Syntax, JS UI Harness, fast in-memory tests (SLA < 20.0s)
 - web:     Web JS Syntax, JS UI Harness, version parity + web server + web export tests (SLA < 15.0s)
 - pr:      fast (full workspace Pyright) + bench_solver.py + bench_vision.py + bench_hotpaths.py + tools/build_exe.py --help (SLA < 25.0s)
@@ -19,6 +20,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 type TierName = str
 
@@ -44,6 +49,7 @@ class StepResult:
 
 
 TIER_SLAS: dict[TierName, float | None] = {
+    "smoke": 5.0,
     "fast": 20.0,
     "web": 15.0,
     "pr": 25.0,
@@ -52,6 +58,7 @@ TIER_SLAS: dict[TierName, float | None] = {
 }
 
 CI_TIER_SLAS: dict[TierName, float | None] = {
+    "smoke": 20.0,
     "fast": 60.0,
     "web": 45.0,
     "pr": 90.0,
@@ -144,12 +151,21 @@ def _contract_parity_command() -> list[str]:
     return [node_exe, "--test", str(parity_file)]
 
 
+def _web_live_e2e_command() -> list[str]:
+    """Build cross-OS command running `node --test` on the live Python <-> JS web E2E suite."""
+    node_exe = shutil.which("node") or "node"
+    e2e_file = _REPO_ROOT / "tests" / "js_harness" / "test_web_live_e2e.mjs"
+    return [node_exe, "--test", str(e2e_file)]
+
+
+_WEB_JS_SYNTAX_STEP = MatrixStep(
+    "Web JS Syntax",
+    _web_js_syntax_command(),
+    requires_node=True,
+)
+
 _WEB_JS_CHECKS: list[MatrixStep] = [
-    MatrixStep(
-        "Web JS Syntax",
-        _web_js_syntax_command(),
-        requires_node=True,
-    ),
+    _WEB_JS_SYNTAX_STEP,
     MatrixStep(
         "JS UI Harness",
         _js_ui_harness_command(),
@@ -164,9 +180,17 @@ _CONTRACT_PARITY_STEP = MatrixStep(
     requires_node=True,
 )
 
+_WEB_LIVE_E2E_STEP = MatrixStep(
+    "Web Live E2E Harness",
+    _web_live_e2e_command(),
+    env_overrides={**_THREAD_GUARDS, "PYTHON_BIN": sys.executable},
+    requires_node=True,
+)
+
 _WEB_STEPS: list[MatrixStep] = [
     *_WEB_JS_CHECKS,
     _CONTRACT_PARITY_STEP,
+    _WEB_LIVE_E2E_STEP,
     MatrixStep(
         "Web Verification Tests",
         resolve_tool_command(
@@ -213,6 +237,7 @@ _COMMON_SUFFIX_CHECKS: list[MatrixStep] = [
 
 _PR_EXTRA_STEPS: list[MatrixStep] = [
     _CONTRACT_PARITY_STEP,
+    _WEB_LIVE_E2E_STEP,
     MatrixStep(
         "Solver Benchmark",
         resolve_tool_command("python", "tools/benchmarks/bench_solver.py"),
@@ -294,6 +319,12 @@ def _pytest_step(name: str, marker_expr: str) -> MatrixStep:
 
 def get_steps_for_tier(tier: TierName) -> list[MatrixStep]:
     """Return the ordered list of MatrixStep objects for the given tier."""
+    if tier == "smoke":
+        return [
+            MatrixStep("Ruff Linting", resolve_tool_command("ruff", "check", "src", "tests")),
+            _WEB_JS_SYNTAX_STEP,
+            _pytest_step("Fast Marker Tests", "fast"),
+        ]
     if tier == "fast":
         return [
             *_COMMON_PREFIX_CHECKS,
@@ -322,7 +353,9 @@ def get_steps_for_tier(tier: TierName) -> list[MatrixStep]:
         ]
     if tier == "soak":
         return list(_SOAK_STEPS)
-    raise ValueError(f"Unknown tier: {tier!r}. Expected one of: fast, web, pr, release, soak.")
+    raise ValueError(
+        f"Unknown tier: {tier!r}. Expected one of: smoke, fast, web, pr, release, soak."
+    )
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -333,7 +366,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--tier",
         required=True,
-        choices=["fast", "web", "pr", "release", "soak"],
+        choices=["smoke", "fast", "web", "pr", "release", "soak"],
         help="Verification tier to execute.",
     )
     parser.add_argument(
@@ -414,9 +447,14 @@ _SEQUENTIAL_STEP_NAMES: frozenset[str] = frozenset(
 )
 
 
-def run_tier(tier: TierName, *, strict_sla: bool = False) -> int:
+def run_tier(
+    tier: TierName,
+    *,
+    strict_sla: bool = False,
+    steps: Sequence[MatrixStep] | None = None,
+) -> int:
     """Execute tier steps: independent checks in parallel, CPU-sensitive steps sequentially."""
-    steps = get_steps_for_tier(tier)
+    resolved_steps = list(steps) if steps is not None else get_steps_for_tier(tier)
     sla_s = get_sla_for_tier(tier)
     results: list[StepResult] = []
     total_start = time.monotonic()
@@ -425,8 +463,8 @@ def run_tier(tier: TierName, *, strict_sla: bool = False) -> int:
     print(f"  DOKKAN-SCOUTER — MATRIX RUNNER (TIER: {tier.upper()})")
     print("=" * 72)
 
-    parallel_steps = [step for step in steps if step.name not in _SEQUENTIAL_STEP_NAMES]
-    sequential_steps = [step for step in steps if step.name in _SEQUENTIAL_STEP_NAMES]
+    parallel_steps = [step for step in resolved_steps if step.name not in _SEQUENTIAL_STEP_NAMES]
+    sequential_steps = [step for step in resolved_steps if step.name in _SEQUENTIAL_STEP_NAMES]
 
     executed_pairs: list[tuple[MatrixStep, tuple[StepResult, str, str]]] = []
     if parallel_steps:

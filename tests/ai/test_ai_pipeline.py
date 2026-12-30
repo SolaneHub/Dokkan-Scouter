@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+import pytest
+
 from dokkan_scouter.ai.catalogs.support_catalog import (
     get_recommended_support_items,
     get_recommended_support_memory,
@@ -72,6 +74,7 @@ class TestDokkanAI:
         assert is_slot1_viable(rot_a.slot1) or is_slot1_viable(rot_a.slot2)
         assert is_slot1_viable(rot_b.slot1) or is_slot1_viable(rot_b.slot2)
 
+    @pytest.mark.fast
     def test_team_builder_algorithmic_fallback(self) -> None:
         tb = TeamBuilder()
         cards = [
