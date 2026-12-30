@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.7.1] - 2026-12-30
+
+### Added
+- **CLI (`__main__.py`)**: added `--host` and `--port` flags forwarded to `web_server.main` in `--web` mode.
+- **Verification Matrix (`tools/run_matrix.py`, `AGENTS.md`)**: added `smoke` tier (`ruff`, `Web JS Syntax`, `@pytest.mark.fast`) and wired `Web Live E2E Harness` (`tests/js_harness/test_web_live_e2e.mjs`, `tests/harness/run_live_web_server.py`) into `web` and `pr` tiers.
+
+### Changed
+- **AI Solver (`leader_selection.py`, `scoring_profiles.py`)**: rewarded 220% leader boosts, effective roster leader coverage above 170%, and HP leader stat surplus.
+- **Desktop UI (`desktop_device.py`, `desktop_api.py`)**: extracted device, ADB, scrcpy, and diagnostics operations into `DesktopDeviceService`.
+- **Tests (`tests/`)**: replaced monkeypatches with `FakeDokkanDBClient`, `ConfigurableDokkanDB`, and `FakeDesktopADB` error hooks; marked algorithmic fallback test as `fast`.
+
+### Fixed
+- **Web Solver API (`web/js/solver_api.js`)**: extended catalog warmup timeout from 120s to 300s and surfaced an explicit retry message when warmup is still in progress (paired with `web-v1.5.4`).
+
 ## [v5.7.0] - 2026-12-30
 
 ### Automation, Core & ADB

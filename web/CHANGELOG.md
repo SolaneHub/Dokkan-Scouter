@@ -5,6 +5,14 @@ All notable changes to **Dokkan-Scouter Web (Event Clearing)** will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the web app follows independent Semantic Versioning (`web-vX.Y.Z`, tracked in `src/dokkan_scouter/_version.py` as `__web_version__`).
 
+## [web-v1.5.4] - 2026-12-30
+
+### Fixed
+- **Solver API (`web/js/solver_api.js`)**: extended catalog warmup timeout from 120s to 300s and surfaced an explicit `"warming"` retry message when `/api/health` is still warming at deadline.
+
+### Tests
+- **Live E2E (`tests/js_harness/test_web_live_e2e.mjs`)**: added real Python ↔ JS web E2E harness and warmup timeout coverage in `test_web_flows.mjs`.
+
 ## [web-v1.5.3] - 2026-12-30
 
 ### Web App & UI
