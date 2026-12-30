@@ -5,6 +5,15 @@ All notable changes to **Dokkan-Scouter Web (Event Clearing)** will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the web app follows independent Semantic Versioning (`web-vX.Y.Z`, tracked in `src/dokkan_scouter/_version.py` as `__web_version__`).
 
+## [web-v1.5.5] - 2026-12-30
+
+### Changed
+- **Frontend Architecture (`web/js/`, `web/styles/`, `web/index.html`)**: split monolithic scripts and stylesheets into domain subdirectories (`base/`, `views/`, `solver/`, `modals/`) and replaced inline header styles with CSS classes.
+- **Code Quality (`biome.json`, `package.json`, `tools/run_matrix.py`)**: enforced strict Biome linting and formatting across all web HTML/JS/CSS and JS harness modules.
+
+### Fixed
+- **Live E2E & CI (`tests/js_harness/test_web_live_e2e.mjs`, `ui/web_server.py`)**: updated module asset paths for the new layout, relaxed CI startup/request timeouts, and avoided reverse-DNS delays on loopback binds.
+
 ## [web-v1.5.4] - 2026-12-30
 
 ### Fixed

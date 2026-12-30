@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.7.2] - 2026-12-30
+
+### Added
+- **Frontend Tooling (`package.json`, `biome.json`, `tools/run_matrix.py`, `.github/workflows/`)**: added strict Biome (`@biomejs/biome` 2.6.12) frontend lint/format enforcement to `fast`, `web`, `pr`, and `release` matrix tiers and wired `npm ci` caching into CI/release workflows.
+
+### Changed
+- **Web App Structure (`web/js/`, `web/styles/`, `web/index.html`)**: modularized web JavaScript and CSS into domain subdirectories (`base/`, `views/`, `solver/`, `modals/`) and updated recursive JS/test discovery (`rglob`) across invariants and web harnesses (paired with `web-v1.5.5`).
+- **Desktop UI (`src/dokkan_scouter/assets/ui/`, `tests/js_harness/`)**: replaced inline styles with CSS classes, improved semantic HTML landmarks (`<section>`), and aligned JS/HTML/CSS assets and test harnesses with strict Biome rules.
+
+### Fixed
+- **Web Server & CI (`web_server.py`, `test_run_matrix.py`, `test_web_live_e2e.mjs`)**: skipped reverse-DNS lookups on loopback HTTP binds, eliminated Windows parallel log races, and relaxed CI startup/request timeouts for live web E2E tests.
+
 ## [v5.7.1] - 2026-12-30
 
 ### Added
