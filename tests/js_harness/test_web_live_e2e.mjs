@@ -20,8 +20,9 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const RUNNER_PY = path.join(REPO_ROOT, 'tests', 'harness', 'run_live_web_server.py');
 const SOLVER_API_URL = pathToFileURL(path.join(REPO_ROOT, 'web', 'js', 'solver_api.js')).href;
 
-const STARTUP_TIMEOUT_MS = 5_000;
-const REQUEST_TIMEOUT_MS = 5_000;
+const IS_CI = Boolean(process.env.CI);
+const STARTUP_TIMEOUT_MS = IS_CI ? 20_000 : 10_000;
+const REQUEST_TIMEOUT_MS = IS_CI ? 15_000 : 5_000;
 const HTML_CONTENT_TYPE_RE = /text\/html/i;
 const DOCTYPE_HTML_RE = /<!doctype html>/i;
 const JS_CONTENT_TYPE_RE = /javascript/i;
