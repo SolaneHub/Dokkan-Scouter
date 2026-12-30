@@ -102,6 +102,7 @@ jobs:
           $tmpHome = Join-Path $env:RUNNER_TEMP "dokkan-scouter-smoke-win"
           New-Item -ItemType Directory -Force -Path $tmpHome | Out-Null
           $env:DOKKAN_SCOUTER_HOME = $tmpHome
+          $pWeb = $null
           try {
             $pHelp = Start-Process -FilePath $exePath -ArgumentList "--help" -Wait -PassThru -NoNewWindow
             if ($pHelp.ExitCode -ne 0) {
@@ -118,7 +119,36 @@ jobs:
               Write-Error "--unknown-flag unexpectedly exited with 0"
               exit 1
             }
+
+            $pWeb = Start-Process -FilePath $exePath -ArgumentList "--web" -PassThru -NoNewWindow
+            $healthOk = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              Start-Sleep -Milliseconds 500
+              if ($pWeb.HasExited) {
+                Write-Error "--web process exited prematurely with code $($pWeb.ExitCode)"
+                exit 1
+              }
+              try {
+                $resp = Invoke-WebRequest -Uri "http://127.0.0.1:8000/api/health" -TimeoutSec 2 -UseBasicParsing
+                if ($resp.StatusCode -eq 200) {
+                  $json = $resp.Content | ConvertFrom-Json
+                  if ($json.ok -eq $true -and $json.engine -eq "python-solver") {
+                    $healthOk = $true
+                    break
+                  }
+                }
+              } catch {
+                # Server still starting up
+              }
+            }
+            if (-not $healthOk) {
+              Write-Error "--web /api/health check failed or timed out after 15s"
+              exit 1
+            }
           } finally {
+            if ($null -ne $pWeb -and -not $pWeb.HasExited) {
+              Stop-Process -Id $pWeb.Id -Force -ErrorAction SilentlyContinue
+            }
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmpHome
           }
           exit 0
@@ -134,7 +164,15 @@ jobs:
           fi
 
           TMP_HOME="$(mktemp -d)"
-          trap 'rm -rf "$TMP_HOME"' EXIT
+          WEB_PID=""
+          cleanup() {
+            if [ -n "$WEB_PID" ] && kill -0 "$WEB_PID" 2>/dev/null; then
+              kill "$WEB_PID" 2>/dev/null || true
+              wait "$WEB_PID" 2>/dev/null || true
+            fi
+            rm -rf "$TMP_HOME"
+          }
+          trap cleanup EXIT
           DOKKAN_SCOUTER_HOME="$TMP_HOME" "$BIN_PATH" --help
 
           VERSION_OUT="$(DOKKAN_SCOUTER_HOME="$TMP_HOME" "$BIN_PATH" --version 2>&1)"
@@ -155,6 +193,30 @@ jobs:
             echo "--unknown-flag emitted a Python traceback: $UNKNOWN_OUT" >&2
             exit 1
           fi
+
+          DOKKAN_SCOUTER_HOME="$TMP_HOME" "$BIN_PATH" --web >/dev/null 2>&1 &
+          WEB_PID=$!
+          HEALTH_OK=0
+          for _ in $(seq 1 30); do
+            sleep 0.5
+            if ! kill -0 "$WEB_PID" 2>/dev/null; then
+              echo "--web process exited prematurely" >&2
+              exit 1
+            fi
+            if HEALTH_BODY="$(curl -sf --max-time 2 http://127.0.0.1:8000/api/health 2>/dev/null)"; then
+              if printf '%s' "$HEALTH_BODY" | python3 -c "import json, sys; d = json.load(sys.stdin); sys.exit(0 if d.get('ok') is True and d.get('engine') == 'python-solver' else 1)"; then
+                HEALTH_OK=1
+                break
+              fi
+            fi
+          done
+          if [ "$HEALTH_OK" -ne 1 ]; then
+            echo "--web /api/health check failed or timed out after 15s" >&2
+            exit 1
+          fi
+          kill "$WEB_PID" 2>/dev/null || true
+          wait "$WEB_PID" 2>/dev/null || true
+          WEB_PID=""
 
           for asset in templates config ui; do
             if [ ! -e "$APP_PATH/Contents/Resources/dokkan_scouter/assets/$asset" ] \
