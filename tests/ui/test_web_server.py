@@ -5,42 +5,18 @@ from __future__ import annotations
 import http.client
 import json
 import threading
-from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any, cast
+import time
+from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from tests.harness.fake_desktop_engine import FakeDesktopEngine
+from tests.harness.live_web_server import live_web_server
 
 from dokkan_scouter.ui.web_server import create_web_server, parse_numeric_id, warm_cache_cli
 
-if TYPE_CHECKING:
-    from collections.abc import Generator
-    from pathlib import Path
-
-
-@contextmanager
-def _running_web_server(
-    tmp_path: Path, engine: FakeDesktopEngine | None = None
-) -> Generator[http.client.HTTPConnection]:
-    (tmp_path / "index.html").write_text("<h1>Dokkan</h1>", encoding="utf-8")
-    active_engine = engine if engine is not None else FakeDesktopEngine()
-    server = create_web_server(host="127.0.0.1", port=0, web_dir=tmp_path, engine=active_engine)
-    port = int(server.server_address[1])
-    thread = threading.Thread(
-        target=server.serve_forever,
-        kwargs={"poll_interval": 0.01},
-        daemon=True,
-    )
-    thread.start()
-
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-    try:
-        yield conn
-    finally:
-        conn.close()
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=3)
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_WEB_DIR = _REPO_ROOT / "web"
 
 
 @pytest.mark.fast
@@ -55,11 +31,10 @@ def test_parse_numeric_id_extracts_slugs_and_ints() -> None:
 
 @pytest.mark.fast
 def test_web_server_health_and_solve_endpoints(tmp_path: Path) -> None:
-    with _running_web_server(tmp_path) as conn:
-        conn.request("GET", "/api/health")
-        resp = conn.getresponse()
-        assert resp.status == 200
-        health = cast("dict[str, Any]", json.loads(resp.read().decode("utf-8")))
+    (tmp_path / "index.html").write_text("<h1>Dokkan</h1>", encoding="utf-8")
+    with live_web_server(web_dir=tmp_path) as server:
+        status_h, health = server.get_json("/api/health")
+        assert status_h == 200
         assert health["ok"] is True
         assert health["engine"] == "python-solver"
         assert isinstance(health["version"], str)
@@ -67,15 +42,16 @@ def test_web_server_health_and_solve_endpoints(tmp_path: Path) -> None:
         assert health["catalog_ready"] is False
         assert health["catalog_warming"] is False
 
-        conn.request("GET", "/api/missions?eventId=ev_901&eventName=Red%20Zone&stageNum=1")
-        resp_m = conn.getresponse()
-        assert resp_m.status == 200
-        m_body = cast("dict[str, Any]", json.loads(resp_m.read().decode("utf-8")))
+        status_m, m_body = server.get_json(
+            "/api/missions?eventId=ev_901&eventName=Red%20Zone&stageNum=1"
+        )
+        assert status_m == 200
         assert m_body["ok"] is True
         assert isinstance(m_body["missions"], list)
         assert isinstance(m_body["batches"], list)
 
-        payload = json.dumps(
+        status_s, body = server.post_json(
+            "/api/solve",
             {
                 "eventId": "ev_901",
                 "stageId": 90101,
@@ -83,17 +59,9 @@ def test_web_server_health_and_solve_endpoints(tmp_path: Path) -> None:
                 "stageName": "Stage 1",
                 "eventName": "Red Zone Test",
                 "mode": "bis",
-            }
-        ).encode("utf-8")
-        conn.request(
-            "POST",
-            "/api/solve",
-            body=payload,
-            headers={"Content-Type": "application/json"},
+            },
         )
-        resp2 = conn.getresponse()
-        assert resp2.status == 200
-        body = cast("dict[str, Any]", json.loads(resp2.read().decode("utf-8")))
+        assert status_s == 200
         assert body["solver_engine"] == "python"
         assert "ok" in body
 
@@ -101,8 +69,10 @@ def test_web_server_health_and_solve_endpoints(tmp_path: Path) -> None:
 @pytest.mark.fast
 @pytest.mark.parametrize("mode", ["lazy", "bis", "box"])
 def test_web_server_solve_modes_with_overrides(tmp_path: Path, mode: str) -> None:
-    with _running_web_server(tmp_path) as conn:
-        payload = json.dumps(
+    (tmp_path / "index.html").write_text("<h1>Dokkan</h1>", encoding="utf-8")
+    with live_web_server(web_dir=tmp_path) as server:
+        status, body = server.post_json(
+            "/api/solve",
             {
                 "eventId": "ev_901",
                 "stageId": "ev_901_s90101",
@@ -112,17 +82,9 @@ def test_web_server_solve_modes_with_overrides(tmp_path: Path, mode: str) -> Non
                 "mode": mode,
                 "excludedIds": [1024861, "1025511"],
                 "potentialMap": {"1031721": 100, "1034341": 55},
-            }
-        ).encode("utf-8")
-        conn.request(
-            "POST",
-            "/api/solve",
-            body=payload,
-            headers={"Content-Type": "application/json"},
+            },
         )
-        resp = conn.getresponse()
-        assert resp.status == 200
-        body = cast("dict[str, Any]", json.loads(resp.read().decode("utf-8")))
+        assert status == 200
         assert body["solver_engine"] == "python"
         assert "ok" in body
 
@@ -139,32 +101,20 @@ def test_web_server_solve_modes_with_overrides(tmp_path: Path, mode: str) -> Non
     ],
 )
 def test_web_server_solve_rejects_bad_json_with_400(tmp_path: Path, raw_body: bytes) -> None:
-    with _running_web_server(tmp_path) as conn:
-        conn.request(
-            "POST",
-            "/api/solve",
-            body=raw_body,
-            headers={"Content-Type": "application/json"},
-        )
-        resp = conn.getresponse()
-        assert resp.status == 400
-        body = cast("dict[str, Any]", json.loads(resp.read().decode("utf-8")))
+    (tmp_path / "index.html").write_text("<h1>Dokkan</h1>", encoding="utf-8")
+    with live_web_server(web_dir=tmp_path) as server:
+        status, body = server.post_json("/api/solve", raw_body)
+        assert status == 400
         assert body["ok"] is False
         assert "error" in body
 
 
 @pytest.mark.fast
 def test_web_server_unknown_post_route_returns_404(tmp_path: Path) -> None:
-    with _running_web_server(tmp_path) as conn:
-        conn.request(
-            "POST",
-            "/api/unknown-route",
-            body=b"{}",
-            headers={"Content-Type": "application/json"},
-        )
-        resp = conn.getresponse()
-        assert resp.status == 404
-        body = cast("dict[str, Any]", json.loads(resp.read().decode("utf-8")))
+    (tmp_path / "index.html").write_text("<h1>Dokkan</h1>", encoding="utf-8")
+    with live_web_server(web_dir=tmp_path) as server:
+        status, body = server.post_json("/api/unknown-route", b"{}")
+        assert status == 404
         assert body["ok"] is False
         assert "error" in body
 
@@ -191,8 +141,10 @@ def test_web_server_solve_box_mode_empty_owned_uses_local_user_box(
 
     monkeypatch.setattr(engine, "load_user_box", _load_box)
 
-    with _running_web_server(tmp_path, engine=engine) as conn:
-        payload = json.dumps(
+    (tmp_path / "index.html").write_text("<h1>Dokkan</h1>", encoding="utf-8")
+    with live_web_server(web_dir=tmp_path, engine=engine) as server:
+        status, body = server.post_json(
+            "/api/solve",
             {
                 "eventId": "ev_7001",
                 "stageId": 700101,
@@ -201,17 +153,9 @@ def test_web_server_solve_box_mode_empty_owned_uses_local_user_box(
                 "eventName": "Supreme Magnificent Battle: Beast",
                 "mode": "box",
                 "ownedIds": [],
-            }
-        ).encode("utf-8")
-        conn.request(
-            "POST",
-            "/api/solve",
-            body=payload,
-            headers={"Content-Type": "application/json"},
+            },
         )
-        resp = conn.getresponse()
-        assert resp.status == 200
-        body = cast("dict[str, Any]", json.loads(resp.read().decode("utf-8")))
+        assert status == 200
         assert body["ok"] is True
         assert body["solver_engine"] == "python"
         assert len(engine.team_builder.calls) == 1
@@ -226,8 +170,10 @@ def test_web_server_solve_box_mode_empty_owned_falls_back_when_no_local_box(
     monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
 
     excluded_id = 100
-    with _running_web_server(tmp_path) as conn:
-        payload = json.dumps(
+    (tmp_path / "index.html").write_text("<h1>Dokkan</h1>", encoding="utf-8")
+    with live_web_server(web_dir=tmp_path) as server:
+        status, body = server.post_json(
+            "/api/solve",
             {
                 "eventId": "ev_7001",
                 "stageId": 700101,
@@ -237,17 +183,9 @@ def test_web_server_solve_box_mode_empty_owned_falls_back_when_no_local_box(
                 "mode": "box",
                 "ownedIds": [],
                 "excludedIds": [excluded_id],
-            }
-        ).encode("utf-8")
-        conn.request(
-            "POST",
-            "/api/solve",
-            body=payload,
-            headers={"Content-Type": "application/json"},
+            },
         )
-        resp = conn.getresponse()
-        assert resp.status == 200
-        body = cast("dict[str, Any]", json.loads(resp.read().decode("utf-8")))
+        assert status == 200
         assert body["ok"] is True
         assert body["solver_engine"] == "python"
         slotted_ids = {
@@ -267,8 +205,10 @@ def test_web_server_solve_box_mode_uses_owned_ids_without_user_box(
         "dokkan_scouter.core.system_tools.AppPaths.get_user_box_path",
         staticmethod(lambda: missing_box),
     )
-    with _running_web_server(tmp_path) as conn:
-        payload = json.dumps(
+    (tmp_path / "index.html").write_text("<h1>Dokkan</h1>", encoding="utf-8")
+    with live_web_server(web_dir=tmp_path) as server:
+        status, body = server.post_json(
+            "/api/solve",
             {
                 "eventId": "ev_7001",
                 "stageId": 700101,
@@ -277,17 +217,9 @@ def test_web_server_solve_box_mode_uses_owned_ids_without_user_box(
                 "eventName": "Supreme Magnificent Battle: Beast",
                 "mode": "box",
                 "ownedIds": [100, 101, 102, 103, 104, 105],
-            }
-        ).encode("utf-8")
-        conn.request(
-            "POST",
-            "/api/solve",
-            body=payload,
-            headers={"Content-Type": "application/json"},
+            },
         )
-        resp = conn.getresponse()
-        assert resp.status == 200
-        body = cast("dict[str, Any]", json.loads(resp.read().decode("utf-8")))
+        assert status == 200
         assert body["ok"] is True
         assert body["solver_engine"] == "python"
         assert isinstance(body["bench"], list)
@@ -298,8 +230,10 @@ def test_web_server_solve_bis_mode_respects_excluded_ids_and_returns_bench(
     tmp_path: Path,
 ) -> None:
     excluded_id = 100
-    with _running_web_server(tmp_path) as conn:
-        payload = json.dumps(
+    (tmp_path / "index.html").write_text("<h1>Dokkan</h1>", encoding="utf-8")
+    with live_web_server(web_dir=tmp_path) as server:
+        status, body = server.post_json(
+            "/api/solve",
             {
                 "eventId": "ev_7001",
                 "stageId": 700101,
@@ -308,17 +242,9 @@ def test_web_server_solve_bis_mode_respects_excluded_ids_and_returns_bench(
                 "eventName": "Supreme Magnificent Battle: Beast",
                 "mode": "bis",
                 "excludedIds": [excluded_id],
-            }
-        ).encode("utf-8")
-        conn.request(
-            "POST",
-            "/api/solve",
-            body=payload,
-            headers={"Content-Type": "application/json"},
+            },
         )
-        resp = conn.getresponse()
-        assert resp.status == 200
-        body = cast("dict[str, Any]", json.loads(resp.read().decode("utf-8")))
+        assert status == 200
         assert body["ok"] is True
         assert isinstance(body["bench"], list)
         slotted_ids = {
@@ -331,35 +257,17 @@ def test_web_server_solve_bis_mode_respects_excluded_ids_and_returns_bench(
 
 @pytest.mark.fast
 def test_web_server_prewarm_and_warm_cache_cli(tmp_path: Path) -> None:
-    import time
-
     (tmp_path / "index.html").write_text("<h1>Dokkan</h1>", encoding="utf-8")
     engine = FakeDesktopEngine()
-    server = create_web_server(
-        host="127.0.0.1", port=0, web_dir=tmp_path, engine=engine, prewarm=True
-    )
-    port = int(server.server_address[1])
-    thread = threading.Thread(
-        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
-    )
-    thread.start()
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-    try:
+    with live_web_server(web_dir=tmp_path, engine=engine, prewarm=True) as server:
         ready = False
         for _ in range(50):
-            conn.request("GET", "/api/health")
-            resp = conn.getresponse()
-            health = cast("dict[str, Any]", json.loads(resp.read().decode("utf-8")))
+            _status, health = server.get_json("/api/health")
             if health.get("catalog_ready") is True:
                 ready = True
                 break
             time.sleep(0.02)
         assert ready is True
-    finally:
-        conn.close()
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=3)
 
     assert warm_cache_cli(engine=FakeDesktopEngine()) == 0
 
@@ -423,8 +331,11 @@ def test_web_server_solve_category_mission_avoids_uncached_http_burst(
     monkeypatch.setattr(engine.dokkandb, "get_challenge_missions", _fake_missions)
     monkeypatch.setattr(engine.dokkandb, "get_card", _spy_get_card)
 
-    with _running_web_server(tmp_path, engine=engine) as conn:
-        payload = json.dumps(
+    (tmp_path / "index.html").write_text("<h1>Dokkan</h1>", encoding="utf-8")
+    with live_web_server(web_dir=tmp_path, engine=engine) as server:
+        started = time.perf_counter()
+        status, body = server.post_json(
+            "/api/solve",
             {
                 "eventId": "ev_7001",
                 "stageId": 700101,
@@ -434,19 +345,10 @@ def test_web_server_solve_category_mission_avoids_uncached_http_burst(
                 "eventName": "Supreme Magnificent Battle: Beast",
                 "mode": "bis",
                 "missionIds": [9901],
-            }
-        ).encode("utf-8")
-        started = time.perf_counter()
-        conn.request(
-            "POST",
-            "/api/solve",
-            body=payload,
-            headers={"Content-Type": "application/json"},
+            },
         )
-        resp = conn.getresponse()
         elapsed = time.perf_counter() - started
-        assert resp.status == 200
-        body = cast("dict[str, Any]", json.loads(resp.read().decode("utf-8")))
+        assert status == 200
         assert body["ok"] is True
         assert body["solver_engine"] == "python"
         assert len(get_card_calls) == 0
@@ -486,3 +388,68 @@ def test_web_server_handles_concurrent_get_burst(tmp_path: Path) -> None:
         server.shutdown()
         server.server_close()
         thread.join(timeout=3)
+
+
+@pytest.mark.fast
+def test_live_web_server_e2e_against_real_web_dir() -> None:
+    sample_box = cast(
+        "dict[str, Any]",
+        json.loads((_REPO_ROOT / "tests" / "fixtures" / "sample_user_box.json").read_text("utf-8")),
+    )
+    owned_ids = [int(card["id"]) for card in cast("list[dict[str, Any]]", sample_box["cards"])[:7]]
+
+    started = time.perf_counter()
+    with live_web_server(web_dir=_WEB_DIR, engine=FakeDesktopEngine()) as server:
+        assert server.port > 0
+        assert server.base_url == f"http://127.0.0.1:{server.port}"
+
+        status_index, _ct_index, index_html = server.get_text("/")
+        assert status_index == 200
+        assert "js/store.js" in index_html
+        assert "js/solver.js" in index_html
+
+        status_js, ct_js, js_body = server.get_text("/js/solver_api.js")
+        assert status_js == 200
+        assert "javascript" in ct_js.lower()
+        assert "/api/solve" in js_body
+
+        status_health, health = server.get_json("/api/health")
+        assert status_health == 200
+        assert health["ok"] is True
+        assert health["engine"] == "python-solver"
+
+        status_solve, solve_body = server.post_json(
+            "/api/solve",
+            {
+                "eventId": "ev_7001",
+                "stageId": 700101,
+                "stageNum": 1,
+                "difficulty": 3,
+                "stageName": "Stage 1",
+                "eventName": "Supreme Magnificent Battle: Beast",
+                "mode": "bis",
+                "ownedIds": owned_ids,
+                "excludedIds": [],
+                "potentialMap": {str(cid): 100 for cid in owned_ids},
+                "missionIds": [],
+            },
+        )
+        assert status_solve == 200
+        assert solve_body["ok"] is True
+        assert solve_body["solver_engine"] == "python"
+        for key in ("rot1", "rot2", "floaters", "loadout", "tactical_notes"):
+            assert key in solve_body
+        assert len(cast("list[Any]", solve_body["rot1"])) == 2
+        assert len(cast("list[Any]", solve_body["rot2"])) == 2
+        assert len(cast("list[Any]", solve_body["floaters"])) == 2
+
+        status_bad, bad_body = server.post_json("/api/solve", "{malformed json")
+        assert status_bad == 400
+        assert bad_body["ok"] is False
+        assert "error" in bad_body
+
+        status_after, health_after = server.get_json("/api/health")
+        assert status_after == 200
+        assert health_after["ok"] is True
+
+    assert time.perf_counter() - started < 1.0
