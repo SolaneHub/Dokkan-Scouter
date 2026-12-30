@@ -4,9 +4,9 @@
  */
 
 export const POOLS = [
-  { id: "lazy", label: "Lazy" },
-  { id: "bis", label: "BiS" },
-  { id: "box", label: "My Box" },
+  { id: 'lazy', label: 'Lazy' },
+  { id: 'bis', label: 'BiS' },
+  { id: 'box', label: 'My Box' },
 ];
 
 export const MAX_RANKED_CANDIDATES = 60;
@@ -22,18 +22,18 @@ export function nextHipoValue(current) {
 
 /** @param {unknown} value */
 export function escapeHtml(value) {
-  return String(value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
 }
 
 /** @param {number} num */
 export function formatDef(num) {
   if (!Number.isFinite(num) || num <= 0) {
-    return "—";
+    return '—';
   }
   if (num >= 1_000_000) {
     return `${(num / 1_000_000).toFixed(2)}M`;
@@ -46,11 +46,11 @@ export function formatDef(num) {
 
 /** @param {string} element */
 export function elementClass(element) {
-  const normalized = String(element ?? "").toLowerCase();
-  if (["agl", "teq", "int", "str", "phy"].includes(normalized)) {
+  const normalized = String(element ?? '').toLowerCase();
+  if (['agl', 'teq', 'int', 'str', 'phy'].includes(normalized)) {
     return `el-${normalized}`;
   }
-  return "";
+  return '';
 }
 
 /**
@@ -58,11 +58,13 @@ export function elementClass(element) {
  * @param {Record<string, unknown>} card
  */
 export function slot1Fitness(card) {
-  const tags = Array.isArray(card.kit_tags) ? card.kit_tags.map((t) => String(t).toLowerCase()) : [];
+  const tags = Array.isArray(card.kit_tags)
+    ? card.kit_tags.map((t) => String(t).toLowerCase())
+    : [];
   let bonus = 0;
-  if (tags.some((t) => t.includes("slot 1"))) bonus += 240_000;
-  if (tags.some((t) => t.includes("guard"))) bonus += 180_000;
-  if (tags.some((t) => t.includes("dr "))) bonus += 160_000;
+  if (tags.some((t) => t.includes('slot 1'))) bonus += 240_000;
+  if (tags.some((t) => t.includes('guard'))) bonus += 180_000;
+  if (tags.some((t) => t.includes('dr '))) bonus += 160_000;
   return Number(card.slot1_def ?? 0) + bonus;
 }
 
@@ -72,16 +74,19 @@ export function slot1Fitness(card) {
  * @param {Set<string>} activeMissionIds
  * @returns {string | null}
  */
+const REQUIRED_CAT_6_ALLIES_RE = /Clear with 6 (.+?) allies/i;
+const CARD_CLASS_PREFIX_RE = /^(Super|Extreme)\s+/i;
+
 export function extractRequiredCategory(event, activeMissionIds) {
   const missions = Array.isArray(event?.missions) ? event.missions : [];
   for (const mission of missions) {
-    const id = String(mission?.id ?? "");
+    const id = String(mission?.id ?? '');
     if (!activeMissionIds.has(id)) {
       continue;
     }
-    const req = String(mission?.requirement ?? "");
-    const match = req.match(/Clear with 6 (.+?) allies/i);
-    if (match && match[1]) {
+    const req = String(mission?.requirement ?? '');
+    const match = req.match(REQUIRED_CAT_6_ALLIES_RE);
+    if (match?.[1]) {
       return match[1].trim();
     }
   }
@@ -91,7 +96,7 @@ export function extractRequiredCategory(event, activeMissionIds) {
 /**
  * Normalizes a Python `pack_team_slot` item into our UI card shape.
  * @param {Record<string, unknown>} slot
- * @param {import("./store.js").ScouterStore} store
+ * @param {import("../store.js").ScouterStore} store
  */
 export function normalizePythonSlot(slot, store) {
   const cid = Number(slot?.card_id ?? slot?.id ?? 0);
@@ -102,27 +107,27 @@ export function normalizePythonSlot(slot, store) {
     ...(localCard ?? {}),
     id: cid,
     name: String(slot?.name ?? localCard?.name ?? `Card #${cid}`),
-    subname: String(slot?.subtitle ?? localCard?.subname ?? ""),
-    element: String(slot?.card_type ?? localCard?.element ?? "")
-      .replace(/^(Super|Extreme)\s+/i, "")
+    subname: String(slot?.subtitle ?? localCard?.subname ?? ''),
+    element: String(slot?.card_type ?? localCard?.element ?? '')
+      .replace(CARD_CLASS_PREFIX_RE, '')
       .trim()
       .toUpperCase(),
-    rarity: String(slot?.rarity ?? localCard?.rarity ?? "UR"),
-    thumb_url: String(slot?.thumb_url ?? localCard?.thumb_url ?? ""),
-    art_url: String(slot?.art_url ?? localCard?.art_url ?? ""),
+    rarity: String(slot?.rarity ?? localCard?.rarity ?? 'UR'),
+    thumb_url: String(slot?.thumb_url ?? localCard?.thumb_url ?? ''),
+    art_url: String(slot?.art_url ?? localCard?.art_url ?? ''),
     score: Number(slot?.score ?? localCard?.score ?? 0),
     kit_tags: rawTags.length > 0 ? rawTags : localTags,
     links: Array.isArray(slot?.links) ? slot.links.map(String) : (localCard?.links ?? []),
     forms: Array.isArray(slot?.forms) ? slot.forms : [],
-    py_slot1_def: typeof slot?.slot1_def === "string" ? slot.slot1_def : null,
-    py_slot2_def: typeof slot?.slot2_def === "string" ? slot.slot2_def : null,
-    py_worst_sa: typeof slot?.worst_sa_dmg === "string" ? slot.worst_sa_dmg : null,
+    py_slot1_def: typeof slot?.slot1_def === 'string' ? slot.slot1_def : null,
+    py_slot2_def: typeof slot?.slot2_def === 'string' ? slot.slot2_def : null,
+    py_worst_sa: typeof slot?.worst_sa_dmg === 'string' ? slot.worst_sa_dmg : null,
     py_potential: Number(slot?.potential_percent ?? 0) || null,
     is_friend: Boolean(
-      slot?.is_friend || slot?.is_friend_leader || slot?.slot_badge === "Friend Lead",
+      slot?.is_friend || slot?.is_friend_leader || slot?.slot_badge === 'Friend Lead'
     ),
-    is_leader: Boolean(slot?.is_leader || slot?.slot_badge === "Leader"),
-    slot_badge: String(slot?.slot_badge ?? ""),
+    is_leader: Boolean(slot?.is_leader || slot?.slot_badge === 'Leader'),
+    slot_badge: String(slot?.slot_badge ?? ''),
   };
 }
 
@@ -132,14 +137,14 @@ export function normalizePythonSlot(slot, store) {
  * @param {"lazy" | "bis" | "box"} activePool
  * @param {Set<string>} activeMissionIds
  * @param {boolean} ignoreCategoryConstraint
- * @param {import("./store.js").ScouterStore} store
+ * @param {import("../store.js").ScouterStore} store
  */
 export function getEligibleCards(
   event,
   activePool,
   activeMissionIds,
   ignoreCategoryConstraint,
-  store,
+  store
 ) {
   const ownedSet = new Set(store.box.ownedIds.map(Number));
   const excludedSet = new Set(store.box.excludedIds.map(Number));
@@ -148,10 +153,10 @@ export function getEligibleCards(
   return store.cards.filter((card) => {
     const id = Number(card.id);
     if (excludedSet.has(id)) return false;
-    if (activePool === "box" && ownedSet.size > 0 && !ownedSet.has(id)) return false;
+    if (activePool === 'box' && ownedSet.size > 0 && !ownedSet.has(id)) return false;
     if (reqCat) {
       const cats = store.cardCategoriesMap.get(id);
-      if (!cats || !cats.has(reqCat)) return false;
+      if (!cats?.has(reqCat)) return false;
     }
     return true;
   });
@@ -161,7 +166,7 @@ export function getEligibleCards(
  * Builds a complete team from eligible cards.
  * Uses bounded top-candidate slices + pre-indexed link Sets to stay well under 50ms on 1,000+ cards.
  * @param {Array<Record<string, unknown>>} eligible
- * @param {import("./store.js").ScouterStore} store
+ * @param {import("../store.js").ScouterStore} store
  */
 export function solveTeam(eligible, store) {
   if (eligible.length === 0) {
@@ -240,7 +245,7 @@ export function solveTeam(eligible, store) {
   // Pick 2 own floaters + 1 Friend Lead (copy of best leader/anchor)
   const f1 = pickBest(topCandidates) ?? r1s1;
   const f2 = pickBest(topCandidates) ?? r2s1;
-  const friendLead = dedupedRanked[0];
+  const [friendLead] = dedupedRanked;
 
   const squad = [r1s1, r1s2, r2s1, r2s2, f1, f2, friendLead];
 
@@ -251,7 +256,7 @@ export function solveTeam(eligible, store) {
  * Computes live KPI metrics for the current 7-unit squad.
  * @param {Array<Record<string, unknown>>} squad
  * @param {Record<string, unknown> | null} event
- * @param {import("./store.js").ScouterStore} store
+ * @param {import("../store.js").ScouterStore} store
  */
 export function computeSquadMetrics(squad, event, store) {
   const [r1s1, r1s2, r2s1, r2s2, f1, f2, friend] = squad;

@@ -4,12 +4,12 @@
  * orchestration, and Python solver payload serialization and mapping.
  */
 
-import { SOLVE_TIMEOUT_MS, normalizePythonSlot } from "./solver_engine.js";
+import { normalizePythonSlot, SOLVE_TIMEOUT_MS } from './solver_engine.js';
 
 export const WARMUP_POLL_MS = 2_000;
 export const WARMUP_MAX_MS = 300_000;
 const WARMUP_TIMEOUT_MESSAGE =
-  "Catalog warm-up is still in progress on the server. Wait a moment and click Retry Solve.";
+  'Catalog warm-up is still in progress on the server. Wait a moment and click Retry Solve.';
 
 /**
  * Fetches `/api/health` once and returns its JSON payload or null.
@@ -17,7 +17,7 @@ const WARMUP_TIMEOUT_MESSAGE =
  */
 export async function fetchHealth(signal) {
   try {
-    const res = await fetch("./api/health", { signal });
+    const res = await fetch('./api/health', { signal });
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -32,7 +32,7 @@ export async function fetchHealth(signal) {
  * still reports `catalog_ready === false && catalog_warming === true`.
  * @param {AbortSignal} signal
  * @param {() => boolean} isCurrent
- * @param {import("./store.js").ScouterStore} store
+ * @param {import("../store.js").ScouterStore} store
  * @returns {Promise<boolean | "warming">}
  */
 export async function waitForCatalogReady(signal, isCurrent, store) {
@@ -41,7 +41,7 @@ export async function waitForCatalogReady(signal, isCurrent, store) {
   while (!signal.aborted && isCurrent() && Date.now() < deadline) {
     const health = await fetchHealth(signal);
     if (signal.aborted || !isCurrent()) return false;
-    if (!health || typeof health.catalog_ready !== "boolean") return true;
+    if (!health || typeof health.catalog_ready !== 'boolean') return true;
     store.catalogReady = health.catalog_ready;
     if (health.catalog_ready) return true;
     if (!health.catalog_warming) return true;
@@ -50,17 +50,17 @@ export async function waitForCatalogReady(signal, isCurrent, store) {
     await new Promise((resolve) => {
       const timer = globalThis.setTimeout(resolve, WARMUP_POLL_MS);
       signal.addEventListener(
-        "abort",
+        'abort',
         () => {
           globalThis.clearTimeout(timer);
           resolve(undefined);
         },
-        { once: true },
+        { once: true }
       );
     });
   }
   if (signal.aborted || !isCurrent()) return false;
-  return lastStillWarming ? "warming" : true;
+  return lastStillWarming ? 'warming' : true;
 }
 
 /**
@@ -70,7 +70,7 @@ export async function waitForCatalogReady(signal, isCurrent, store) {
  * @param {string | number} params.stageId
  * @param {number} params.difficulty
  * @param {string} params.mode
- * @param {import("./store.js").ScouterStore} params.store
+ * @param {import("../store.js").ScouterStore} params.store
  * @param {Array<string>} params.missionIds
  * @param {number} params.stageNum
  * @returns {string}
@@ -88,8 +88,8 @@ export function buildSolveRequestBody({
     eventId: event.id,
     stageId: stageId || 0,
     difficulty: difficulty || 5,
-    stageName: String(event.stage ?? "Stage 1"),
-    eventName: String(event.name ?? "Event"),
+    stageName: String(event.stage ?? 'Stage 1'),
+    eventName: String(event.name ?? 'Event'),
     mode,
     ownedIds: store.box.ownedIds,
     excludedIds: store.box.excludedIds,
@@ -103,11 +103,11 @@ export function buildSolveRequestBody({
  * Maps a raw Python `/api/solve` response into the 7-unit squad array.
  * Returns null when the response does not contain a complete rotation set.
  * @param {Record<string, unknown> | null} result
- * @param {import("./store.js").ScouterStore} store
+ * @param {import("../store.js").ScouterStore} store
  * @returns {{ squad: Array<Record<string, unknown>> } | null}
  */
 export function mapPythonSolveSquad(result, store) {
-  if (!result || result.ok !== true) return null;
+  if (result?.ok !== true) return null;
   const pyRot1 = Array.isArray(result.rot1)
     ? result.rot1.map((s) => normalizePythonSlot(s, store))
     : [];
@@ -141,14 +141,14 @@ export function mapPythonTacticalNotes(result) {
   if (!Array.isArray(result?.tactical_notes)) return null;
   return result.tactical_notes.slice(0, 14).map((n) => ({
     tone:
-      n?.severity === "critical" || n?.severity === "bad"
-        ? "is-error"
-        : n?.severity === "warn" || n?.severity === "warning"
-          ? "is-warn"
-          : "is-ok",
-    title: String(n?.title ?? n?.category ?? "Tactical Note"),
-    detail: String(n?.detail ?? ""),
-    timing: typeof n?.timing === "string" ? n.timing : "",
+      n?.severity === 'critical' || n?.severity === 'bad'
+        ? 'is-error'
+        : n?.severity === 'warn' || n?.severity === 'warning'
+          ? 'is-warn'
+          : 'is-ok',
+    title: String(n?.title ?? n?.category ?? 'Tactical Note'),
+    detail: String(n?.detail ?? ''),
+    timing: typeof n?.timing === 'string' ? n.timing : '',
   }));
 }
 
@@ -158,7 +158,7 @@ export function mapPythonTacticalNotes(result) {
  * @returns {Record<string, unknown> | null}
  */
 export function extractPythonLoadout(result) {
-  return result && result.loadout && typeof result.loadout === "object"
+  return result?.loadout && typeof result.loadout === 'object'
     ? /** @type {Record<string, unknown>} */ (result.loadout)
     : null;
 }
@@ -180,9 +180,9 @@ function createAttemptSignal(parentController) {
   };
 
   if (
-    typeof AbortSignal !== "undefined" &&
-    typeof AbortSignal.timeout === "function" &&
-    typeof AbortSignal.any === "function"
+    typeof AbortSignal !== 'undefined' &&
+    typeof AbortSignal.timeout === 'function' &&
+    typeof AbortSignal.any === 'function'
   ) {
     return {
       signal: AbortSignal.any([parentController.signal, AbortSignal.timeout(SOLVE_TIMEOUT_MS)]),
@@ -193,13 +193,13 @@ function createAttemptSignal(parentController) {
 
   const attemptController = new AbortController();
   parentController.signal.addEventListener(
-    "abort",
+    'abort',
     () => attemptController.abort(parentController.signal.reason),
-    { once: true },
+    { once: true }
   );
   fallbackTimer = globalThis.setTimeout(() => {
     timedOut = true;
-    attemptController.abort(new DOMException("Solver request timed out", "TimeoutError"));
+    attemptController.abort(new DOMException('Solver request timed out', 'TimeoutError'));
   }, SOLVE_TIMEOUT_MS);
 
   return {
@@ -213,7 +213,7 @@ function createAttemptSignal(parentController) {
  * Creates a stateful API client for `/api/solve` requests, abort/timeout/retry
  * orchestration, and `/api/health` warmup checks.
  * @param {object} options
- * @param {import("./store.js").ScouterStore} options.store
+ * @param {import("../store.js").ScouterStore} options.store
  * @param {() => void} options.onUpdate
  */
 export function createSolverApiClient({ store, onUpdate }) {
@@ -232,9 +232,7 @@ export function createSolverApiClient({ store, onUpdate }) {
 
   function abort() {
     if (activeController) {
-      activeController.abort(
-        new DOMException("Superseded by newer solve request", "AbortError"),
-      );
+      activeController.abort(new DOMException('Superseded by newer solve request', 'AbortError'));
       activeController = null;
     }
   }
@@ -257,7 +255,8 @@ export function createSolverApiClient({ store, onUpdate }) {
     abort();
     const controller = new AbortController();
     activeController = controller;
-    const requestSeq = ++seq;
+    seq += 1;
+    const requestSeq = seq;
     const isCurrent = () => requestSeq === seq;
 
     lastKey = key;
@@ -286,8 +285,8 @@ export function createSolverApiClient({ store, onUpdate }) {
         isWarmingUp = true;
         onUpdate();
         const ready = await waitForCatalogReady(controller.signal, isCurrent, store);
-        if (!ready || !isCurrent()) return;
-        if (ready === "warming") {
+        if (!(ready && isCurrent())) return;
+        if (ready === 'warming') {
           lastKey = key;
           result = null;
           error = WARMUP_TIMEOUT_MESSAGE;
@@ -301,9 +300,9 @@ export function createSolverApiClient({ store, onUpdate }) {
         attemptHandle?.cleanup();
         attemptHandle = createAttemptSignal(controller);
         try {
-          const res = await fetch("/api/solve", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
+          const res = await fetch('/api/solve', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
             signal: attemptHandle.signal,
             body: requestBody,
           });
@@ -332,15 +331,15 @@ export function createSolverApiClient({ store, onUpdate }) {
             lastKey = key;
             result = null;
             error =
-              typeof data?.error === "string" && data.error.trim()
+              typeof data?.error === 'string' && data.error.trim()
                 ? data.error.trim()
-                : "No valid team could satisfy the active stage and mission constraints.";
+                : 'No valid team could satisfy the active stage and mission constraints.';
           }
           return;
         } catch (err) {
           if (!isCurrent()) return;
-          const errName = err && typeof err === "object" && "name" in err ? String(err.name) : "";
-          const isTimeout = attemptHandle.didTimeout() || errName === "TimeoutError";
+          const errName = err && typeof err === 'object' && 'name' in err ? String(err.name) : '';
+          const isTimeout = attemptHandle.didTimeout() || errName === 'TimeoutError';
           if (isTimeout && attempt === 0 && !waitedForWarmup) {
             const health = await fetchHealth(controller.signal);
             if (!isCurrent()) return;
@@ -350,8 +349,8 @@ export function createSolverApiClient({ store, onUpdate }) {
               store.catalogReady = false;
               onUpdate();
               const ready = await waitForCatalogReady(controller.signal, isCurrent, store);
-              if (!ready || !isCurrent()) return;
-              if (ready === "warming") {
+              if (!(ready && isCurrent())) return;
+              if (ready === 'warming') {
                 lastKey = key;
                 result = null;
                 error = WARMUP_TIMEOUT_MESSAGE;
@@ -368,7 +367,7 @@ export function createSolverApiClient({ store, onUpdate }) {
             error = `Solver request timed out after ${Math.round(SOLVE_TIMEOUT_MS / 1000)}s. Click Retry Solve to try again.`;
             return;
           }
-          if (controller.signal.aborted || errName === "AbortError") {
+          if (controller.signal.aborted || errName === 'AbortError') {
             return;
           }
           available = false;

@@ -1,37 +1,55 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Dokkan Scouter — Event Clearing</title>
-    <link rel="icon" type="image/png" href="./assets/icons/dokkan-scouter-icon.png" />
-    <link rel="apple-touch-icon" href="./assets/icons/dokkan-scouter-icon.png" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="icon" type="image/png" href="./assets/icons/dokkan-scouter-icon.png">
+    <link rel="apple-touch-icon" href="./assets/icons/dokkan-scouter-icon.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
       href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap"
       rel="stylesheet"
-    />
-    <link rel="stylesheet" href="./styles/tokens.css" />
-    <link rel="stylesheet" href="./styles/base.css" />
-    <link rel="stylesheet" href="./styles/events.css" />
-    <link rel="stylesheet" href="./styles/solver.css" />
-    <link rel="stylesheet" href="./styles/box.css?v=20261227" />
-    <link rel="stylesheet" href="./styles/missions.css" />
-    <link rel="stylesheet" href="./styles/modals.css?v=20261227b" />
+    >
+    <link rel="stylesheet" href="./styles/base/tokens.css">
+    <link rel="stylesheet" href="./styles/base/base.css">
+    <link rel="stylesheet" href="./styles/views/events.css">
+    <link rel="stylesheet" href="./styles/views/events_table.css">
+    <link rel="stylesheet" href="./styles/solver/solver.css">
+    <link rel="stylesheet" href="./styles/solver/solver_rail.css">
+    <link rel="stylesheet" href="./styles/solver/solver_states.css">
+    <link rel="stylesheet" href="./styles/solver/solver_responsive.css">
+    <link rel="stylesheet" href="./styles/views/box.css?v=20261227">
+    <link rel="stylesheet" href="./styles/views/box_auras.css">
+    <link rel="stylesheet" href="./styles/views/box_shared.css">
+    <link rel="stylesheet" href="./styles/views/missions.css">
+    <link rel="stylesheet" href="./styles/modals/modals.css?v=20261227b">
+    <link rel="stylesheet" href="./styles/modals/modal_missions.css">
+    <link rel="stylesheet" href="./styles/modals/modal_boss.css">
+    <link rel="stylesheet" href="./styles/modals/modal_cmdk.css">
   </head>
   <body>
     <header class="site-header">
       <div class="container header-inner">
         <a class="brand" href="#events" aria-label="Dokkan Scouter Home">
-          <img class="brand-logo" src="./assets/icons/dokkan-scouter-icon.png" alt="" width="28" height="28" decoding="async" />
+          <img
+            class="brand-logo"
+            src="./assets/icons/dokkan-scouter-icon.png"
+            alt=""
+            width="28"
+            height="28"
+            decoding="async"
+          >
           <span class="brand-name">Dokkan Scouter</span>
           <span class="brand-version mono" id="web-version">v1.5.4</span>
         </a>
 
         <nav class="site-nav" aria-label="Primary">
           <ul class="nav-links" data-nav-group="primary">
-            <li><a class="nav-link" data-route="events" href="#events" aria-current="page">Events</a></li>
+            <li>
+              <a class="nav-link" data-route="events" href="#events" aria-current="page">Events</a>
+            </li>
             <li><a class="nav-link" data-route="solver" href="#solver">Solver</a></li>
             <li><a class="nav-link" data-route="box" href="#box">Box</a></li>
           </ul>
@@ -39,13 +57,30 @@
 
         <div class="header-actions">
           <button class="search-trigger" type="button" id="search-trigger" aria-label="Open search">
-            <span style="display:inline-flex;align-items:center;gap:7px;">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="search-trigger-label">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+              </svg>
               <span>Search…</span>
             </span>
-            <kbd class="search-kbd"><span class="kbd-sym">⌘</span><span class="kbd-key">K</span></kbd>
+            <kbd class="search-kbd"
+              ><span class="kbd-sym">⌘</span><span class="kbd-key">K</span></kbd
+            >
           </button>
-          <a class="box-pill" href="#box" id="box-pill">Box: <span class="mono" id="box-count">0</span></a>
+          <a class="box-pill" href="#box" id="box-pill"
+            >Box: <span class="mono" id="box-count">0</span></a
+          >
           <button
             class="menu-button"
             type="button"
@@ -54,8 +89,17 @@
             aria-controls="mobile-nav-menu"
             aria-label="Open navigation menu"
           >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
-              <path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
             </svg>
           </button>
           <div id="mobile-nav-menu" class="mobile-menu" popover="auto">
@@ -79,43 +123,141 @@
       </div>
     </main>
 
-    <dialog id="web-modal" class="v6-modal" closedby="any" aria-labelledby="web-modal-title"></dialog>
-    <dialog id="command-palette" class="v6-modal v6-cmdk" closedby="any" aria-label="Quick search events and units"></dialog>
+    <dialog
+      id="web-modal"
+      class="v6-modal"
+      closedby="any"
+      aria-labelledby="web-modal-title"
+    ></dialog>
+    <dialog
+      id="command-palette"
+      class="v6-modal v6-cmdk"
+      closedby="any"
+      aria-label="Quick search events and units"
+    ></dialog>
 
     <nav class="bottom-tab-bar" aria-label="Mobile Navigation">
       <a class="bottom-tab-link" data-route="events" href="#events" aria-current="page">
-        <svg class="bottom-tab-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg
+          class="bottom-tab-icon"
+          width="22"
+          height="22"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.75"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
           <circle class="tab-tint" cx="12" cy="12" r="8.5" />
           <path d="M7.2 8.2C7.9 6.9 9.1 6.1 10.5 5.9" opacity="0.65" stroke-width="1.25" />
-          <path fill="currentColor" stroke="none" d="M12 6.95l.46 1.22 1.3.06-1.02.81.34 1.26-1.08-.72-1.08.72.34-1.26-1.02-.81 1.3-.06zM9.1 10.35l.46 1.22 1.3.06-1.02.81.34 1.26-1.08-.72-1.08.72.34-1.26-1.02-.81 1.3-.06zM14.9 10.35l.46 1.22 1.3.06-1.02.81.34 1.26-1.08-.72-1.08.72.34-1.26-1.02-.81 1.3-.06zM12 13.35l.46 1.22 1.3.06-1.02.81.34 1.26-1.08-.72-1.08.72.34-1.26-1.02-.81 1.3-.06z" />
+          <path
+            fill="currentColor"
+            stroke="none"
+            d="M12 6.95l.46 1.22 1.3.06-1.02.81.34 1.26-1.08-.72-1.08.72.34-1.26-1.02-.81 1.3-.06zM9.1 10.35l.46 1.22 1.3.06-1.02.81.34 1.26-1.08-.72-1.08.72.34-1.26-1.02-.81 1.3-.06zM14.9 10.35l.46 1.22 1.3.06-1.02.81.34 1.26-1.08-.72-1.08.72.34-1.26-1.02-.81 1.3-.06zM12 13.35l.46 1.22 1.3.06-1.02.81.34 1.26-1.08-.72-1.08.72.34-1.26-1.02-.81 1.3-.06z"
+          />
         </svg>
         <span>Events</span>
       </a>
       <a class="bottom-tab-link" data-route="solver" href="#solver">
-        <svg class="bottom-tab-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path class="tab-tint" d="M3.5 9.2C3.5 7.7 4.7 6.5 6.2 6.5H14.5C15.6 6.5 16.5 7.4 16.5 8.5V14.2C16.5 15.8 15.2 17.2 13.5 17.2H6.8C5 17.2 3.5 15.7 3.5 13.9Z" />
-          <path d="M16.5 9H19.1C19.9 9 20.6 9.7 20.6 10.5V13.9C20.6 14.7 19.9 15.4 19.1 15.4H16.5" />
+        <svg
+          class="bottom-tab-icon"
+          width="22"
+          height="22"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.75"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path
+            class="tab-tint"
+            d="M3.5 9.2C3.5 7.7 4.7 6.5 6.2 6.5H14.5C15.6 6.5 16.5 7.4 16.5 8.5V14.2C16.5 15.8 15.2 17.2 13.5 17.2H6.8C5 17.2 3.5 15.7 3.5 13.9Z"
+          />
+          <path
+            d="M16.5 9H19.1C19.9 9 20.6 9.7 20.6 10.5V13.9C20.6 14.7 19.9 15.4 19.1 15.4H16.5"
+          />
           <circle cx="10" cy="11.85" r="2.5" stroke-width="1.45" />
-          <path d="M10 8.1V9.4M10 14.3V15.6M6.25 11.85H7.55M12.45 11.85H13.75" stroke-width="1.35" />
+          <path
+            d="M10 8.1V9.4M10 14.3V15.6M6.25 11.85H7.55M12.45 11.85H13.75"
+            stroke-width="1.35"
+          />
         </svg>
         <span>Solver</span>
       </a>
       <a class="bottom-tab-link" data-route="box" href="#box">
-        <svg class="bottom-tab-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect class="tab-tint" x="3.6" y="4.8" width="11" height="14.5" rx="2.3" transform="rotate(-12 9.1 12.05)" stroke-width="1.5" />
+        <svg
+          class="bottom-tab-icon"
+          width="22"
+          height="22"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <rect
+            class="tab-tint"
+            x="3.6"
+            y="4.8"
+            width="11"
+            height="14.5"
+            rx="2.3"
+            transform="rotate(-12 9.1 12.05)"
+            stroke-width="1.5"
+          />
           <rect x="9.2" y="4.2" width="11.5" height="15" rx="2.4" fill="var(--bg-surface)" />
-          <path fill="currentColor" stroke="none" d="M14.95 7.4l.9 2.2 2.25.2-1.75 1.4.55 2.2-1.95-1.2-1.95 1.2.55-2.2-1.75-1.4 2.25-.2z" />
+          <path
+            fill="currentColor"
+            stroke="none"
+            d="M14.95 7.4l.9 2.2 2.25.2-1.75 1.4.55 2.2-1.95-1.2-1.95 1.2.55-2.2-1.75-1.4 2.25-.2z"
+          />
           <path d="M11.6 15.7H18.3" stroke-width="1.45" />
         </svg>
         <span>Box</span>
       </a>
       <a class="bottom-tab-link" data-route="missions" href="#missions">
-        <svg class="bottom-tab-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg
+          class="bottom-tab-icon"
+          width="22"
+          height="22"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
           <rect class="tab-tint" x="3.5" y="4.8" width="13.5" height="16" rx="2.6" />
-          <rect x="7.55" y="3.4" width="5.4" height="2.3" rx="1.15" fill="currentColor" stroke="none" />
-          <path d="M6.4 10.9L7.9 12.4L10.4 9.6M6.4 15.6L7.9 17.1L10.4 14.3M12.2 11.1H14.2M12.2 15.8H14.2" stroke-width="1.45" />
-          <path fill="var(--bg-surface)" stroke="none" d="M18.2 1.8L21.8 4.1V8.7L18.2 11L14.6 8.7V4.1Z" />
-          <path class="tab-tint" d="M18.2 2.2L21.3 4.2V8.5L18.2 10.5L15.1 8.5V4.2Z" stroke-width="1.4" />
+          <rect
+            x="7.55"
+            y="3.4"
+            width="5.4"
+            height="2.3"
+            rx="1.15"
+            fill="currentColor"
+            stroke="none"
+          />
+          <path
+            d="M6.4 10.9L7.9 12.4L10.4 9.6M6.4 15.6L7.9 17.1L10.4 14.3M12.2 11.1H14.2M12.2 15.8H14.2"
+            stroke-width="1.45"
+          />
+          <path
+            fill="var(--bg-surface)"
+            stroke="none"
+            d="M18.2 1.8L21.8 4.1V8.7L18.2 11L14.6 8.7V4.1Z"
+          />
+          <path
+            class="tab-tint"
+            d="M18.2 2.2L21.3 4.2V8.5L18.2 10.5L15.1 8.5V4.2Z"
+            stroke-width="1.4"
+          />
           <path d="M18.2 4.3L19.6 5.3V7.4L18.2 8.4L16.8 7.4V5.3Z" stroke-width="0.9" />
         </svg>
         <span>Missions</span>
@@ -123,36 +265,38 @@
     </nav>
 
     <script type="module">
-      import { initBoxView } from "./js/box.js";
-      import { initEventsView } from "./js/events.js";
-      import { initMissionsView } from "./js/missions.js";
-      import { initModals } from "./js/modals.js";
-      import { initSolverView } from "./js/solver.js";
-      import { parseHashRoute, store } from "./js/store.js";
+      import { initModals } from './js/modals/modals.js';
+      import { initSolverView } from './js/solver/solver.js';
+      import { parseHashRoute, store } from './js/store.js';
+      import { initBoxView } from './js/views/box.js';
+      import { initEventsView } from './js/views/events.js';
+      import { initMissionsView } from './js/views/missions.js';
 
       const viewPanels = {
-        events: document.getElementById("view-events"),
-        solver: document.getElementById("view-solver"),
-        box: document.getElementById("view-box"),
-        missions: document.getElementById("view-missions"),
+        events: document.getElementById('view-events'),
+        solver: document.getElementById('view-solver'),
+        box: document.getElementById('view-box'),
+        missions: document.getElementById('view-missions'),
       };
 
       const eventsView = viewPanels.events ? initEventsView(viewPanels.events, store) : null;
       const solverView = viewPanels.solver ? initSolverView(viewPanels.solver, store) : null;
       const boxView = viewPanels.box ? initBoxView(viewPanels.box, store) : null;
-      const missionsView = viewPanels.missions ? initMissionsView(viewPanels.missions, store) : null;
+      const missionsView = viewPanels.missions
+        ? initMissionsView(viewPanels.missions, store)
+        : null;
       initModals(store);
 
       function syncNav(activeRoute) {
-        document.querySelectorAll("[data-route]").forEach((el) => {
-          const isMatch = el.getAttribute("data-route") === activeRoute;
-          el.classList.toggle("is-active", isMatch);
+        for (const el of document.querySelectorAll('[data-route]')) {
+          const isMatch = el.getAttribute('data-route') === activeRoute;
+          el.classList.toggle('is-active', isMatch);
           if (isMatch) {
-            el.setAttribute("aria-current", "page");
+            el.setAttribute('aria-current', 'page');
           } else {
-            el.removeAttribute("aria-current");
+            el.removeAttribute('aria-current');
           }
-        });
+        }
       }
 
       function syncViews(s) {
@@ -162,19 +306,19 @@
             panel.hidden = name !== activeRoute;
           }
         }
-        if (activeRoute === "events") {
+        if (activeRoute === 'events') {
           eventsView?.render();
-        } else if (activeRoute === "solver") {
+        } else if (activeRoute === 'solver') {
           solverView?.render(s.route.eventId);
-        } else if (activeRoute === "box") {
+        } else if (activeRoute === 'box') {
           boxView?.render();
-        } else if (activeRoute === "missions") {
+        } else if (activeRoute === 'missions') {
           missionsView?.render(s.route.eventId);
         }
       }
 
       store.subscribe((s) => {
-        const countEl = document.getElementById("box-count");
+        const countEl = document.getElementById('box-count');
         if (countEl) {
           countEl.textContent = String(Math.max(0, s.cards.length - s.box.excludedIds.length));
         }
@@ -182,19 +326,19 @@
         syncViews(s);
       });
 
-      const mobileMenu = document.getElementById("mobile-nav-menu");
+      const mobileMenu = document.getElementById('mobile-nav-menu');
 
       function closeMobileMenu() {
-        if (mobileMenu?.matches(":popover-open")) {
+        if (mobileMenu?.matches(':popover-open')) {
           mobileMenu.hidePopover();
         }
       }
 
-      mobileMenu?.querySelectorAll("a").forEach((link) => {
-        link.addEventListener("click", closeMobileMenu);
-      });
+      for (const link of mobileMenu?.querySelectorAll('a') ?? []) {
+        link.addEventListener('click', closeMobileMenu);
+      }
 
-      globalThis.addEventListener("hashchange", () => {
+      globalThis.addEventListener('hashchange', () => {
         closeMobileMenu();
         store.route = parseHashRoute();
         store.emit();
@@ -202,25 +346,27 @@
 
       syncViews(store);
 
-      fetch("./api/health")
+      fetch('./api/health')
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
-          const el = document.getElementById("web-version");
+          const el = document.getElementById('web-version');
           if (el && data?.version) el.textContent = `v${data.version}`;
-          if (typeof data?.catalog_ready === "boolean") store.catalogReady = data.catalog_ready;
+          if (typeof data?.catalog_ready === 'boolean') store.catalogReady = data.catalog_ready;
         })
-        .catch(() => {});
+        .catch(() => {
+          /* ignore health check failures on static hosting */
+        });
 
       store.init().catch((err) => {
         const msg = err instanceof Error ? err.message : String(err);
         if (viewPanels.events) {
-          const card = document.createElement("div");
-          card.className = "v6-card state-card";
-          const title = document.createElement("h2");
-          title.className = "state-title";
-          title.textContent = "Data Load Error";
-          const desc = document.createElement("p");
-          desc.className = "state-desc";
+          const card = document.createElement('div');
+          card.className = 'v6-card state-card';
+          const title = document.createElement('h2');
+          title.className = 'state-title';
+          title.textContent = 'Data Load Error';
+          const desc = document.createElement('p');
+          desc.className = 'state-desc';
           desc.textContent = msg;
           card.append(title, desc);
           viewPanels.events.replaceChildren(card);

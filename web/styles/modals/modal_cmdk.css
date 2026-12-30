@@ -1,0 +1,421 @@
+/* Modal 03: Share Build & Local JSON */
+.share-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+}
+
+.share-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.share-url-mono {
+  flex: 1;
+  min-inline-size: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 28px;
+  border: 1px dashed var(--border-subtle);
+  border-radius: 10px;
+  background-color: var(--bg-surface);
+  text-align: center;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.dropzone:hover,
+.dropzone.is-dragover {
+  border-color: var(--accent-orange);
+  background-color: rgb(249 115 22 / 0.06);
+}
+
+.dropzone-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.dropzone-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.dropzone-status {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--status-success);
+}
+
+.dropzone-status.is-error {
+  color: var(--status-error);
+}
+
+/* Command Palette (⌘K) */
+.v6-cmdk {
+  inline-size: min(94dvw, 660px);
+  padding: 0;
+  overflow: hidden;
+}
+
+.cmdk-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.cmdk-input {
+  flex: 1;
+  min-inline-size: 0;
+  background: transparent;
+  border: 0;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  outline: none;
+}
+
+.cmdk-input::placeholder {
+  color: var(--text-muted);
+}
+
+.cmdk-results {
+  max-block-size: min(60dvh, 420px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px 14px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cmdk-group-label {
+  padding: 6px 10px 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.cmdk-item {
+  inline-size: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  text-align: start;
+  color: var(--text-primary);
+  transition: background-color 100ms ease;
+}
+
+.cmdk-item:hover,
+.cmdk-item.is-active {
+  background-color: var(--bg-hover);
+}
+
+.cmdk-item-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.cmdk-thumb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.cmdk-thumb.is-unit {
+  position: relative;
+  inline-size: 42px;
+  block-size: 42px;
+  border: 0;
+  background: transparent;
+}
+
+.cmdk-thumb.is-unit .cmdk-unit-bg {
+  position: relative;
+  z-index: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.cmdk-thumb.is-unit .cmdk-unit-art {
+  position: absolute;
+  z-index: 1;
+  inline-size: 125.5%;
+  block-size: auto;
+  top: -17.5%;
+  left: 50%;
+  transform: translateX(-50%);
+  object-fit: cover;
+  display: block;
+}
+
+.cmdk-thumb.is-event {
+  inline-size: 160px;
+  block-size: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+}
+
+.cmdk-thumb.is-event.is-fallback {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+}
+
+.cmdk-thumb.is-event img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.cmdk-eza-badge {
+  block-size: 18px;
+  inline-size: auto;
+  object-fit: contain;
+  display: block;
+}
+
+.cmdk-type-badge {
+  inline-size: 22px;
+  block-size: 22px;
+  object-fit: contain;
+  display: block;
+}
+
+.cmdk-rarity-badge {
+  block-size: 20px;
+  inline-size: auto;
+  object-fit: contain;
+  display: block;
+}
+
+.cmdk-item-title {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: clip;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmdk-item-sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  overflow: clip;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmdk-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.cmdk-unit-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 24px 24px;
+  padding: 18px 20px 14px;
+}
+
+.cmdk-unit-tile {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.cmdk-empty {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+/* =====================================================================
+   Responsive Breakpoints
+   ===================================================================== */
+
+/* SM <= 639px */
+@media (max-width: 639px) {
+  .v6-modal,
+  .v6-modal[data-modal-size="580"],
+  .v6-modal[data-modal-size="620"],
+  .v6-modal[open]:has(.v6-unit-modal),
+  .v6-modal[open]:has(.v6-boss-modal) {
+    inline-size: calc(100dvw - 16px);
+    block-size: min(calc(100dvh - 16px), 92dvh);
+    max-block-size: 92dvh;
+    border-radius: var(--radius-lg);
+  }
+
+  .v6-unit-body-row {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .v6-unit-portrait {
+    max-inline-size: 190px;
+    align-self: center;
+  }
+
+  .v6-unit-kpi-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .v6-forms-list {
+    grid-template-columns: 1fr;
+  }
+
+  .v6-unit-footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .v6-unit-footer button {
+    inline-size: 100%;
+    justify-content: center;
+  }
+
+  .v6-modal-inner {
+    padding: 16px;
+  }
+
+  .mission-row {
+    flex-wrap: wrap;
+  }
+
+  .v6-cmdk {
+    block-size: auto;
+    max-block-size: min(88dvh, 680px);
+  }
+
+  .v6-cmdk[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .cmdk-input-wrap {
+    padding: 12px 14px;
+    flex-shrink: 0;
+  }
+
+  .cmdk-results {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    max-block-size: none;
+    gap: 6px;
+    padding: 6px 10px 14px;
+  }
+
+  .cmdk-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px 10px;
+    padding: 8px;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+  }
+
+  .cmdk-item:hover,
+  .cmdk-item.is-active {
+    background-color: var(--bg-hover);
+    border-color: var(--border-strong);
+  }
+
+  .cmdk-thumb.is-event {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    inline-size: 100%;
+    block-size: auto;
+    aspect-ratio: 500 / 110;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    overflow: hidden;
+  }
+
+  .cmdk-thumb.is-event.is-fallback {
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+  }
+
+  .cmdk-thumb.is-event img {
+    object-fit: cover;
+    object-position: center;
+  }
+
+  .cmdk-item-main {
+    grid-column: 1;
+    grid-row: 2;
+    gap: 1px;
+  }
+
+  .cmdk-item .badge-cat {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: center;
+    justify-self: end;
+  }
+
+  .cmdk-item-title {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.25;
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+
+  .cmdk-item-sub {
+    font-size: 11px;
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+
+  .cmdk-unit-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 22px 20px;
+    padding: 16px 16px 12px;
+  }
+}

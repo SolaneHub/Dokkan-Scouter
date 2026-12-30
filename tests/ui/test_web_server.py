@@ -376,9 +376,9 @@ def test_live_web_server_e2e_against_real_web_dir() -> None:
         status_index, _ct_index, index_html = server.get_text("/")
         assert status_index == 200
         assert "js/store.js" in index_html
-        assert "js/solver.js" in index_html
+        assert "js/solver/solver.js" in index_html
 
-        status_js, ct_js, js_body = server.get_text("/js/solver_api.js")
+        status_js, ct_js, js_body = server.get_text("/js/solver/solver_api.js")
         assert status_js == 200
         assert "javascript" in ct_js.lower()
         assert "/api/solve" in js_body

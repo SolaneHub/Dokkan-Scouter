@@ -4,7 +4,7 @@
  * between #view-missions, Modal 04 (Event Missions & Bundles), and #view-solver.
  */
 
-const MISSIONS_STORAGE_KEY = "dokkan_scouter_missions_v1";
+const MISSIONS_STORAGE_KEY = 'dokkan_scouter_missions_v1';
 
 /** @type {Set<() => void>} */
 const missionListeners = new Set();
@@ -36,12 +36,12 @@ export function consumeMissionHandoff(eventId) {
 
 /** @param {unknown} value */
 function escapeHtml(value) {
-  return String(value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
 }
 
 /** @returns {Record<string, string[]>} */
@@ -50,7 +50,7 @@ function readMissionStore() {
     const raw = globalThis.localStorage?.getItem(MISSIONS_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? parsed : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
   }
@@ -81,7 +81,7 @@ function emitMissionsChanged() {
 
 /**
  * Resolves the active event object from an optional eventId.
- * @param {import("./store.js").ScouterStore} store
+ * @param {import("../store.js").ScouterStore} store
  * @param {string | null | undefined} preferredId
  * @returns {Record<string, unknown> | null}
  */
@@ -100,7 +100,7 @@ export function resolveMissionEvent(store, preferredId) {
  * @returns {Set<string>}
  */
 export function getSelectedMissionIds(event) {
-  const eventId = String(event?.id ?? "");
+  const eventId = String(event?.id ?? '');
   const map = readMissionStore();
   const stored = map[eventId];
   if (Array.isArray(stored)) {
@@ -121,15 +121,18 @@ export function setSelectedMissionIds(eventId, ids) {
   emitMissionsChanged();
 }
 
+const MISSION_6_ALLIES_RE = /Clear with 6 (.+?) allies/i;
+const DRAGON_STONE_REWARD_RE = /(\d+)\s*Dragon Stone/i;
+
 /**
  * Extracts category requirement text from a mission object if present.
  * @param {Record<string, unknown>} mission
  * @returns {string | null}
  */
 export function extractMissionCategory(mission) {
-  const req = String(mission?.requirement ?? "");
-  const match = req.match(/Clear with 6 (.+?) allies/i);
-  return match && match[1] ? match[1].trim() : null;
+  const req = String(mission?.requirement ?? '');
+  const match = req.match(MISSION_6_ALLIES_RE);
+  return match?.[1] ? match[1].trim() : null;
 }
 
 /**
@@ -139,8 +142,8 @@ export function extractMissionCategory(mission) {
 export function countDragonStones(missions) {
   let total = 0;
   for (const m of missions) {
-    const reward = String(m?.reward ?? "");
-    const match = reward.match(/(\d+)\s*Dragon Stone/i);
+    const reward = String(m?.reward ?? '');
+    const match = reward.match(DRAGON_STONE_REWARD_RE);
     if (match) {
       total += Number(match[1]);
     }
@@ -170,21 +173,21 @@ export function renderBundlesMarkup(event, optimizerOn) {
 
   return ordered
     .map((bundle) => {
-      const id = String(bundle?.id ?? "");
+      const id = String(bundle?.id ?? '');
       const label = String(bundle?.label ?? id);
       const ids = Array.isArray(bundle?.mission_ids) ? bundle.mission_ids.map(String) : [];
-      const included = missions.filter((m) => ids.includes(String(m?.id ?? "")));
+      const included = missions.filter((m) => ids.includes(String(m?.id ?? '')));
       const stones = countDragonStones(included);
       return `
         <article class="bundle-card">
           <div class="bundle-card-top">
-            <span class="bundle-eyebrow">${optimizerOn ? "Single-Run Bundle" : "Mission Bundle"}</span>
-            ${stones > 0 ? `<span class="bundle-stone-badge">${stones} DS</span>` : ""}
+            <span class="bundle-eyebrow">${optimizerOn ? 'Single-Run Bundle' : 'Mission Bundle'}</span>
+            ${stones > 0 ? `<span class="bundle-stone-badge">${stones} DS</span>` : ''}
           </div>
           <h3 class="bundle-title">${escapeHtml(label)}</h3>
-          <div class="bundle-meta">${included.length} mission${included.length === 1 ? "" : "s"} cleared in 1 run</div>
+          <div class="bundle-meta">${included.length} mission${included.length === 1 ? '' : 's'} cleared in 1 run</div>
           <div class="bundle-missions-preview">
-            ${included.map((m) => `<span class="mission-chip">${escapeHtml(m?.label ?? "")}</span>`).join("")}
+            ${included.map((m) => `<span class="mission-chip">${escapeHtml(m?.label ?? '')}</span>`).join('')}
           </div>
           <div class="bundle-card-footer">
             <button type="button" class="btn-primary" data-apply-bundle="${escapeHtml(id)}">
@@ -194,7 +197,7 @@ export function renderBundlesMarkup(event, optimizerOn) {
         </article>
       `;
     })
-    .join("");
+    .join('');
 }
 
 /**
@@ -210,38 +213,38 @@ export function renderMissionsChecklistMarkup(event, selectedIds) {
 
   return missions
     .map((mission) => {
-      const id = String(mission?.id ?? "");
+      const id = String(mission?.id ?? '');
       const checked = selectedIds.has(id);
       const cat = extractMissionCategory(mission);
-      const reward = String(mission?.reward ?? "");
+      const reward = String(mission?.reward ?? '');
       return `
         <li>
-          <label class="mission-row ${checked ? "is-checked" : ""}">
+          <label class="mission-row ${checked ? 'is-checked' : ''}">
             <input
               type="checkbox"
               class="mission-checkbox"
               data-mission-check="${escapeHtml(id)}"
-              ${checked ? "checked" : ""}
+              ${checked ? 'checked' : ''}
             />
             <span class="mission-body">
               <span class="mission-label">${escapeHtml(mission?.label ?? id)}</span>
-              <span class="mission-req">${escapeHtml(mission?.requirement ?? "")}</span>
+              <span class="mission-req">${escapeHtml(mission?.requirement ?? '')}</span>
             </span>
             <span class="mission-badges">
-              ${cat ? `<span class="mission-cat-pill">${escapeHtml(cat)}</span>` : ""}
-              ${reward ? `<span class="mission-reward-pill">${escapeHtml(reward)}</span>` : ""}
+              ${cat ? `<span class="mission-cat-pill">${escapeHtml(cat)}</span>` : ''}
+              ${reward ? `<span class="mission-reward-pill">${escapeHtml(reward)}</span>` : ''}
             </span>
           </label>
         </li>
       `;
     })
-    .join("");
+    .join('');
 }
 
 /**
  * Initializes and binds View 04 · Event Missions & Bundles (#view-missions).
  * @param {HTMLElement} container
- * @param {import("./store.js").ScouterStore} store
+ * @param {import("../store.js").ScouterStore} store
  */
 export function initMissionsView(container, store) {
   let optimizerOn = true;
@@ -275,17 +278,16 @@ export function initMissionsView(container, store) {
     currentEventId = String(event.id);
     const missions = Array.isArray(event.missions) ? event.missions : [];
     const selectedIds = getSelectedMissionIds(event);
-    const selectedMissions = missions.filter((m) => selectedIds.has(String(m?.id ?? "")));
+    const selectedMissions = missions.filter((m) => selectedIds.has(String(m?.id ?? '')));
     const totalStones = countDragonStones(selectedMissions);
 
     const eventOptions = store.events
       .map((ev) => {
         const stagesCount = Array.isArray(ev.stages) ? ev.stages.length : 0;
-        const stageSummary =
-          stagesCount > 1 ? `${stagesCount} stages` : String(ev.stage ?? "");
-        return `<option value="${escapeHtml(ev.id)}" ${String(ev.id) === currentEventId ? "selected" : ""}>${escapeHtml(ev.name)}${stageSummary ? ` — ${escapeHtml(stageSummary)}` : ""}</option>`;
+        const stageSummary = stagesCount > 1 ? `${stagesCount} stages` : String(ev.stage ?? '');
+        return `<option value="${escapeHtml(ev.id)}" ${String(ev.id) === currentEventId ? 'selected' : ''}>${escapeHtml(ev.name)}${stageSummary ? ` — ${escapeHtml(stageSummary)}` : ''}</option>`;
       })
-      .join("");
+      .join('');
 
     const stagesCount = Array.isArray(event.stages) ? event.stages.length : 0;
 
@@ -295,14 +297,14 @@ export function initMissionsView(container, store) {
           <div class="missions-header-left">
             <span class="missions-eyebrow">Event Missions &amp; Bundles</span>
             <h1 class="missions-title">${escapeHtml(event.name)}</h1>
-            <p class="missions-subtitle">${escapeHtml(event.stage ?? "")}${stagesCount > 1 ? ` (${stagesCount} stages)` : ""} · ${missions.length} missions available</p>
+            <p class="missions-subtitle">${escapeHtml(event.stage ?? '')}${stagesCount > 1 ? ` (${stagesCount} stages)` : ''} · ${missions.length} missions available</p>
           </div>
           <div class="missions-header-controls">
             <select class="solver-select" id="missions-event-select" aria-label="Choose event">
               ${eventOptions}
             </select>
             <label class="optimizer-toggle">
-              <input type="checkbox" class="optimizer-switch" id="bundle-optimizer-toggle" ${optimizerOn ? "checked" : ""} />
+              <input type="checkbox" class="optimizer-switch" id="bundle-optimizer-toggle" ${optimizerOn ? 'checked' : ''} />
               <span>Bundle Clear Optimizer</span>
             </label>
           </div>
@@ -318,7 +320,7 @@ export function initMissionsView(container, store) {
             </div>
           </section>
         `
-            : ""
+            : ''
         }
 
         <section class="v6-card missions-checklist-card" aria-label="Missions checklist">
@@ -339,8 +341,8 @@ export function initMissionsView(container, store) {
 
           <div class="missions-action-bar">
             <span class="missions-selection-summary">
-              <strong class="mono">${selectedMissions.length}</strong> mission${selectedMissions.length === 1 ? "" : "s"} selected
-              ${totalStones > 0 ? ` · <span class="mono" style="color:var(--status-warn);">${totalStones} Dragon Stones</span>` : ""}
+              <strong class="mono">${selectedMissions.length}</strong> mission${selectedMissions.length === 1 ? '' : 's'} selected
+              ${totalStones > 0 ? ` · <span class="mono" style="color:var(--status-warn);">${totalStones} Dragon Stones</span>` : ''}
             </span>
             <button type="button" class="btn-primary" id="btn-solve-selected-missions">
               Solve Selected Missions →
@@ -350,35 +352,35 @@ export function initMissionsView(container, store) {
       </div>
     `;
 
-    container.querySelector("#missions-event-select")?.addEventListener("change", (e) => {
+    container.querySelector('#missions-event-select')?.addEventListener('change', (e) => {
       if (e.currentTarget instanceof HTMLSelectElement) {
         currentEventId = e.currentTarget.value;
-        store.navigate("missions", currentEventId);
+        store.navigate('missions', currentEventId);
       }
     });
 
-    container.querySelector("#bundle-optimizer-toggle")?.addEventListener("change", (e) => {
+    container.querySelector('#bundle-optimizer-toggle')?.addEventListener('change', (e) => {
       if (e.currentTarget instanceof HTMLInputElement) {
         optimizerOn = e.currentTarget.checked;
         render(currentEventId);
       }
     });
 
-    container.querySelector("#btn-missions-all")?.addEventListener("click", () => {
+    container.querySelector('#btn-missions-all')?.addEventListener('click', () => {
       setSelectedMissionIds(
-        currentEventId ?? "",
-        missions.map((m) => String(m?.id ?? "")).filter(Boolean),
+        currentEventId ?? '',
+        missions.map((m) => String(m?.id ?? '')).filter(Boolean)
       );
       render(currentEventId);
     });
 
-    container.querySelector("#btn-missions-clear")?.addEventListener("click", () => {
-      setSelectedMissionIds(currentEventId ?? "", []);
+    container.querySelector('#btn-missions-clear')?.addEventListener('click', () => {
+      setSelectedMissionIds(currentEventId ?? '', []);
       render(currentEventId);
     });
 
-    for (const cb of container.querySelectorAll("[data-mission-check]")) {
-      cb.addEventListener("change", () => {
+    for (const cb of container.querySelectorAll('[data-mission-check]')) {
+      cb.addEventListener('change', () => {
         if (!(cb instanceof HTMLInputElement)) return;
         const mId = cb.dataset.missionCheck;
         if (!mId) return;
@@ -388,32 +390,32 @@ export function initMissionsView(container, store) {
         } else {
           next.delete(mId);
         }
-        setSelectedMissionIds(currentEventId ?? "", next);
+        setSelectedMissionIds(currentEventId ?? '', next);
         render(currentEventId);
       });
     }
 
-    for (const btn of container.querySelectorAll("[data-apply-bundle]")) {
-      btn.addEventListener("click", () => {
-        const bundleId = btn.getAttribute("data-apply-bundle");
+    for (const btn of container.querySelectorAll('[data-apply-bundle]')) {
+      btn.addEventListener('click', () => {
+        const bundleId = btn.getAttribute('data-apply-bundle');
         const bundles = Array.isArray(event.bundles) ? event.bundles : [];
-        const bundle = bundles.find((b) => String(b?.id ?? "") === bundleId);
+        const bundle = bundles.find((b) => String(b?.id ?? '') === bundleId);
         if (bundle && Array.isArray(bundle.mission_ids)) {
-          setSelectedMissionIds(currentEventId ?? "", bundle.mission_ids.map(String));
+          setSelectedMissionIds(currentEventId ?? '', bundle.mission_ids.map(String));
         }
         markMissionHandoff(currentEventId);
-        store.navigate("solver", currentEventId);
+        store.navigate('solver', currentEventId);
       });
     }
 
-    container.querySelector("#btn-solve-selected-missions")?.addEventListener("click", () => {
+    container.querySelector('#btn-solve-selected-missions')?.addEventListener('click', () => {
       markMissionHandoff(currentEventId);
-      store.navigate("solver", currentEventId);
+      store.navigate('solver', currentEventId);
     });
   }
 
   subscribeMissions(() => {
-    if (store.route.route === "missions") {
+    if (store.route.route === 'missions') {
       render(currentEventId);
     }
   });

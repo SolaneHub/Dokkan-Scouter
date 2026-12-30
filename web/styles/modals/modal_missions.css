@@ -1,0 +1,484 @@
+/* Modal 04: Stage Missions & Bundles — 1:1 Figma 15:2 */
+.v6-modal[open]:has(.v6-missions-modal) {
+  max-inline-size: min(680px, calc(100dvw - 32px));
+  border-radius: var(--radius-xl, 20px);
+  background-color: var(--bg-elevated, #13161b);
+  border: 1px solid var(--border-subtle, #22262f);
+  box-shadow:
+    0 24px 64px -16px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+}
+
+.v6-missions-modal {
+  padding: 24px;
+  gap: 18px;
+}
+
+.v6-missions-modal .v6-modal-title {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.5px;
+  line-height: 1.25;
+}
+
+.v6-missions-modal .v6-modal-close {
+  inline-size: 32px;
+  block-size: 32px;
+  border-radius: var(--radius-sm, 6px);
+  background-color: var(--bg-hover, #191d24);
+  border: 1px solid var(--border-subtle, #22262f);
+}
+
+.v6-missions-modal .v6-unit-footer {
+  padding: 0;
+  border-block-start: 0;
+  background-color: transparent;
+  margin-block-start: 0;
+}
+
+.v6-missions-modal .v6-btn-partners {
+  block-size: 36px;
+  padding: 9px 16px;
+  border-radius: var(--radius-md, 10px);
+  background-color: var(--accent-orange, #f97316);
+  color: var(--text-on-accent, #08090a);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.v6-missions-sub {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.v6-forms-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.v6-unit-art-col .v6-forms-box {
+  padding: 8px 10px;
+}
+
+.v6-unit-art-col .v6-form-card {
+  gap: 10px;
+  padding: 6px 8px;
+}
+
+.v6-unit-art-col .v6-form-icon {
+  inline-size: 36px;
+  block-size: 36px;
+  margin: 4px 4px 2px 4px;
+}
+
+.v6-unit-art-col .v6-form-name {
+  font-size: 11.5px;
+}
+
+.v6-unit-art-col .v6-form-meta {
+  font-size: 10px;
+}
+
+.v6-unit-art-col .v6-form-links {
+  display: none;
+}
+
+.v6-form-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 10px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  text-align: start;
+  inline-size: 100%;
+  font: inherit;
+  color: inherit;
+}
+
+.v6-form-card.is-clickable {
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    transform 120ms ease;
+}
+
+.v6-form-card.is-clickable:hover {
+  border-color: var(--border-strong);
+  background-color: var(--bg-hover);
+  transform: translateY(-1px);
+}
+
+.v6-form-card.is-active {
+  border-color: var(--accent-orange);
+  background-color: rgb(249 115 22 / 0.08);
+}
+
+.v6-form-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  margin-block-end: 4px;
+  border: 0;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent-orange);
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.v6-form-back-btn:hover {
+  text-decoration: underline;
+}
+
+.v6-form-icon {
+  position: relative;
+  display: block;
+  inline-size: 44px;
+  block-size: 44px;
+  flex-shrink: 0;
+  overflow: visible;
+  margin: 4px 6px 2px 6px;
+}
+
+.v6-form-bg {
+  position: relative;
+  display: block;
+  z-index: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.v6-form-thumb {
+  position: absolute;
+  z-index: 1;
+  width: 125.5%;
+  height: auto;
+  top: -17.5%;
+  left: 50%;
+  transform: translateX(-50%);
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.v6-form-rarity {
+  position: absolute;
+  z-index: 2;
+  left: -22%;
+  bottom: -7%;
+  width: 70%;
+  height: auto;
+  pointer-events: none;
+}
+
+.v6-form-type {
+  position: absolute;
+  z-index: 2;
+  top: -17%;
+  right: -15%;
+  width: 43%;
+  height: auto;
+  pointer-events: none;
+}
+
+.v6-form-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.v6-form-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v6-form-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v6-form-links {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v6-missions-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.v6-missions-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.7px;
+  color: var(--text-muted);
+}
+
+.v6-bundle-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.v6-bundle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-secondary);
+  text-align: start;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.v6-bundle-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.v6-bundle-pill.is-active {
+  background-color: var(--bg-hover);
+  border-color: var(--status-info);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.v6-bundle-dot {
+  inline-size: 5px;
+  block-size: 5px;
+  border-radius: var(--radius-pill);
+  background-color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.v6-bundle-pill.is-active .v6-bundle-dot {
+  background-color: var(--status-info);
+}
+
+.v6-checklist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.v6-checklist-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--status-success);
+}
+
+.v6-missions-table {
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  max-block-size: min(380px, 52dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.v6-mission-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-block-end: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.v6-mission-row:last-child {
+  border-block-end: 0;
+}
+
+.v6-mission-row:hover {
+  background-color: rgb(25 29 36 / 0.65);
+}
+
+.v6-mission-row.is-checked {
+  background-color: var(--bg-hover);
+}
+
+.v6-mission-left {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.v6-mission-input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.v6-mission-box {
+  inline-size: 18px;
+  block-size: 18px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: transparent;
+  flex-shrink: 0;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.v6-mission-row.is-checked .v6-mission-box {
+  background-color: var(--status-info);
+  border-color: var(--status-info);
+  color: #08090a;
+}
+
+.v6-mission-title {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.35;
+  color: var(--text-secondary);
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.v6-mission-row.is-checked .v6-mission-title {
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.v6-mission-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.v6-mission-btag {
+  padding: 2px 6px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.v6-mission-reward {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.v6-mission-row.is-checked .v6-mission-reward {
+  color: var(--status-success);
+}
+
+.v6-mission-empty {
+  padding: 18px 14px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.v6-missions-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgb(248 113 113 / 0.35);
+  background-color: rgb(248 113 113 / 0.08);
+}
+
+.v6-missions-error-text {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--status-error);
+}
+
+.v6-btn-retry-missions {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  block-size: 30px;
+  padding: 0 12px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+
+.v6-btn-retry-missions:hover {
+  border-color: var(--border-strong);
+  background-color: var(--bg-hover);
+}
+
+.v6-btn-clear-missions {
+  display: inline-flex;
+  align-items: center;
+  block-size: 36px;
+  padding: 9px 14px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.v6-btn-clear-missions:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}

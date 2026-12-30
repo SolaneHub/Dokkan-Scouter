@@ -348,7 +348,7 @@ def test_no_unbounded_js_god_modules() -> None:
         repo_root / "web" / "js",
         SRC_DIR / "assets" / "ui" / "js",
     )
-    js_files = sorted(js_file for js_dir in js_dirs for js_file in js_dir.glob("*.js"))
+    js_files = sorted(js_file for js_dir in js_dirs for js_file in js_dir.rglob("*.js"))
     assert js_files, "No JS files found in web/js/ or src/dokkan_scouter/assets/ui/js/"
 
     violations: list[str] = []

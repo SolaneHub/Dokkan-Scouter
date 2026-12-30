@@ -3,23 +3,25 @@
  * Pure markup builders and inline rotation phase-tab binding used by ./solver.js.
  */
 
-import { escapeHtml, formatDef } from "./solver_engine.js";
-import { renderUnitTile } from "./solver_render.js";
+import { escapeHtml, formatDef } from './solver_engine.js';
+import { renderUnitTile } from './solver_render.js';
 
 const MECHANIC_CATS = new Set([
-  "Active",
-  "Transform",
-  "Domain",
-  "Standby",
-  "Switch",
-  "Giant Form",
-  "Revive",
-  "Taunt",
+  'Active',
+  'Transform',
+  'Domain',
+  'Standby',
+  'Switch',
+  'Giant Form',
+  'Revive',
+  'Taunt',
 ]);
+
+const TURN_NUM_RE = /T(\d+)/i;
 
 /** @param {unknown} timingStr */
 function parseMinTurn(timingStr) {
-  const m = String(timingStr || "").match(/T(\d+)/i);
+  const m = String(timingStr || '').match(TURN_NUM_RE);
   return m ? Number(m[1]) : 1;
 }
 
@@ -48,13 +50,13 @@ export function renderLinkBadges(links, linkEffectsMap) {
   return links
     .toSorted((a, b) => String(a).localeCompare(String(b)))
     .map((name) => {
-      const desc = linkEffectsMap[name] || "";
-      const effectAttr = desc ? ` data-effect="${escapeHtml(desc)}"` : "";
+      const desc = linkEffectsMap[name] || '';
+      const effectAttr = desc ? ` data-effect="${escapeHtml(desc)}"` : '';
       const safeName = escapeHtml(name);
       const safeDesc = escapeHtml(desc);
-      return `<span class="rot-link-badge" tabindex="0" data-link-name="${safeName}"${effectAttr} aria-label="${safeName}${desc ? `: ${safeDesc}` : ""}"><img class="rot-link-badge-bg" src="https://www.dokkandb.com/assets/images/lv10.png" alt="" aria-hidden="true" decoding="async" referrerpolicy="no-referrer" /><span class="rot-link-level" aria-hidden="true"><span class="rot-link-level-cap">Lv</span><span class="rot-link-level-val">10</span></span><span class="rot-link-badge-label">${safeName}</span><span class="rot-link-tooltip" role="tooltip">${safeDesc}</span></span>`;
+      return `<span class="rot-link-badge" tabindex="0" data-link-name="${safeName}"${effectAttr} aria-label="${safeName}${desc ? `: ${safeDesc}` : ''}"><img class="rot-link-badge-bg" src="https://www.dokkandb.com/assets/images/lv10.png" alt="" aria-hidden="true" decoding="async" referrerpolicy="no-referrer" /><span class="rot-link-level" aria-hidden="true"><span class="rot-link-level-cap">Lv</span><span class="rot-link-level-val">10</span></span><span class="rot-link-badge-label">${safeName}</span><span class="rot-link-tooltip" role="tooltip">${safeDesc}</span></span>`;
     })
-    .join("");
+    .join('');
 }
 
 /**
@@ -66,13 +68,13 @@ export function renderLinkBadges(links, linkEffectsMap) {
  */
 export function formatRoleHtml(baseRole, mechWord, mechKey) {
   if (Array.isArray(mechWord)) {
-    const valid = mechWord.filter((c) => c && c.label);
+    const valid = mechWord.filter((c) => c?.label);
     if (!valid.length) return escapeHtml(baseRole);
     const spans = valid.map(
       (c) =>
-        `<span class="mech-word" data-mech="${escapeHtml(String(c.key || c.label).toLowerCase())}">${escapeHtml(c.label)}</span>`,
+        `<span class="mech-word" data-mech="${escapeHtml(String(c.key || c.label).toLowerCase())}">${escapeHtml(c.label)}</span>`
     );
-    return `${escapeHtml(baseRole)} · ${spans.join(" + ")}`;
+    return `${escapeHtml(baseRole)} · ${spans.join(' + ')}`;
   }
   if (!mechWord) return escapeHtml(baseRole);
   return `${escapeHtml(baseRole)} · <span class="mech-word" data-mech="${escapeHtml(String(mechKey || mechWord).toLowerCase())}">${escapeHtml(mechWord)}</span>`;
@@ -83,18 +85,16 @@ export function formatRoleHtml(baseRole, mechWord, mechKey) {
  * @param {Record<string, unknown> | null | undefined} apiResult
  */
 export function buildUnitMechanics(apiResult) {
-  const allTacticalNotes = Array.isArray(apiResult?.tactical_notes)
-    ? apiResult.tactical_notes
-    : [];
+  const allTacticalNotes = Array.isArray(apiResult?.tactical_notes) ? apiResult.tactical_notes : [];
   return allTacticalNotes
-    .filter((n) => MECHANIC_CATS.has(String(n?.category ?? "")))
+    .filter((n) => MECHANIC_CATS.has(String(n?.category ?? '')))
     .map((n) => ({
       cat: String(n.category),
-      timing: typeof n?.timing === "string" ? n.timing.trim() : "",
+      timing: typeof n?.timing === 'string' ? n.timing.trim() : '',
       minTurn: parseMinTurn(n?.timing),
-      title: String(n?.title ?? ""),
-      detail: String(n?.detail ?? ""),
-      search: `${String(n?.title ?? "")} ${String(n?.detail ?? "")}`.toLowerCase(),
+      title: String(n?.title ?? ''),
+      detail: String(n?.detail ?? ''),
+      search: `${String(n?.title ?? '')} ${String(n?.detail ?? '')}`.toLowerCase(),
     }));
 }
 
@@ -107,35 +107,34 @@ export function buildDynamicSwapPlans(apiResult, squad) {
   const [r1s1, r1s2, r2s1, r2s2, f1, f2, friend] = squad;
   const dynRotations = Array.isArray(apiResult?.dynamic_rotations)
     ? apiResult.dynamic_rotations.filter(
-        (sh) => sh?.rotation === "Rotation 1" || sh?.rotation === "Rotation 2",
+        (sh) => sh?.rotation === 'Rotation 1' || sh?.rotation === 'Rotation 2'
       )
     : [];
   const allSlotsForShift = [r1s1, r1s2, r2s1, r2s2, f1, f2, friend].filter(Boolean);
   const floaterSlots = [
-    { key: "fl3", label: "FL 3", unit: friend, idx: 6 },
-    { key: "fl1", label: "FL 1", unit: f1, idx: 4 },
-    { key: "fl2", label: "FL 2", unit: f2, idx: 5 },
+    { key: 'fl3', label: 'FL 3', unit: friend, idx: 6 },
+    { key: 'fl1', label: 'FL 1', unit: f1, idx: 4 },
+    { key: 'fl2', label: 'FL 2', unit: f2, idx: 5 },
   ];
   const swapPlanByRot = new Map();
   const swapByFloaterKey = new Map();
   dynRotations.forEach((sh, i) => {
     const rotLabel = String(sh.rotation);
-    const isRot1 = rotLabel === "Rotation 1";
+    const isRot1 = rotLabel === 'Rotation 1';
     const shId = Number(sh.card_id);
-    const tempUnit =
-      allSlotsForShift.find((u) => Number(u?.id) === shId) || (isRot1 ? r1s1 : r2s1);
+    const tempUnit = allSlotsForShift.find((u) => Number(u?.id) === shId) || (isRot1 ? r1s1 : r2s1);
     const targetFl = floaterSlots[i] || floaterSlots[0];
-    const safeKey = rotLabel.toLowerCase().replace(/\s+/g, "-");
+    const safeKey = rotLabel.toLowerCase().replace(/\s+/g, '-');
     const plan = {
       rotLabel,
       safeKey,
       tempUnit,
-      tempName: String(tempUnit?.name ?? sh.name ?? "Unit").replace(/\n/g, " "),
+      tempName: String(tempUnit?.name ?? sh.name ?? 'Unit').replace(/\n/g, ' '),
       replacementUnit: targetFl.unit || friend || f1 || f2,
       floaterKey: targetFl.key,
       floaterLabel: targetFl.label,
       baseIdx: isRot1 ? 0 : 2,
-      rotShort: isRot1 ? "R1" : "R2",
+      rotShort: isRot1 ? 'R1' : 'R2',
     };
     swapPlanByRot.set(rotLabel, plan);
     swapByFloaterKey.set(targetFl.key, plan);
@@ -149,30 +148,30 @@ export function buildDynamicSwapPlans(apiResult, squad) {
  * @param {Array<{ cat: string, search: string }>} unitMechanics
  */
 function getFloaterRoleLabel(unit, unitMechanics) {
-  if (!unit) return "SLOT 3";
-  const nm = String(unit.name ?? "")
-    .replace(/\n/g, " ")
+  if (!unit) return 'SLOT 3';
+  const nm = String(unit.name ?? '')
+    .replace(/\n/g, ' ')
     .trim()
     .toLowerCase();
   const mechs = unitMechanics.filter((m) => nm && m.search.includes(nm));
   const tags = Array.isArray(unit.kit_tags)
-    ? unit.kit_tags.map(String).join(" ").toLowerCase()
-    : "";
-  const pLow = String(unit.passive_summary ?? unit.passive_skill ?? "").toLowerCase();
-  if (mechs.some((m) => m.cat === "Domain")) return "DOMAIN";
-  if (mechs.some((m) => m.cat === "Revive") || tags.includes("revive")) return "REVIVE";
-  if (mechs.some((m) => m.cat === "Taunt")) return "TAUNT";
-  if (pLow.includes("changes ki spheres") || pLow.includes("changes spheres")) return "ORBS";
+    ? unit.kit_tags.map(String).join(' ').toLowerCase()
+    : '';
+  const pLow = String(unit.passive_summary ?? unit.passive_skill ?? '').toLowerCase();
+  if (mechs.some((m) => m.cat === 'Domain')) return 'DOMAIN';
+  if (mechs.some((m) => m.cat === 'Revive') || tags.includes('revive')) return 'REVIVE';
+  if (mechs.some((m) => m.cat === 'Taunt')) return 'TAUNT';
+  if (pLow.includes('changes ki spheres') || pLow.includes('changes spheres')) return 'ORBS';
   if (
-    pLow.includes("all allies") &&
-    (pLow.includes("atk") || pLow.includes("def") || pLow.includes("ki +"))
+    pLow.includes('all allies') &&
+    (pLow.includes('atk') || pLow.includes('def') || pLow.includes('ki +'))
   ) {
-    return "SUPPORT";
+    return 'SUPPORT';
   }
-  if (tags.includes("dodge")) return "DODGE";
-  if (tags.includes("stack")) return "STACK";
-  if (tags.includes("guard") || tags.includes("dr ")) return "TANK";
-  return "";
+  if (tags.includes('dodge')) return 'DODGE';
+  if (tags.includes('stack')) return 'STACK';
+  if (tags.includes('guard') || tags.includes('dr ')) return 'TANK';
+  return '';
 }
 
 /**
@@ -185,7 +184,7 @@ function getFloaterRoleLabel(unit, unitMechanics) {
  *   baseIdx: number,
  *   swapPlanByRot: Map<string, any>,
  *   linkEffectsMap: Record<string, string>,
- *   store: import("./store.js").ScouterStore,
+ *   store: import("../store.js").ScouterStore,
  *   selectedUnitId: number | null,
  * }} opts
  */
@@ -213,8 +212,8 @@ function buildRotationCardHtml({
                   <div class="rot-links-badges">${renderLinkBadges(baseLinks, linkEffectsMap)}</div>
                 </div>
                 <div class="rotation-pair">
-                  ${renderUnitTile(s1, "SLOT 1", false, baseIdx, store, selectedUnitId)}
-                  ${renderUnitTile(s2, "SLOT 2", false, baseIdx + 1, store, selectedUnitId)}
+                  ${renderUnitTile(s1, 'SLOT 1', false, baseIdx, store, selectedUnitId)}
+                  ${renderUnitTile(s2, 'SLOT 2', false, baseIdx + 1, store, selectedUnitId)}
                 </div>
               </section>`;
   }
@@ -238,12 +237,12 @@ function buildRotationCardHtml({
                   <div class="rot-links-badges" data-rot-pane="${safeKey}-later" style="display: none;">${renderLinkBadges(newLinks, linkEffectsMap)}</div>
                 </div>
                 <div class="rotation-pair" data-rot-pane="${safeKey}-turn1">
-                  ${renderUnitTile(s1, "SLOT 1 · T1", false, baseIdx, store, selectedUnitId)}
-                  ${renderUnitTile(s2, "SLOT 2", false, baseIdx + 1, store, selectedUnitId)}
+                  ${renderUnitTile(s1, 'SLOT 1 · T1', false, baseIdx, store, selectedUnitId)}
+                  ${renderUnitTile(s2, 'SLOT 2', false, baseIdx + 1, store, selectedUnitId)}
                 </div>
                 <div class="rotation-pair" data-rot-pane="${safeKey}-later" style="display: none;">
-                  ${renderUnitTile(newS1, "SLOT 1", false, baseIdx + 1, store, selectedUnitId)}
-                  ${renderUnitTile(newS2, "SLOT 2", false, 6, store, selectedUnitId)}
+                  ${renderUnitTile(newS1, 'SLOT 1', false, baseIdx + 1, store, selectedUnitId)}
+                  ${renderUnitTile(newS2, 'SLOT 2', false, 6, store, selectedUnitId)}
                 </div>
                 <div class="rot-phase-note" data-rot-pane="${safeKey}-later" style="display: none;">
                   <span class="v6-rule-dot is-warn" aria-hidden="true"></span>
@@ -261,7 +260,7 @@ function buildRotationCardHtml({
  *   idx: number,
  *   unitMechanics: Array<{ cat: string, search: string }>,
  *   swapByFloaterKey: Map<string, any>,
- *   store: import("./store.js").ScouterStore,
+ *   store: import("../store.js").ScouterStore,
  *   selectedUnitId: number | null,
  * }} opts
  */
@@ -289,7 +288,7 @@ function renderFloaterSlotHtml({
   }
   const rk = escapeHtml(plan.safeKey);
   return wrap(
-    `<div data-fl-swap-rot="${rk}" data-fl-swap="turn1">${applyColor(renderUnitTile(unit, roleText, true, idx, store, selectedUnitId))}</div><div data-fl-swap-rot="${rk}" data-fl-swap="later" style="display: none;">${renderUnitTile(plan.tempUnit, `${label} · FROM ${plan.rotShort}`, true, plan.baseIdx, store, selectedUnitId)}</div>`,
+    `<div data-fl-swap-rot="${rk}" data-fl-swap="turn1">${applyColor(renderUnitTile(unit, roleText, true, idx, store, selectedUnitId))}</div><div data-fl-swap-rot="${rk}" data-fl-swap="later" style="display: none;">${renderUnitTile(plan.tempUnit, `${label} · FROM ${plan.rotShort}`, true, plan.baseIdx, store, selectedUnitId)}</div>`
   );
 }
 
@@ -309,24 +308,22 @@ function renderBossPhasesRailHtml(apiResult, event) {
     .slice(0, 6)
     .map((p, idx) => {
       const pLabel = escapeHtml(String(p?.phase ?? `F${idx + 1}`));
-      const el = escapeHtml(String(p?.element ?? "").toUpperCase());
-      const elColor = escapeHtml(String(p?.element_color ?? "#94a3b8"));
+      const el = escapeHtml(String(p?.element ?? '').toUpperCase());
+      const elColor = escapeHtml(String(p?.element_color ?? '#94a3b8'));
       const bossName = escapeHtml(String(p?.boss_name ?? p?.name ?? `Phase ${idx + 1}`));
-      const hp = escapeHtml(typeof p?.hp === "string" ? p.hp : formatDef(Number(p?.hp ?? 0)));
+      const hp = escapeHtml(typeof p?.hp === 'string' ? p.hp : formatDef(Number(p?.hp ?? 0)));
       const sa = escapeHtml(
-        typeof p?.sa === "string" && p.sa
-          ? p.sa
-          : formatDef(Math.round(Number(p?.atk ?? 0) * 2.6)),
+        typeof p?.sa === 'string' && p.sa ? p.sa : formatDef(Math.round(Number(p?.atk ?? 0) * 2.6))
       );
       const gims = Array.isArray(p?.gimmicks)
         ? p.gimmicks
             .map((g) =>
-              typeof g === "string"
-                ? { label: g, severity: "warn" }
+              typeof g === 'string'
+                ? { label: g, severity: 'warn' }
                 : {
-                    label: String(g?.label ?? g?.text ?? ""),
-                    severity: String(g?.severity ?? "info"),
-                  },
+                    label: String(g?.label ?? g?.text ?? ''),
+                    severity: String(g?.severity ?? 'info'),
+                  }
             )
             .filter((g) => g.label)
             .slice(0, 3)
@@ -335,7 +332,7 @@ function renderBossPhasesRailHtml(apiResult, event) {
                   <div class="v6-phase-rail-item">
                     <div class="v6-phase-rail-head">
                       <span class="v6-phase-rail-tag mono">${pLabel}</span>
-                      ${el ? `<span class="v6-phase-rail-el mono" style="color:${elColor};">${el}</span>` : ""}
+                      ${el ? `<span class="v6-phase-rail-el mono" style="color:${elColor};">${el}</span>` : ''}
                       <span class="v6-phase-rail-name">${bossName}</span>
                     </div>
                     <div class="v6-phase-rail-stats mono">HP ${hp} · SA ${sa}</div>
@@ -344,14 +341,14 @@ function renderBossPhasesRailHtml(apiResult, event) {
                         ? `<div class="v6-phase-rail-gims">${gims
                             .map(
                               (g) =>
-                                `<span class="v6-phase-gim is-${escapeHtml(g.severity)}">${escapeHtml(g.label)}</span>`,
+                                `<span class="v6-phase-gim is-${escapeHtml(g.severity)}">${escapeHtml(g.label)}</span>`
                             )
-                            .join("")}</div>`
-                        : ""
+                            .join('')}</div>`
+                        : ''
                     }
                   </div>`;
     })
-    .join("");
+    .join('');
 }
 
 /**
@@ -370,7 +367,7 @@ function renderBossPhasesRailHtml(apiResult, event) {
  *   apiResult: Record<string, unknown> | null | undefined,
  *   event: Record<string, unknown>,
  *   railLoadoutHtml: string,
- *   store: import("./store.js").ScouterStore,
+ *   store: import("../store.js").ScouterStore,
  *   selectedUnitId: number | null,
  * }} opts
  */
@@ -401,12 +398,12 @@ export function renderSolverMainGridHtml({
                 <div class="rot-global-left">
                   <span class="rot-global-lbl">TURN VIEW</span>
                   <div class="rot-phase-tabs" role="tablist" aria-label="Select battle turn">
-                    ${[1, 2, 3, 4, 5, 6, 7].map((t) => `<button type="button" class="rot-phase-btn" role="tab" aria-selected="${t === 1}" data-global-turn="${t}">T${t}${t === 7 ? "+" : ""}</button>`).join("")}
+                    ${[1, 2, 3, 4, 5, 6, 7].map((t) => `<button type="button" class="rot-phase-btn" role="tab" aria-selected="${t === 1}" data-global-turn="${t}">T${t}${t === 7 ? '+' : ''}</button>`).join('')}
                   </div>
                 </div>
               </div>
               ${buildRotationCardHtml({
-                rotLabel: "Rotation 1",
+                rotLabel: 'Rotation 1',
                 s1: r1s1,
                 s2: r1s2,
                 baseLinks: r1SharedLinks,
@@ -417,7 +414,7 @@ export function renderSolverMainGridHtml({
                 selectedUnitId,
               })}
               ${buildRotationCardHtml({
-                rotLabel: "Rotation 2",
+                rotLabel: 'Rotation 2',
                 s1: r2s1,
                 s2: r2s2,
                 baseLinks: r2SharedLinks,
@@ -434,9 +431,9 @@ export function renderSolverMainGridHtml({
                 <h2 class="card-title">SLOT 3 · FLOATERS</h2>
               </div>
               <div class="floaters-row">
-                ${renderFloaterSlotHtml({ flKey: "fl1", label: "FL 1", unit: f1, idx: 4, unitMechanics, swapByFloaterKey, store, selectedUnitId })}
-                ${renderFloaterSlotHtml({ flKey: "fl2", label: "FL 2", unit: f2, idx: 5, unitMechanics, swapByFloaterKey, store, selectedUnitId })}
-                ${renderFloaterSlotHtml({ flKey: "fl3", label: "FL 3", unit: friend, idx: 6, unitMechanics, swapByFloaterKey, store, selectedUnitId })}
+                ${renderFloaterSlotHtml({ flKey: 'fl1', label: 'FL 1', unit: f1, idx: 4, unitMechanics, swapByFloaterKey, store, selectedUnitId })}
+                ${renderFloaterSlotHtml({ flKey: 'fl2', label: 'FL 2', unit: f2, idx: 5, unitMechanics, swapByFloaterKey, store, selectedUnitId })}
+                ${renderFloaterSlotHtml({ flKey: 'fl3', label: 'FL 3', unit: friend, idx: 6, unitMechanics, swapByFloaterKey, store, selectedUnitId })}
               </div>
             </section>
 
@@ -474,24 +471,24 @@ export function renderSolverMainGridHtml({
  * @param {HTMLElement} container
  */
 export function bindRotationPhaseTabs(container) {
-  for (const tabBtn of container.querySelectorAll("[data-rot-phase]")) {
-    tabBtn.addEventListener("click", (e) => {
+  for (const tabBtn of container.querySelectorAll('[data-rot-phase]')) {
+    tabBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const phase = tabBtn.getAttribute("data-rot-phase");
-      const target = tabBtn.getAttribute("data-rot-target");
-      if (!phase || !target) return;
-      const cardEl = tabBtn.closest("[data-dyn-rot]");
+      const phase = tabBtn.getAttribute('data-rot-phase');
+      const target = tabBtn.getAttribute('data-rot-target');
+      if (!(phase && target)) return;
+      const cardEl = tabBtn.closest('[data-dyn-rot]');
       if (!cardEl) return;
-      for (const btn of cardEl.querySelectorAll("[data-rot-phase]")) {
-        const active = btn.getAttribute("data-rot-phase") === phase;
-        btn.setAttribute("aria-selected", active ? "true" : "false");
+      for (const btn of cardEl.querySelectorAll('[data-rot-phase]')) {
+        const active = btn.getAttribute('data-rot-phase') === phase;
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
       }
-      for (const pane of cardEl.querySelectorAll("[data-rot-pane]")) {
+      for (const pane of cardEl.querySelectorAll('[data-rot-pane]')) {
         pane.style.display =
-          pane.getAttribute("data-rot-pane") === `${target}-${phase}` ? "" : "none";
+          pane.getAttribute('data-rot-pane') === `${target}-${phase}` ? '' : 'none';
       }
       for (const flPane of container.querySelectorAll(`[data-fl-swap-rot="${target}"]`)) {
-        flPane.style.display = flPane.getAttribute("data-fl-swap") === phase ? "" : "none";
+        flPane.style.display = flPane.getAttribute('data-fl-swap') === phase ? '' : 'none';
       }
     });
   }

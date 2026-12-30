@@ -5,12 +5,12 @@
  * and encodes/decodes shareable team URLs (?t=...).
  */
 
-const BOX_STORAGE_KEY = "dokkan_scouter_box_v2";
+const BOX_STORAGE_KEY = 'dokkan_scouter_box_v2';
 
-const DOKKANDB_CHAR_ASSETS = "layout/en/image/character_folder";
+const DOKKANDB_CHAR_ASSETS = 'layout/en/image/character_folder';
 const ASSET_PREFIXES = [
-  "https://api.dokkandb.com/assets/",
-  "https://enaskhebnjtktdfszdcb.supabase.co/storage/v1/object/public/assets/",
+  'https://api.dokkandb.com/assets/',
+  'https://enaskhebnjtktdfszdcb.supabase.co/storage/v1/object/public/assets/',
 ];
 /** @type {Record<string, number>} */
 const ELEMENT_CODE = { AGL: 0, TEQ: 1, INT: 2, STR: 3, PHY: 4 };
@@ -21,13 +21,13 @@ const ELEMENT_CODE = { AGL: 0, TEQ: 1, INT: 2, STR: 3, PHY: 4 };
  * @returns {string}
  */
 export function toCachedAssetUrl(urlOrPath) {
-  if (!urlOrPath) return "";
+  if (!urlOrPath) return '';
   for (const prefix of ASSET_PREFIXES) {
     if (urlOrPath.startsWith(prefix)) {
       return `/api/asset?path=${encodeURIComponent(urlOrPath.slice(prefix.length))}`;
     }
   }
-  if (!urlOrPath.includes("://")) {
+  if (!urlOrPath.includes('://')) {
     return `/api/asset?path=${encodeURIComponent(urlOrPath)}`;
   }
   return urlOrPath;
@@ -44,14 +44,18 @@ export function getOfficialFrameUrls(el, cardClass, rarity) {
   if (typeDigit === undefined) {
     return null;
   }
-  const isLr = rarity === "LR";
-  const rareSlug = isLr ? "lr" : "ur";
-  const rareCode = isLr ? "05" : "04";
-  const classPrefix = String(cardClass).toLowerCase() === "extreme" ? 20 : 10;
+  const isLr = rarity === 'LR';
+  const rareSlug = isLr ? 'lr' : 'ur';
+  const rareCode = isLr ? '05' : '04';
+  const classPrefix = String(cardClass).toLowerCase() === 'extreme' ? 20 : 10;
   return {
-    bgUrl: toCachedAssetUrl(`${DOKKANDB_CHAR_ASSETS}/character_thumb_bg/cha_base_0${typeDigit}_${rareCode}.png`),
+    bgUrl: toCachedAssetUrl(
+      `${DOKKANDB_CHAR_ASSETS}/character_thumb_bg/cha_base_0${typeDigit}_${rareCode}.png`
+    ),
     rarityUrl: toCachedAssetUrl(`${DOKKANDB_CHAR_ASSETS}/cha_rare_${rareSlug}.png`),
-    typeUrl: toCachedAssetUrl(`${DOKKANDB_CHAR_ASSETS}/cha_type_icon_${classPrefix + typeDigit}.png`),
+    typeUrl: toCachedAssetUrl(
+      `${DOKKANDB_CHAR_ASSETS}/cha_type_icon_${classPrefix + typeDigit}.png`
+    ),
   };
 }
 
@@ -77,7 +81,7 @@ function createEmptyBox() {
  * @returns {BoxState}
  */
 export function normalizeBoxPayload(raw) {
-  if (!raw || typeof raw !== "object") {
+  if (!raw || typeof raw !== 'object') {
     return createEmptyBox();
   }
 
@@ -101,7 +105,7 @@ export function normalizeBoxPayload(raw) {
     /** @type {Record<string, number>} */
     const potentialMap = {};
     for (const entry of rawCards) {
-      if (!entry || typeof entry !== "object") {
+      if (!entry || typeof entry !== 'object') {
         continue;
       }
       const card = /** @type {Record<string, unknown>} */ (entry);
@@ -123,7 +127,11 @@ export function normalizeBoxPayload(raw) {
     }
     const excludedIds =
       obj && Array.isArray(obj.excludedIds)
-        ? [...new Set(obj.excludedIds.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0))]
+        ? [
+            ...new Set(
+              obj.excludedIds.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0)
+            ),
+          ]
         : [];
     return { ownedIds: [...ownedSet], excludedIds, potentialMap };
   }
@@ -133,11 +141,15 @@ export function normalizeBoxPayload(raw) {
     ? [...new Set(record.ownedIds.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0))]
     : [];
   const excludedIds = Array.isArray(record.excludedIds)
-    ? [...new Set(record.excludedIds.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0))]
+    ? [
+        ...new Set(
+          record.excludedIds.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0)
+        ),
+      ]
     : [];
   /** @type {Record<string, number>} */
   const potentialMap = {};
-  if (record.potentialMap && typeof record.potentialMap === "object") {
+  if (record.potentialMap && typeof record.potentialMap === 'object') {
     for (const [k, v] of Object.entries(record.potentialMap)) {
       const pct = Number(v);
       if (Number.isFinite(pct) && pct >= 0 && pct <= 100) {
@@ -148,23 +160,26 @@ export function normalizeBoxPayload(raw) {
   return { ownedIds, excludedIds, potentialMap };
 }
 
+const LEADING_HASH_RE = /^#/;
+const TRAILING_BASE64_PAD_RE = /[=]+$/u;
+
 /**
  * Parses hash route into { route, eventId }.
  * Supported: #events, #solver/:eventId, #box, #missions/:eventId
  * @param {string} hash
  * @returns {RouteState}
  */
-export function parseHashRoute(hash = globalThis.location?.hash ?? "") {
-  const cleaned = hash.replace(/^#/, "").trim();
+export function parseHashRoute(hash = globalThis.location?.hash ?? '') {
+  const cleaned = hash.replace(LEADING_HASH_RE, '').trim();
   if (!cleaned) {
-    return { route: "events", eventId: null };
+    return { route: 'events', eventId: null };
   }
-  const [segment, param] = cleaned.split("/");
+  const [segment, param] = cleaned.split('/');
   const eventId = param ? decodeURIComponent(param) : null;
-  if (segment === "solver" || segment === "box" || segment === "missions" || segment === "events") {
+  if (segment === 'solver' || segment === 'box' || segment === 'missions' || segment === 'events') {
     return { route: segment, eventId };
   }
-  return { route: "events", eventId: null };
+  return { route: 'events', eventId: null };
 }
 
 /**
@@ -174,7 +189,7 @@ export function parseHashRoute(hash = globalThis.location?.hash ?? "") {
  * @returns {string}
  */
 export function formatHashRoute(route, eventId = null) {
-  if ((route === "solver" || route === "missions") && eventId) {
+  if ((route === 'solver' || route === 'missions') && eventId) {
     return `#${route}/${encodeURIComponent(eventId)}`;
   }
   return `#${route}`;
@@ -188,11 +203,11 @@ export function formatHashRoute(route, eventId = null) {
 export function encodeShareableTeam(payload) {
   const json = JSON.stringify(payload);
   const bytes = new TextEncoder().encode(json);
-  let binary = "";
+  let binary = '';
   for (const byte of bytes) {
     binary += String.fromCharCode(byte);
   }
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "");
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(TRAILING_BASE64_PAD_RE, '');
 }
 
 /**
@@ -205,12 +220,12 @@ export function decodeShareableTeam(token) {
     return null;
   }
   try {
-    const base64 = token.replaceAll("-", "+").replaceAll("_", "/");
-    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const base64 = token.replaceAll('-', '+').replaceAll('_', '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
     const binary = atob(padded);
     const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
     const parsed = JSON.parse(new TextDecoder().decode(bytes));
-    return parsed && typeof parsed === "object" ? parsed : null;
+    return parsed && typeof parsed === 'object' ? parsed : null;
   } catch {
     return null;
   }
@@ -221,8 +236,8 @@ export function decodeShareableTeam(token) {
  * @returns {Record<string, unknown> | null}
  */
 export function readShareableTeamFromUrl() {
-  const params = new URLSearchParams(globalThis.location?.search ?? "");
-  return decodeShareableTeam(params.get("t"));
+  const params = new URLSearchParams(globalThis.location?.search ?? '');
+  return decodeShareableTeam(params.get('t'));
 }
 
 export class ScouterStore {
@@ -263,14 +278,14 @@ export class ScouterStore {
     this.eventById.clear();
     this.eventSearchMap.clear();
     for (const ev of this.events) {
-      const id = String(ev?.id ?? "");
+      const id = String(ev?.id ?? '');
       if (!id) continue;
       this.eventById.set(id, ev);
       const stages = Array.isArray(ev?.stages) ? ev.stages : [];
-      const stageNames = stages.map((s) => String(s?.stage ?? "")).join(" ");
+      const stageNames = stages.map((s) => String(s?.stage ?? '')).join(' ');
       this.eventSearchMap.set(
         id,
-        `${String(ev?.name ?? "")} ${String(ev?.stage ?? "")} ${String(ev?.category ?? "")} ${stageNames}`.toLowerCase(),
+        `${String(ev?.name ?? '')} ${String(ev?.stage ?? '')} ${String(ev?.category ?? '')} ${stageNames}`.toLowerCase()
       );
     }
 
@@ -297,7 +312,7 @@ export class ScouterStore {
 
       this.cardSearchMap.set(
         id,
-        `${String(card?.name ?? "")} ${String(card?.subname ?? "")} ${links.join(" ")} ${cats.join(" ")}`.toLowerCase(),
+        `${String(card?.name ?? '')} ${String(card?.subname ?? '')} ${links.join(' ')} ${cats.join(' ')}`.toLowerCase()
       );
     }
 
@@ -321,10 +336,10 @@ export class ScouterStore {
    * @returns {string[]}
    */
   getSharedLinks(a, b) {
-    if (!a || !b) return [];
+    if (!(a && b)) return [];
     const setA = this.cardLinksMap.get(Number(a.id));
     const setB = this.cardLinksMap.get(Number(b.id));
-    if (!setA || !setB || setA.size === 0 || setB.size === 0) return [];
+    if (!(setA && setB) || setA.size === 0 || setB.size === 0) return [];
     /** @type {string[]} */
     const shared = [];
     const smaller = setA.size <= setB.size ? setA : setB;
@@ -342,10 +357,10 @@ export class ScouterStore {
    * @returns {number}
    */
   countSharedLinks(a, b) {
-    if (!a || !b) return 0;
+    if (!(a && b)) return 0;
     const setA = this.cardLinksMap.get(Number(a.id));
     const setB = this.cardLinksMap.get(Number(b.id));
-    if (!setA || !setB || setA.size === 0 || setB.size === 0) return 0;
+    if (!(setA && setB) || setA.size === 0 || setB.size === 0) return 0;
     let shared = 0;
     const smaller = setA.size <= setB.size ? setA : setB;
     const larger = setA.size <= setB.size ? setB : setA;
@@ -373,19 +388,19 @@ export class ScouterStore {
       return event;
     }
     const target =
-      stageId !== null && stageId !== undefined && stageId !== ""
-        ? stages.find((s) => String(s?.stage_id ?? "") === String(stageId)) ?? stages[0]
+      stageId !== null && stageId !== undefined && stageId !== ''
+        ? (stages.find((s) => String(s?.stage_id ?? '') === String(stageId)) ?? stages[0])
         : stages[0];
-    if (!target || typeof target !== "object") {
+    if (!target || typeof target !== 'object') {
       return event;
     }
     return {
       ...event,
-      active_stage_id: String(target.stage_id ?? ""),
-      stage: String(target.stage ?? event.stage ?? ""),
+      active_stage_id: String(target.stage_id ?? ''),
+      stage: String(target.stage ?? event.stage ?? ''),
       stamina: target.stamina ?? event.stamina ?? 0,
-      phases: Array.isArray(target.phases) ? target.phases : event.phases ?? [],
-      gimmicks: Array.isArray(target.gimmicks) ? target.gimmicks : event.gimmicks ?? [],
+      phases: Array.isArray(target.phases) ? target.phases : (event.phases ?? []),
+      gimmicks: Array.isArray(target.gimmicks) ? target.gimmicks : (event.gimmicks ?? []),
     };
   }
 
@@ -405,18 +420,15 @@ export class ScouterStore {
 
   async init() {
     const [eventsRes, cardsRes] = await Promise.all([
-      fetch("./data/events.json"),
-      fetch("./data/cards.json"),
+      fetch('./data/events.json'),
+      fetch('./data/cards.json'),
     ]);
 
-    if (!eventsRes.ok || !cardsRes.ok) {
-      throw new Error("Failed to load static web data bundles.");
+    if (!(eventsRes.ok && cardsRes.ok)) {
+      throw new Error('Failed to load static web data bundles.');
     }
 
-    const [eventsData, cardsData] = await Promise.all([
-      eventsRes.json(),
-      cardsRes.json(),
-    ]);
+    const [eventsData, cardsData] = await Promise.all([eventsRes.json(), cardsRes.json()]);
 
     this.events = Array.isArray(eventsData?.events) ? eventsData.events : [];
     this.cards = Array.isArray(cardsData?.cards) ? cardsData.cards : [];
@@ -468,10 +480,10 @@ export class ScouterStore {
     return JSON.stringify(this.box, null, 2);
   }
 
-  downloadBoxJson(filename = "box.json") {
-    const blob = new Blob([this.exportBoxJson()], { type: "application/json" });
+  downloadBoxJson(filename = 'box.json') {
+    const blob = new Blob([this.exportBoxJson()], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
+    const link = document.createElement('a');
     link.href = url;
     link.download = filename;
     document.body.append(link);
@@ -497,7 +509,7 @@ export class ScouterStore {
   buildShareUrl(teamPayload) {
     const token = encodeShareableTeam(teamPayload);
     const url = new URL(globalThis.location.href);
-    url.searchParams.set("t", token);
+    url.searchParams.set('t', token);
     return url.toString();
   }
 }

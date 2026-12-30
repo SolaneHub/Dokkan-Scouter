@@ -18,7 +18,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const RUNNER_PY = path.join(REPO_ROOT, 'tests', 'harness', 'run_live_web_server.py');
-const SOLVER_API_URL = pathToFileURL(path.join(REPO_ROOT, 'web', 'js', 'solver_api.js')).href;
+const SOLVER_API_URL = pathToFileURL(
+  path.join(REPO_ROOT, 'web', 'js', 'solver', 'solver_api.js')
+).href;
 
 const IS_CI = Boolean(process.env.CI);
 const STARTUP_TIMEOUT_MS = IS_CI ? 20_000 : 10_000;
@@ -136,7 +138,7 @@ describe('Live web server E2E (web/js <-> ui/web_server.py)', () => {
   let child = null;
   let baseUrl = '';
   let tempHome = '';
-  /** @type {typeof import("../../web/js/solver_api.js").buildSolveRequestBody} */
+  /** @type {typeof import("../../web/js/solver/solver_api.js").buildSolveRequestBody} */
   let buildSolveRequestBody;
 
   before(async () => {
@@ -169,9 +171,12 @@ describe('Live web server E2E (web/js <-> ui/web_server.py)', () => {
     const html = await res.text();
     assert.match(html, DOCTYPE_HTML_RE);
     assert.ok(html.includes('./js/store.js'), 'Expected index.html to import ./js/store.js');
-    assert.ok(html.includes('./js/solver.js'), 'Expected index.html to import ./js/solver.js');
+    assert.ok(
+      html.includes('./js/solver/solver.js'),
+      'Expected index.html to import ./js/solver/solver.js'
+    );
 
-    for (const assetPath of ['/js/solver_api.js', '/js/store.js', '/js/solver.js']) {
+    for (const assetPath of ['/js/solver/solver_api.js', '/js/store.js', '/js/solver/solver.js']) {
       const assetRes = await fetch(`${baseUrl}${assetPath}`, {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });

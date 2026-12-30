@@ -143,7 +143,9 @@ button {
   color: var(--text-secondary);
   font-weight: 500;
   font-size: 13px;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
 }
 
 .nav-link:hover {
@@ -167,6 +169,12 @@ button {
   justify-self: end;
 }
 
+.search-trigger-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
 .search-trigger {
   display: inline-flex;
   align-items: center;
@@ -182,7 +190,9 @@ button {
   font-size: 13px;
   line-height: 1;
   white-space: nowrap;
-  transition: border-color 140ms ease, color 140ms ease;
+  transition:
+    border-color 140ms ease,
+    color 140ms ease;
 }
 
 .search-trigger:hover {
@@ -236,7 +246,9 @@ button {
   font-size: 13px;
   line-height: 1;
   white-space: nowrap;
-  transition: background-color 140ms ease, border-color 140ms ease;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
 }
 
 .box-pill:hover {
@@ -346,7 +358,9 @@ button {
   font-size: 11px;
   font-weight: 500;
   color: var(--text-muted);
-  transition: color 140ms ease, background-color 140ms ease;
+  transition:
+    color 140ms ease,
+    background-color 140ms ease;
 }
 
 .bottom-tab-icon {
@@ -371,11 +385,21 @@ button {
 }
 
 /* Element Badge Helpers */
-.el-agl { color: var(--el-agl); }
-.el-teq { color: var(--el-teq); }
-.el-int { color: var(--el-int); }
-.el-str { color: var(--el-str); }
-.el-phy { color: var(--el-phy); }
+.el-agl {
+  color: var(--el-agl);
+}
+.el-teq {
+  color: var(--el-teq);
+}
+.el-int {
+  color: var(--el-int);
+}
+.el-str {
+  color: var(--el-str);
+}
+.el-phy {
+  color: var(--el-phy);
+}
 
 /* Art Variant Badge (shared across Box, Solver, Modals) */
 .badge-variant {
