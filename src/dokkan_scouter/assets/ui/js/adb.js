@@ -1,7 +1,9 @@
 /* PRECISION GLASS v6 — VIEWS 04 (Device Mirror) & 05 (Telemetry & Safety) */
 
-const _telState = {
-  autoPauseOnDisconnect: true,
+const _VIDEO_PROFILE_LABELS = {
+  '60fps_8m': '60 FPS · 8M · SCRCPY',
+  '60fps_16m': '60 FPS · 16M · SCRCPY',
+  '30fps_4m': '30 FPS · 4M · SCRCPY',
 };
 
 function _mEsc(val) {
@@ -91,7 +93,9 @@ async function refreshAdbPanel() {
 
     const fpsBadge = document.getElementById('mirror-fps-badge');
     if (fpsBadge) {
-      fpsBadge.textContent = r.scrcpy_ok ? '60 FPS · SCRCPY' : 'SCRCPY MISSING';
+      const profile = (typeof studioState !== 'undefined' && studioState.safety?.video_profile) || '60fps_8m';
+      const profileLabel = _VIDEO_PROFILE_LABELS[profile] || 'SCRCPY READY';
+      fpsBadge.textContent = r.scrcpy_ok ? profileLabel : 'SCRCPY MISSING';
       fpsBadge.className = `status-pill ${r.scrcpy_ok ? 'info' : 'warn'}`;
     }
 
@@ -216,12 +220,16 @@ function _applySafetyInputs(cfg) {
   if (!cfg) return;
   const sg = document.getElementById('tel-stone-guard');
   if (sg) sg.checked = Boolean(cfg.stone_guard);
+  const badge = document.getElementById('tel-stone-guard-badge');
+  if (badge) badge.textContent = cfg.stone_guard ? '0 DS' : 'OFF';
   const mr = document.getElementById('tel-max-runs');
   if (mr) mr.value = String(cfg.max_runs ?? 0);
   const wd = document.getElementById('tel-watchdog-s');
   if (wd) wd.value = String(cfg.watchdog_timeout_s ?? 180);
   const ap = document.getElementById('tel-autopause');
-  if (ap) ap.checked = Boolean(_telState.autoPauseOnDisconnect);
+  if (ap && cfg.auto_pause_on_disconnect !== undefined) {
+    ap.checked = Boolean(cfg.auto_pause_on_disconnect);
+  }
 }
 
 async function refreshTelemetryView() {
@@ -252,17 +260,22 @@ async function runTelemetrySelfCheck() {
       return;
     }
     const r = res.report || {};
-    const adbVer = r.adb_version || (r.adb_ok ? 'Available' : 'Not found in PATH');
-    const scrcpyVer = r.scrcpy_version || (r.scrcpy_ok ? 'Available' : 'Not installed');
-    const cvOk = r.opencv_ok !== false;
-    const ocrOk = r.ocr_ok !== false && r.rapidocr_ok !== false;
-    const hwLabel = r.hw_accel || r.gpu || `Python ${r.python_version || '3.12+'} CPU/ONNX`;
+    const adbOk = Boolean(r.adb_ok);
+    const scrcpyOk = Boolean(r.scrcpy_ok);
+    const cvOk = Boolean(r.opencv_ok);
+    const ocrOk = Boolean(r.ocr_ok);
+    const hwOk = Boolean(r.hw_accel_ok);
+    const adbVer = r.adb_version || (adbOk ? 'Available' : 'Not found in PATH');
+    const scrcpyVer = r.scrcpy_version || (scrcpyOk ? 'Available' : 'Not installed');
+    const cvDet = cvOk ? (r.opencv_version || 'Available') : (r.opencv_error || 'Unavailable');
+    const ocrDet = ocrOk ? (r.ocr_version || 'Available') : (r.ocr_error || 'Unavailable');
+    const hwDet = hwOk ? (r.hw_accel || 'Available') : (r.hw_accel_error || 'Unavailable');
 
-    _setDiagRow('adb', r.adb_ok ? `adb ${adbVer}` : adbVer, r.adb_ok ? 'READY' : 'MISSING');
-    _setDiagRow('scrcpy', r.scrcpy_ok ? `scrcpy ${scrcpyVer}` : scrcpyVer, r.scrcpy_ok ? 'READY' : 'WARN');
-    _setDiagRow('opencv', r.opencv_version || (cvOk ? 'Template cache active' : 'Unavailable'), cvOk ? 'READY' : 'MISSING');
-    _setDiagRow('ocr', r.ocr_version || (ocrOk ? 'ONNX Runtime ready' : 'Unavailable'), ocrOk ? 'READY' : 'WARN');
-    _setDiagRow('hw', hwLabel, r.hw_accel_ok === false ? 'WARN' : 'READY');
+    _setDiagRow('adb', adbOk ? `adb ${adbVer}` : adbVer, adbOk ? 'READY' : 'MISSING');
+    _setDiagRow('scrcpy', scrcpyOk ? `scrcpy ${scrcpyVer}` : scrcpyVer, scrcpyOk ? 'READY' : 'WARN');
+    _setDiagRow('opencv', cvDet, cvOk ? 'READY' : 'MISSING');
+    _setDiagRow('ocr', ocrDet, ocrOk ? 'READY' : 'WARN');
+    _setDiagRow('hw', hwDet, hwOk ? 'READY' : 'WARN');
 
     const checked = document.getElementById('tel-checked-at');
     if (checked) {
@@ -284,6 +297,7 @@ async function saveTelemetrySafetyConfig() {
     stone_guard: Boolean(document.getElementById('tel-stone-guard')?.checked),
     max_runs: Math.max(0, Number(document.getElementById('tel-max-runs')?.value || 0)),
     watchdog_timeout_s: Math.max(0, Number(document.getElementById('tel-watchdog-s')?.value || 0)),
+    auto_pause_on_disconnect: Boolean(document.getElementById('tel-autopause')?.checked),
   };
   try {
     const res = await window.pywebview.api.update_safety_config(payload);
@@ -294,17 +308,13 @@ async function saveTelemetrySafetyConfig() {
     if (typeof studioState !== 'undefined' && res.config) {
       studioState.safety = { ...studioState.safety, ...res.config };
     }
+    const badge = document.getElementById('tel-stone-guard-badge');
+    if (badge) badge.textContent = payload.stone_guard ? '0 DS' : 'OFF';
     if (msg) msg.textContent = 'Safety config saved.';
     _setTelemetryError('');
   } catch (err) {
     _setTelemetryError(`Save failed: ${err.message}`);
   }
-}
-
-function saveTelemetryLocalPolicy() {
-  _telState.autoPauseOnDisconnect = Boolean(document.getElementById('tel-autopause')?.checked);
-  const msg = document.getElementById('tel-safety-msg');
-  if (msg) msg.textContent = _telState.autoPauseOnDisconnect ? 'Auto-pause enabled.' : 'Auto-pause disabled.';
 }
 
 async function exportDiagnosticsBundle() {

@@ -293,10 +293,12 @@ function openNewJobModal(profileKey = '') {
 
 async function submitNewJob(startNow) {
   const errEl = document.getElementById('nj-err');
+  errEl?.classList.add('hidden');
   const p = _JOB_MODE_PRESETS[_modalState.jobPresetKey] || _JOB_MODE_PRESETS.eza_999;
   const mode = p.backendMode;
   const label = String(document.getElementById('nj-label')?.value || p.label).trim();
   const targetVal = String(document.getElementById('nj-target')?.value || '').trim();
+  const stopCondition = String(document.getElementById('nj-stop')?.value || p.stopCondition || '').trim();
   const presetEl = document.getElementById('nj-preset');
   const difficulty = presetEl ? (presetEl.value || null) : (p.difficulty || null);
   const config = {
@@ -309,6 +311,26 @@ async function submitNewJob(startNow) {
     auto_swap_links: Boolean(document.getElementById('nj-swap')?.checked),
     fresh: Boolean(document.getElementById('nj-fresh')?.checked),
   };
+
+  if (mode === 'eza') {
+    if (stopCondition === 'defeat') {
+      config.auto_recover = false;
+      config.stop_condition = 'defeat';
+    } else {
+      config.auto_recover = true;
+      config.stop_condition = 'target_level';
+    }
+  } else if (mode === 'scan') {
+    if (stopCondition === 'end_of_box') {
+      config.max_cards = 0;
+    } else if (stopCondition === 'max_cards' && config.max_cards <= 0) {
+      if (errEl) {
+        errEl.textContent = 'Enter a positive card limit for Reach Card Cap.';
+        errEl.classList.remove('hidden');
+      }
+      return;
+    }
+  }
 
   try {
     const res = await window.pywebview.api.add_queue_job(mode, label, config);
@@ -323,27 +345,26 @@ async function submitNewJob(startNow) {
     if (typeof closeModal === 'function') closeModal();
 
     if (startNow) {
-      const startRes = await window.pywebview.api.start_bot(
-        mode,
-        config.target,
-        config.use_boost,
-        config.use_meat,
-        config.fresh,
-        config.runs,
-        false,
-        false,
-        config.difficulty || null,
-        config.max_cards,
-        config.auto_swap_links,
-        true,
-        false,
-      );
+      const startRes = await window.pywebview.api.start_queue_job(res.job.id);
+      if (typeof studioState !== 'undefined') {
+        if (Array.isArray(startRes?.jobs)) studioState.jobs = startRes.jobs;
+        studioState.activeJobId = startRes?.active_job_id ?? null;
+        studioState.queueRunning = Boolean(startRes?.running);
+      }
       if (!startRes?.ok) {
-        if (typeof showStudioError === 'function') showStudioError('live', startRes?.error || 'Failed to start bot');
+        const msg = startRes?.error || 'Failed to start queued job';
+        goTab('live');
+        if (typeof renderLiveView === 'function') renderLiveView();
+        if (typeof showStudioError === 'function') showStudioError('live', msg);
+        if (typeof pollLiveStatus === 'function') {
+          await pollLiveStatus();
+          if (typeof showStudioError === 'function') showStudioError('live', msg);
+        }
+        return;
       } else if (typeof studioState !== 'undefined') {
         studioState.botRunning = true;
         studioState.botPaused = false;
-        studioState.botStatus = startRes.status || {};
+        studioState.botStatus = startRes.bot_result?.status || {};
         if (typeof startLivePolling === 'function') startLivePolling();
       }
       goTab('live');
@@ -359,6 +380,7 @@ async function submitNewJob(startNow) {
 /* ---------------- MODAL 03 · WIRELESS ADB PAIRING ---------------- */
 
 function openWirelessPairingModal() {
+  const currentProfile = (typeof studioState !== 'undefined' && studioState?.safety?.video_profile) || '60fps_8m';
   _openModalShell('pair', `
     <div class="v6-m-head">
       <div>
@@ -382,9 +404,9 @@ function openWirelessPairingModal() {
           <div class="v6-field">
             <label class="v6-field-lbl" for="pair-video-profile">Video Profile</label>
             <select id="pair-video-profile" class="v6-select v6-pair-input">
-              <option value="60fps_8m" selected>60 FPS · 8 Mbps (Balanced)</option>
-              <option value="60fps_16m">60 FPS · 16 Mbps (Sharp)</option>
-              <option value="30fps_4m">30 FPS · 4 Mbps (Low Latency)</option>
+              <option value="60fps_8m" ${currentProfile === '60fps_8m' ? 'selected' : ''}>60 FPS · 8 Mbps (Balanced)</option>
+              <option value="60fps_16m" ${currentProfile === '60fps_16m' ? 'selected' : ''}>60 FPS · 16 Mbps (Sharp)</option>
+              <option value="30fps_4m" ${currentProfile === '30fps_4m' ? 'selected' : ''}>30 FPS · 4 Mbps (Low Latency)</option>
             </select>
           </div>
           <div id="pair-modal-msg" class="v6-mono-muted" aria-live="polite">Generating pairing QR…</div>
@@ -405,7 +427,7 @@ function openWirelessPairingModal() {
       <span class="v6-ready-ind"><span class="v6-ready-dot" aria-hidden="true"></span><span>ADB ready</span></span>
       <div class="v6-m-foot-right">
         <button type="button" class="btn-ghost" onclick="generatePairingQr()">Refresh QR</button>
-        <button type="button" class="btn-primary" onclick="submitWirelessPair()">Pair &amp; Save</button>
+        <button id="pair-submit-btn" type="button" class="btn-primary" onclick="submitWirelessPair()">Pair &amp; Save</button>
       </div>
     </div>
   `);
@@ -445,14 +467,51 @@ async function submitWirelessPair() {
   if (!window.pywebview?.api) return;
   const msg = document.getElementById('pair-modal-msg');
   const errEl = document.getElementById('pair-modal-err');
+  const submitBtn = document.getElementById('pair-submit-btn');
   errEl?.classList.add('hidden');
+  if (submitBtn) submitBtn.disabled = true;
   try {
-    let res;
+    const ipPortInput = document.getElementById('pair-ip-port');
+    const ipPortVal = String(ipPortInput?.value || '').trim();
     const codeVal = String(document.getElementById('pair-code')?.value || '').trim();
-    const svcVal = String(document.getElementById('pair-ip-port')?.value || '').trim();
-    if (_modalState.qrSession) {
+    if (ipPortVal) {
+      const colonIdx = ipPortVal.lastIndexOf(':');
+      const host = colonIdx > 0 ? ipPortVal.slice(0, colonIdx).trim() : '';
+      const port = colonIdx > 0 ? ipPortVal.slice(colonIdx + 1).trim() : '';
+      const portNum = Number(port);
+      if (!host || !/^\d+$/.test(port) || portNum < 1 || portNum > 65535) {
+        if (errEl) {
+          errEl.textContent = 'Enter IP & Port in host:port format.';
+          errEl.classList.remove('hidden');
+        }
+        ipPortInput?.setAttribute('aria-invalid', 'true');
+        ipPortInput?.focus?.();
+        return;
+      }
+      ipPortInput?.setAttribute('aria-invalid', 'false');
+      if (!/^\d{6}$/.test(codeVal)) {
+        if (errEl) {
+          errEl.textContent = 'Pairing code must be 6 digits when pairing by IP & Port.';
+          errEl.classList.remove('hidden');
+        }
+        return;
+      }
+    } else {
+      ipPortInput?.setAttribute('aria-invalid', 'false');
+    }
+
+    const videoProfile = String(document.getElementById('pair-video-profile')?.value || '60fps_8m');
+    const safetyRes = await window.pywebview.api.update_safety_config({ video_profile: videoProfile });
+    if (safetyRes?.config && typeof studioState !== 'undefined') {
+      studioState.safety = { ...studioState.safety, ...safetyRes.config };
+    }
+
+    let res;
+    if (ipPortVal) {
+      res = await window.pywebview.api.pair_wireless(ipPortVal, codeVal);
+    } else if (_modalState.qrSession) {
       res = await window.pywebview.api.complete_wireless_qr(
-        svcVal || _modalState.qrSession.service_name,
+        _modalState.qrSession.service_name,
         codeVal || _modalState.qrSession.password,
       );
     } else {
@@ -467,6 +526,8 @@ async function submitWirelessPair() {
     if (typeof closeModal === 'function') closeModal();
   } catch (err) {
     if (errEl) { errEl.textContent = err.message; errEl.classList.remove('hidden'); }
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
   }
 }
 

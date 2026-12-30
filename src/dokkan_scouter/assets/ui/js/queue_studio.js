@@ -70,12 +70,18 @@ function renderQueueView() {
     }
   }
 
+  const stoneGuardEl = document.getElementById('pol-stone-guard');
+  const stoneGuardEnabled = Boolean(studioState.safety?.stone_guard);
+  if (stoneGuardEl) stoneGuardEl.checked = stoneGuardEnabled;
+  const stoneGuardBadge = document.getElementById('pol-stone-guard-badge');
+  if (stoneGuardBadge) stoneGuardBadge.textContent = stoneGuardEnabled ? '0 DS' : 'OFF';
+
   const refillEl = document.getElementById('pol-refill-mode');
   if (refillEl && studioState.safety?.refill_policy) {
     refillEl.value = studioState.safety.refill_policy;
   }
   const stopBoxEl = document.getElementById('pol-stop-box-full');
-  if (stopBoxEl) stopBoxEl.checked = Boolean(studioState.localPolicy.stop_on_box_full);
+  if (stopBoxEl) stopBoxEl.checked = Boolean(studioState.safety?.stop_on_box_full);
   const autoAdvEl = document.getElementById('pol-auto-advance');
   if (autoAdvEl) autoAdvEl.checked = Boolean(studioState.localPolicy.auto_advance);
 
@@ -217,7 +223,7 @@ async function refreshQueueAndSafety() {
       studioState.queueRunning = Boolean(qRes.running);
     }
     if (sRes?.config) {
-      studioState.safety = { ...studioState.safety, ...sRes.config, stone_guard: true };
+      studioState.safety = { ...studioState.safety, ...sRes.config };
     }
     clearStudioError('q');
   } catch (err) {
@@ -227,17 +233,27 @@ async function refreshQueueAndSafety() {
 }
 
 async function saveQueueSafetyPolicy() {
+  const stoneGuardEl = document.getElementById('pol-stone-guard');
   const refillEl = document.getElementById('pol-refill-mode');
+  const stopBoxEl = document.getElementById('pol-stop-box-full');
+  const stoneGuard = Boolean(stoneGuardEl?.checked);
   const refillPolicy = refillEl?.value === 'no_refill' ? 'no_refill' : 'meat_only';
+  const stopOnBoxFull = Boolean(stopBoxEl?.checked);
   try {
     const res = await _studioApiCall('update_safety_config', [
-      { stone_guard: true, refill_policy: refillPolicy },
+      {
+        stone_guard: stoneGuard,
+        refill_policy: refillPolicy,
+        stop_on_box_full: stopOnBoxFull,
+      },
     ]);
     if (res && !res.ok) {
       showStudioError('q', res.error || 'Safety config update rejected');
       return;
     }
-    if (res?.config) studioState.safety = { ...studioState.safety, ...res.config, stone_guard: true };
+    if (res?.config) studioState.safety = { ...studioState.safety, ...res.config };
+    const stoneGuardBadge = document.getElementById('pol-stone-guard-badge');
+    if (stoneGuardBadge) stoneGuardBadge.textContent = Boolean(studioState.safety?.stone_guard) ? '0 DS' : 'OFF';
     clearStudioError('q');
   } catch (err) {
     showStudioError('q', `Policy update failed: ${err.message}`);
@@ -245,9 +261,7 @@ async function saveQueueSafetyPolicy() {
 }
 
 function saveQueueLocalPolicy() {
-  const stopBoxEl = document.getElementById('pol-stop-box-full');
   const autoAdvEl = document.getElementById('pol-auto-advance');
-  studioState.localPolicy.stop_on_box_full = Boolean(stopBoxEl?.checked);
   studioState.localPolicy.auto_advance = Boolean(autoAdvEl?.checked);
 }
 

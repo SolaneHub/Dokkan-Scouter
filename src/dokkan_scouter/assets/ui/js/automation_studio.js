@@ -64,8 +64,16 @@ const studioState = {
   presets: [],
   activeJobId: null,
   queueRunning: false,
-  safety: { stone_guard: true, max_runs: 0, watchdog_timeout_s: 180, refill_policy: 'meat_only' },
-  localPolicy: { stop_on_box_full: true, auto_advance: true },
+  safety: {
+    stone_guard: true,
+    max_runs: 0,
+    watchdog_timeout_s: 180,
+    refill_policy: 'meat_only',
+    stop_on_box_full: true,
+    auto_pause_on_disconnect: true,
+    video_profile: '60fps_8m',
+  },
+  localPolicy: { auto_advance: true },
   liveLogs: [],
   liveFilter: 'all',
   liveAutoScroll: true,
@@ -158,7 +166,7 @@ function renderOverviewView() {
   const latSub = document.getElementById('ov-kpi-lat-sub');
 
   const completed = studioState.recentRuns.reduce((sum, r) => sum + (Number(r.runs) || 0), 0);
-  const statusRuns = Number(studioState.botStatus?.runs_completed || studioState.botStatus?.completed || 0);
+  const statusRuns = Number(studioState.botStatus?.runs_completed || 0);
   const totalRuns = Math.max(completed, statusRuns);
   if (runsVal) runsVal.textContent = String(totalRuns);
   if (runsSub) runsSub.textContent = totalRuns > 0 ? 'Current session' : 'No runs yet';
@@ -275,10 +283,11 @@ function renderLiveLogs() {
 function renderLiveView() {
   const st = studioState.botStatus || {};
   const running = studioState.botRunning;
-  const rawState = String(st.state || (running ? 'RUNNING' : 'IDLE')).toUpperCase();
-  const isPaused = Boolean(studioState.botPaused || rawState === 'PAUSED');
-  const pillState = !running ? 'IDLE' : isPaused ? 'PAUSED' : 'RUNNING';
-  const pillCls = !running ? '' : isPaused ? 'warn' : 'ok';
+  const rawState = String(st.current_state || (running ? 'RUNNING' : 'IDLE')).toUpperCase();
+  const isError = rawState === 'ERROR' || Boolean(st.last_error);
+  const isPaused = Boolean(studioState.botPaused || st.paused || rawState === 'PAUSED');
+  const pillState = !running ? (isError ? 'ERROR' : 'IDLE') : isPaused ? 'PAUSED' : isError ? 'ERROR' : 'RUNNING';
+  const pillCls = !running ? (isError ? 'error' : '') : isPaused ? 'warn' : isError ? 'error' : 'ok';
 
   const pill = document.getElementById('live-status-pill');
   if (pill) {
@@ -295,10 +304,11 @@ function renderLiveView() {
   if (stopBtn) stopBtn.disabled = !running;
 
   const activeJob = studioState.jobs.find(j => j.id === studioState.activeJobId) || null;
+  const taskName = st.task_type && st.task_type !== 'None' ? st.task_type : '';
   const jobNameEl = document.getElementById('live-job-name');
   const jobSubEl = document.getElementById('live-job-sub');
   if (jobNameEl) {
-    jobNameEl.textContent = activeJob?.label || st.task || (running ? 'Active Automation' : 'No Active Job');
+    jobNameEl.textContent = activeJob?.label || taskName || (running ? 'Active Automation' : 'No Active Job');
   }
   if (jobSubEl) {
     jobSubEl.textContent = running
@@ -306,8 +316,8 @@ function renderLiveView() {
       : 'Start a job from Overview or Queue Pipeline';
   }
 
-  const done = Number(st.runs_completed ?? st.level ?? st.completed ?? 0);
-  const target = Number(st.target_level ?? st.target_runs ?? activeJob?.config?.target ?? activeJob?.config?.runs ?? 0);
+  const done = Number(st.runs_completed ?? 0);
+  const target = Number(st.target_level ?? st.runs_target ?? activeJob?.config?.target ?? activeJob?.config?.runs ?? 0);
   const pct = target > 0 ? Math.min(100, Math.round((done / target) * 100)) : (running ? 15 : 0);
 
   const progLbl = document.getElementById('live-progress-label');
@@ -318,9 +328,10 @@ function renderLiveView() {
   if (progFill) progFill.style.width = `${pct}%`;
 
   const etaEl = document.getElementById('live-meta-eta');
-  if (etaEl) etaEl.textContent = `ETA: ${st.eta || '—'}`;
+  if (etaEl) etaEl.textContent = `ETA: ${st.eta_seconds != null ? _formatDuration(st.eta_seconds) : '—'}`;
+  const zeniVal = Number(st.zeni_per_hour_m);
   const zeniEl = document.getElementById('live-meta-zeni');
-  if (zeniEl) zeniEl.textContent = `Zeni/hr: ${st.zeni_per_hour || '—'}`;
+  if (zeniEl) zeniEl.textContent = `Zeni/hr: ${Number.isFinite(zeniVal) && zeniVal > 0 ? `${st.zeni_per_hour_m}M` : '—'}`;
   const streakEl = document.getElementById('live-meta-streak');
   if (streakEl) streakEl.textContent = `Win Streak: ${st.win_streak != null ? st.win_streak : '—'}`;
 
@@ -333,10 +344,10 @@ function renderLiveView() {
   if (kState) kState.textContent = pillState;
   if (kStateSub) {
     kStateSub.textContent = running ? 'Active worker loop' : 'Waiting to start';
-    kStateSub.className = `v6-kpi-sub ${running ? (isPaused ? 'warn' : 'ok') : ''}`;
+    kStateSub.className = `v6-kpi-sub ${running ? (isPaused ? 'warn' : isError ? 'error' : 'ok') : (isError ? 'error' : '')}`;
   }
   if (kDone) kDone.textContent = String(done);
-  if (kAvg) kAvg.textContent = st.avg_time_s ? _formatDuration(st.avg_time_s) : '—';
+  if (kAvg) kAvg.textContent = st.avg_run_seconds != null ? _formatDuration(st.avg_run_seconds) : '—';
   if (kRtt) kRtt.textContent = studioState.lastLatencyMs != null ? `${studioState.lastLatencyMs} ms` : '—';
 
   renderLiveLogs();
@@ -365,25 +376,31 @@ async function pollLiveStatus() {
   try {
     const res = await _studioApiCall('get_bot_status');
     const wasRunning = studioState.botRunning;
+    const st = res?.status && typeof res.status === 'object' ? res.status : {};
     studioState.botRunning = Boolean(res?.running);
-    studioState.botStatus = res?.status && typeof res.status === 'object' ? res.status : {};
-    studioState.botPaused = String(studioState.botStatus.state || '').toUpperCase() === 'PAUSED';
+    studioState.botStatus = st;
+    studioState.botPaused = Boolean(st.paused || String(st.current_state || '').toUpperCase() === 'PAUSED');
     if (Array.isArray(res?.logs)) studioState.liveLogs = res.logs;
-    if (typeof res?.status?.latency_ms === 'number') {
-      studioState.lastLatencyMs = Math.round(res.status.latency_ms);
+    if (typeof st.latency_ms === 'number') {
+      studioState.lastLatencyMs = Math.round(st.latency_ms);
     }
+
+    const isErrorState =
+      String(st.current_state || '').toUpperCase() === 'ERROR' || Boolean(st.last_error);
+    let hadAdvError = false;
 
     if (wasRunning && !studioState.botRunning) {
       stopLivePolling();
-      const finishedStatus = String(studioState.botStatus.state || '').toUpperCase() === 'ERROR' ? 'error' : 'done';
+      const finishedStatus = isErrorState ? 'error' : 'done';
       const activeJob = studioState.jobs.find(j => j.id === studioState.activeJobId);
+      const taskName = st.task_type && st.task_type !== 'None' ? st.task_type : '';
       studioState.recentRuns.unshift({
-        label: activeJob?.label || studioState.botStatus.task || 'Automation Job',
+        label: activeJob?.label || taskName || 'Automation Job',
         mode: activeJob?.mode || 'job',
-        runs: Number(studioState.botStatus.runs_completed ?? studioState.botStatus.completed ?? 1),
-        progress: `${Number(studioState.botStatus.runs_completed ?? studioState.botStatus.completed ?? 0)} done`,
-        duration_s: Number(studioState.botStatus.elapsed_s ?? 0),
-        stamina: Number(studioState.botStatus.stamina_spent ?? 0),
+        runs: Number(st.runs_completed ?? 0),
+        progress: `${Number(st.runs_completed ?? 0)} done`,
+        duration_s: Number(st.elapsed_seconds ?? 0),
+        stamina: Number(st.stamina_spent ?? 0),
         status: finishedStatus,
       });
       if (studioState.queueRunning && studioState.activeJobId) {
@@ -402,6 +419,7 @@ async function pollLiveStatus() {
           }
           renderQueueView();
         } catch (advErr) {
+          hadAdvError = true;
           showStudioError('live', `Queue auto-advance failed: ${advErr.message}`);
         }
       }
@@ -412,7 +430,11 @@ async function pollLiveStatus() {
       stopLivePolling();
     }
 
-    clearStudioError('live');
+    if (st.last_error) {
+      showStudioError('live', st.last_error);
+    } else if (!hadAdvError) {
+      clearStudioError('live');
+    }
   } catch (err) {
     showStudioError('live', `Status polling error: ${err.message}`);
     stopLivePolling();
@@ -444,13 +466,15 @@ async function stopLiveRun() {
     stopLivePolling();
     if (studioState.queueRunning && studioState.activeJobId) {
       const activeJob = studioState.jobs.find(j => j.id === studioState.activeJobId);
+      const st = studioState.botStatus || {};
+      const taskName = st.task_type && st.task_type !== 'None' ? st.task_type : '';
       studioState.recentRuns.unshift({
-        label: activeJob?.label || studioState.botStatus.task || 'Automation Job',
+        label: activeJob?.label || taskName || 'Automation Job',
         mode: activeJob?.mode || 'job',
-        runs: Number(studioState.botStatus.runs_completed ?? studioState.botStatus.completed ?? 0),
+        runs: Number(st.runs_completed ?? 0),
         progress: 'Stopped',
-        duration_s: Number(studioState.botStatus.elapsed_s ?? 0),
-        stamina: Number(studioState.botStatus.stamina_spent ?? 0),
+        duration_s: Number(st.elapsed_seconds ?? 0),
+        stamina: Number(st.stamina_spent ?? 0),
         status: 'error',
       });
       try {

@@ -17,7 +17,7 @@ def desktop_api(
 ) -> tuple[DesktopScouterApi, FakeDesktopEngine]:
     monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
     engine = FakeDesktopEngine()
-    return DesktopScouterApi(engine), engine
+    return DesktopScouterApi(engine, studio_state_path=str(tmp_path / "studio_state.json")), engine
 
 
 def test_desktop_api_bootstrap_and_diagnose_environment(
@@ -211,6 +211,9 @@ def test_desktop_api_safety_config_and_diagnostics_bundle(
         "max_runs": 15,
         "watchdog_timeout_s": 240,
         "refill_policy": "no_refill",
+        "stop_on_box_full": True,
+        "auto_pause_on_disconnect": True,
+        "video_profile": "60fps_8m",
     }
 
     bundle = api.export_diagnostics_bundle()
@@ -283,3 +286,138 @@ def test_desktop_api_adb_quick_actions_and_error_resilience(
     assert api.inspect_screen_state()["ok"] is False
     assert api.capture_screenshot()["ok"] is False
     assert api.start_bot("eza", target="30")["ok"] is False
+
+
+def test_desktop_api_pair_wireless_validation_and_success(
+    desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api, engine = desktop_api
+
+    paired = api.pair_wireless(" 192.168.1.50:37000 ", " 123456 ")
+    assert paired["ok"] is True
+    assert paired["message"] == "Paired 192.168.1.50:37000 (123456)"
+    assert paired["serial"] == "emulator-5554"
+    assert len(paired["devices"]) == 1
+
+    # Invalid host_port / pairing_code inputs
+    assert api.pair_wireless("", "123456")["ok"] is False
+    assert api.pair_wireless("192.168.1.50", "123456")["ok"] is False
+    assert api.pair_wireless(":37000", "123456")["ok"] is False
+    assert api.pair_wireless("192.168.1.50:abc", "123456")["ok"] is False
+    assert api.pair_wireless("192.168.1.50:99999", "123456")["ok"] is False
+    assert api.pair_wireless("192.168.1.50:37000", "")["ok"] is False
+    assert api.pair_wireless("192.168.1.50:37000", "12345")["ok"] is False
+    assert api.pair_wireless("192.168.1.50:37000", "abcdef")["ok"] is False
+
+    # Exception from adb.pair_wireless
+    def _boom(*_args: Any, **_kwargs: Any) -> Any:
+        msg = "pairing refused"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(engine.adb, "pair_wireless", _boom)
+    failed = api.pair_wireless("192.168.1.50:37000", "123456")
+    assert failed == {"ok": False, "error": "pairing refused"}
+
+
+def test_desktop_api_start_queue_job(
+    desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
+) -> None:
+    api, engine = desktop_api
+
+    j1 = api.add_queue_job("eza", "EZA 30", {"target": "30"})
+    j2 = api.add_queue_job("stage", "Link Level", {"runs": 3, "use_boost": True})
+    assert j1["ok"] is True
+    assert j2["ok"] is True
+
+    started = api.start_queue_job(str(j2["job"]["id"]))
+    assert started["ok"] is True
+    assert started["started_job"]["id"] == j2["job"]["id"]
+    assert started["active_job_id"] == j2["job"]["id"]
+    assert engine.start_stage_calls[-1]["runs"] == 3
+    assert engine.start_stage_calls[-1]["use_boost"] is True
+
+    missing = api.start_queue_job("does-not-exist")
+    assert missing["ok"] is False
+    assert "not found" in missing["error"].lower()
+
+
+def test_desktop_api_start_bot_propagates_safety_config(
+    desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
+) -> None:
+    api, engine = desktop_api
+
+    res = api.update_safety_config(
+        {
+            "stone_guard": False,
+            "max_runs": 7,
+            "watchdog_timeout_s": 95,
+            "refill_policy": "no_refill",
+            "stop_on_box_full": False,
+            "auto_pause_on_disconnect": False,
+            "video_profile": "60fps_16m",
+        }
+    )
+    assert res["ok"] is True
+
+    # Stage farm inherits safety defaults (refill_policy=no_refill overrides use_meat=True, runs=None -> max_runs=7)
+    assert api.start_bot("stage", use_meat=True)["ok"] is True
+    stage_call = engine.start_stage_calls[-1]
+    assert stage_call["runs"] == 7
+    assert stage_call["use_meat"] is False
+    assert stage_call["stone_guard"] is False
+    assert stage_call["watchdog_timeout_s"] == 95
+    assert stage_call["stop_on_box_full"] is False
+    assert stage_call["auto_pause_on_disconnect"] is False
+
+    # Explicit overrides win over safety defaults
+    assert (
+        api.start_bot(
+            "stage",
+            runs=2,
+            stone_guard=True,
+            watchdog_timeout_s=300,
+            stop_on_box_full=True,
+            auto_pause_on_disconnect=True,
+        )["ok"]
+        is True
+    )
+    override_call = engine.start_stage_calls[-1]
+    assert override_call["runs"] == 2
+    assert override_call["stone_guard"] is True
+    assert override_call["watchdog_timeout_s"] == 300
+    assert override_call["stop_on_box_full"] is True
+    assert override_call["auto_pause_on_disconnect"] is True
+
+    # EZA and Box Scanner also receive propagated safety defaults
+    assert api.start_bot("eza", target="30")["ok"] is True
+    eza_call = engine.start_eza_calls[-1]
+    assert eza_call["stone_guard"] is False
+    assert eza_call["watchdog_timeout_s"] == 95
+    assert eza_call["stop_on_box_full"] is False
+    assert eza_call["auto_pause_on_disconnect"] is False
+
+    assert api.start_bot("scan", max_cards=10)["ok"] is True
+    scan_call = engine.start_scan_calls[-1]
+    assert scan_call["stone_guard"] is False
+    assert scan_call["watchdog_timeout_s"] == 95
+    assert scan_call["stop_on_box_full"] is False
+    assert scan_call["auto_pause_on_disconnect"] is False
+
+
+def test_desktop_api_toggle_scrcpy_video_profile(
+    desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
+) -> None:
+    api, engine = desktop_api
+
+    assert api.toggle_scrcpy(True)["ok"] is True
+    assert engine.start_scrcpy_calls[-1] == "60fps_8m"
+
+    assert api.update_safety_config({"video_profile": "30fps_4m"})["ok"] is True
+    assert api.toggle_scrcpy(True)["ok"] is True
+    assert engine.start_scrcpy_calls[-1] == "30fps_4m"
+
+    assert api.toggle_scrcpy(True, video_profile="60fps_16m")["ok"] is True
+    assert engine.start_scrcpy_calls[-1] == "60fps_16m"
+
+    assert api.toggle_scrcpy(False)["ok"] is True

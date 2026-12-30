@@ -73,7 +73,7 @@
               <span class="v6-policy-sub">Hard block Dragon Stone refills</span>
             </div>
             <div class="v6-policy-ctrl">
-              <span class="v6-lock-badge">0 DS</span>
+              <span id="tel-stone-guard-badge" class="v6-lock-badge">0 DS</span>
               <input id="tel-stone-guard" class="v6-switch" type="checkbox" switch checked onchange="saveTelemetrySafetyConfig()" />
             </div>
           </div>
@@ -95,7 +95,7 @@
               <label for="tel-autopause" class="v6-policy-title">Auto-pause on Disconnect</label>
               <span class="v6-policy-sub">Pause active run if ADB drops</span>
             </div>
-            <input id="tel-autopause" class="v6-switch" type="checkbox" switch checked onchange="saveTelemetryLocalPolicy()" />
+            <input id="tel-autopause" class="v6-switch" type="checkbox" switch checked onchange="saveTelemetrySafetyConfig()" />
           </div>
         </div>
 

@@ -65,6 +65,9 @@ class FakeDesktopADB(FakeADBClient):
     def tap_center(self) -> str:
         return "Tapped center (540, 1200)."
 
+    def pair_wireless(self, host_port: str, pairing_code: str) -> str:
+        return f"Paired {host_port} ({pairing_code})"
+
     def pair_wireless_qr(self, service_name: str, password: str) -> str:
         return f"QR-paired {service_name}:{password}"
 
@@ -184,7 +187,10 @@ class FakeDesktopEngine:
         self.connect_error = connect_error
         self.load_user_box_error = load_user_box_error
         self.list_devices_error = list_devices_error
+        self.start_eza_calls: list[dict[str, Any]] = []
         self.start_stage_calls: list[dict[str, Any]] = []
+        self.start_scan_calls: list[dict[str, Any]] = []
+        self.start_scrcpy_calls: list[str] = []
         self.on_start_stage: Callable[[dict[str, Any]], None] | None = None
         self.pool: list[DokkanCard] = [
             make_test_card(100, "Super Saiyan Goku"),
@@ -246,10 +252,27 @@ class FakeDesktopEngine:
 
     def get_status_summary(self) -> dict[str, Any]:
         return {
+            "device_serial": self.adb.serial,
+            "task_running": self._running,
+            "paused": self._paused,
             "state": self._state,
             "current_state": self._state,
             "task_type": self._task_type if self._running else "None",
             "runs_completed": 1 if self._running else 0,
+            "runs_failed": 0,
+            "runs_target": 0,
+            "target_level": None,
+            "elapsed_seconds": 0.0,
+            "avg_run_seconds": None,
+            "eta_seconds": None,
+            "platinum_statues": 0,
+            "zeni_per_hour_m": 0.0,
+            "win_rate_pct": None,
+            "win_streak": 0,
+            "stamina_spent": 0,
+            "latency_ms": 14.0,
+            "auto_recover": True,
+            "friend_fallback": False,
         }
 
     def is_task_running(self) -> bool:
@@ -266,8 +289,22 @@ class FakeDesktopEngine:
         *,
         auto_recover: bool = True,
         friend_fallback: bool = False,
+        stone_guard: bool = True,
+        watchdog_timeout_s: int = 180,
+        stop_on_box_full: bool = True,
+        auto_pause_on_disconnect: bool = True,
     ) -> bool:
-        _ = (target_level, auto_recover, friend_fallback)
+        self.start_eza_calls.append(
+            {
+                "target_level": target_level,
+                "auto_recover": auto_recover,
+                "friend_fallback": friend_fallback,
+                "stone_guard": stone_guard,
+                "watchdog_timeout_s": watchdog_timeout_s,
+                "stop_on_box_full": stop_on_box_full,
+                "auto_pause_on_disconnect": auto_pause_on_disconnect,
+            }
+        )
         self._running = True
         self._paused = False
         self._state = "RUNNING"
@@ -283,6 +320,11 @@ class FakeDesktopEngine:
         auto_swap_links: bool = False,
         filter_ur: bool = False,
         filter_lr: bool = False,
+        *,
+        stone_guard: bool = True,
+        watchdog_timeout_s: int = 180,
+        stop_on_box_full: bool = True,
+        auto_pause_on_disconnect: bool = True,
     ) -> bool:
         call: dict[str, Any] = {
             "runs": runs,
@@ -292,6 +334,10 @@ class FakeDesktopEngine:
             "auto_swap_links": auto_swap_links,
             "filter_ur": filter_ur,
             "filter_lr": filter_lr,
+            "stone_guard": stone_guard,
+            "watchdog_timeout_s": watchdog_timeout_s,
+            "stop_on_box_full": stop_on_box_full,
+            "auto_pause_on_disconnect": auto_pause_on_disconnect,
         }
         self.start_stage_calls.append(call)
         if self.on_start_stage is not None:
@@ -308,8 +354,24 @@ class FakeDesktopEngine:
         max_cards_to_scan: int | None = None,
         log_file: str | None = None,
         fresh_scan: bool = False,
+        *,
+        stone_guard: bool = True,
+        watchdog_timeout_s: int = 180,
+        stop_on_box_full: bool = True,
+        auto_pause_on_disconnect: bool = True,
     ) -> bool:
-        _ = (output_file, max_cards_to_scan, log_file, fresh_scan)
+        self.start_scan_calls.append(
+            {
+                "output_file": output_file,
+                "max_cards_to_scan": max_cards_to_scan,
+                "log_file": log_file,
+                "fresh_scan": fresh_scan,
+                "stone_guard": stone_guard,
+                "watchdog_timeout_s": watchdog_timeout_s,
+                "stop_on_box_full": stop_on_box_full,
+                "auto_pause_on_disconnect": auto_pause_on_disconnect,
+            }
+        )
         self._running = True
         self._paused = False
         self._state = "RUNNING"
@@ -334,7 +396,8 @@ class FakeDesktopEngine:
         _ = timeout
         return True
 
-    def start_scrcpy(self) -> bool:
+    def start_scrcpy(self, video_profile: str = "60fps_8m") -> bool:
+        self.start_scrcpy_calls.append(video_profile)
         return True
 
     def stop_scrcpy(self) -> None:

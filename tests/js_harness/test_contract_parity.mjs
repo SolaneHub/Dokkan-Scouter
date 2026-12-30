@@ -77,10 +77,12 @@ function bootDesktopStudioWithRealPayloads(contract) {
     bootstrap: async () => contract.bootstrap,
     get_device_telemetry: async () => contract.telemetry,
     diagnose_environment: async () => contract.diagnose,
+    pair_wireless: async () => contract.pair_wireless,
     get_queue_state: async () => contract.queue_initial,
     get_safety_config: async () => contract.safety_initial,
     add_queue_job: async () => contract.queue_after_add,
     start_queue: async () => contract.queue_after_start,
+    start_queue_job: async () => contract.queue_after_start_job,
     get_bot_status: async () => contract.bot_status,
     update_safety_config: async () => contract.safety_updated,
     export_diagnostics_bundle: async () => contract.diagnostics_bundle,
@@ -192,6 +194,39 @@ describe("Contract parity harness (Python <-> JS)", () => {
       assert.ok(calledMethods.includes("bootstrap"));
       assert.ok(calledMethods.includes("get_device_telemetry"));
       assert.ok(calledMethods.includes("diagnose_environment"));
+
+      // Contract parity for real get_bot_status keys
+      const statusKeys = contract.bot_status?.status || {};
+      for (const key of [
+        "current_state",
+        "task_type",
+        "runs_target",
+        "elapsed_seconds",
+        "avg_run_seconds",
+        "zeni_per_hour_m",
+        "eta_seconds",
+        "win_streak",
+        "stamina_spent",
+        "paused",
+      ]) {
+        assert.ok(key in statusKeys, `Expected get_bot_status.status to include key "${key}"`);
+      }
+
+      // Contract parity for SafetyConfig full schema
+      const safetyUpdated = contract.safety_updated?.config || {};
+      for (const key of [
+        "stone_guard",
+        "stop_on_box_full",
+        "auto_pause_on_disconnect",
+        "video_profile",
+      ]) {
+        assert.ok(key in safetyUpdated, `Expected safety_updated.config to include key "${key}"`);
+      }
+
+      // Contract parity for pair_wireless and start_queue_job payloads
+      assert.equal(contract.pair_wireless?.ok, true);
+      assert.equal(contract.queue_after_start_job?.ok, true);
+      assert.equal(typeof contract.queue_after_start_job?.active_job_id, "string");
 
       // Real error/edge-case payloads from DesktopScouterApi
       const emptyBoxErr = contract.solve_error_empty_box;

@@ -48,8 +48,8 @@
               <span class="v6-policy-sub">Hard lock prevents Dragon Stone refills</span>
             </div>
             <div class="v6-policy-ctrl">
-              <span class="v6-lock-badge">LOCKED</span>
-              <input id="pol-stone-guard" class="v6-switch" type="checkbox" switch checked disabled aria-readonly="true" />
+              <span id="pol-stone-guard-badge" class="v6-lock-badge">0 DS</span>
+              <input id="pol-stone-guard" class="v6-switch" type="checkbox" switch checked onchange="saveQueueSafetyPolicy()" />
             </div>
           </div>
 
@@ -66,7 +66,7 @@
               <label for="pol-stop-box-full" class="v6-policy-title">Stop on Box Full</label>
               <span class="v6-policy-sub">Halt queue if character box limit is reached</span>
             </div>
-            <input id="pol-stop-box-full" class="v6-switch" type="checkbox" switch checked onchange="saveQueueLocalPolicy()" />
+            <input id="pol-stop-box-full" class="v6-switch" type="checkbox" switch checked onchange="saveQueueSafetyPolicy()" />
           </div>
 
           <div class="v6-policy-row">

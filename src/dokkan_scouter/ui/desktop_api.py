@@ -61,7 +61,12 @@ if TYPE_CHECKING:
 class DesktopScouterApi:
     """JS-callable API exposed inside PyWebView window."""
 
-    def __init__(self, engine: BotEngineProtocol) -> None:
+    def __init__(
+        self,
+        engine: BotEngineProtocol,
+        *,
+        studio_state_path: str | None = None,
+    ) -> None:
         self._engine = engine
         self._catalog_cache: list[Any] | None = None
         self._catalog_warming: bool = False
@@ -74,7 +79,7 @@ class DesktopScouterApi:
         self._logs: deque[str] = deque(maxlen=60)
         self._window: Any = None
         self._window_maximized: bool = False
-        self._queue = QueueManager()
+        self._queue = QueueManager(state_path=studio_state_path)
         with contextlib.suppress(Exception):
             self._engine.register_log_callback(self._on_log)
 
@@ -132,6 +137,10 @@ class DesktopScouterApi:
     def start_queue(self) -> dict[str, Any]:
         """Start the first pending queue job via ``start_bot`` and track sequential state."""
         return self._queue.start(self.start_bot)
+
+    def start_queue_job(self, job_id: str) -> dict[str, Any]:
+        """Start a specific queued job by ID via ``start_bot``."""
+        return self._queue.start_job(job_id, self.start_bot)
 
     def save_queue_preset(self, name: str) -> dict[str, Any]:
         """Save the current queue snapshot as a named in-memory preset."""
@@ -684,9 +693,42 @@ class DesktopScouterApi:
         auto_swap_links: bool = False,
         auto_recover: bool = True,
         friend_fallback: bool = False,
+        stone_guard: bool | None = None,
+        watchdog_timeout_s: int | None = None,
+        stop_on_box_full: bool | None = None,
+        auto_pause_on_disconnect: bool | None = None,
     ) -> dict[str, Any]:
         """Connects ADB if needed and starts EZA, Stage Farm, or Box Scanner."""
         try:
+            safety_cfg = cast("dict[str, Any]", self._queue.get_safety_config()["config"])
+            eff_stone_guard = (
+                bool(safety_cfg.get("stone_guard", True))
+                if stone_guard is None
+                else bool(stone_guard)
+            )
+            eff_watchdog_timeout_s = (
+                int(safety_cfg.get("watchdog_timeout_s", 180))
+                if watchdog_timeout_s is None
+                else int(watchdog_timeout_s)
+            )
+            eff_stop_on_box_full = (
+                bool(safety_cfg.get("stop_on_box_full", True))
+                if stop_on_box_full is None
+                else bool(stop_on_box_full)
+            )
+            eff_auto_pause = (
+                bool(safety_cfg.get("auto_pause_on_disconnect", True))
+                if auto_pause_on_disconnect is None
+                else bool(auto_pause_on_disconnect)
+            )
+            eff_use_meat = (
+                False if safety_cfg.get("refill_policy") == "no_refill" else bool(use_meat)
+            )
+            max_runs_cfg = int(safety_cfg.get("max_runs", 0) or 0)
+            eff_runs: int | None = (
+                int(runs) if runs else (max_runs_cfg if max_runs_cfg > 0 else None)
+            )
+
             self._engine.connect()
             if task_type == "eza":
                 lvl = int(target) if str(target).isdigit() and int(target) > 0 else None
@@ -694,21 +736,33 @@ class DesktopScouterApi:
                     target_level=lvl,
                     auto_recover=bool(auto_recover),
                     friend_fallback=bool(friend_fallback),
+                    stone_guard=eff_stone_guard,
+                    watchdog_timeout_s=eff_watchdog_timeout_s,
+                    stop_on_box_full=eff_stop_on_box_full,
+                    auto_pause_on_disconnect=eff_auto_pause,
                 )
             elif task_type == "stage":
                 started = self._engine.start_stage_farm(
-                    runs=int(runs) if runs else None,
+                    runs=eff_runs,
                     use_boost=bool(use_boost),
-                    use_meat=bool(use_meat),
+                    use_meat=eff_use_meat,
                     preferred_difficulty=difficulty or None,
                     auto_swap_links=bool(auto_swap_links),
                     filter_ur=bool(filter_ur),
                     filter_lr=bool(filter_lr),
+                    stone_guard=eff_stone_guard,
+                    watchdog_timeout_s=eff_watchdog_timeout_s,
+                    stop_on_box_full=eff_stop_on_box_full,
+                    auto_pause_on_disconnect=eff_auto_pause,
                 )
             elif task_type == "scan":
                 started = self._engine.start_box_scanner(
                     max_cards_to_scan=int(max_cards) if max_cards else None,
                     fresh_scan=bool(fresh),
+                    stone_guard=eff_stone_guard,
+                    watchdog_timeout_s=eff_watchdog_timeout_s,
+                    stop_on_box_full=eff_stop_on_box_full,
+                    auto_pause_on_disconnect=eff_auto_pause,
                 )
             else:
                 return {"ok": False, "error": f"Unknown task type: {task_type}"}
@@ -761,11 +815,19 @@ class DesktopScouterApi:
         except Exception as exc:
             return {"ok": False, "error": str(exc), "devices": []}
 
-    def toggle_scrcpy(self, enable: bool = True) -> dict[str, Any]:
+    def toggle_scrcpy(
+        self, enable: bool = True, video_profile: str | None = None
+    ) -> dict[str, Any]:
         """Starts or stops scrcpy screen mirroring."""
         try:
             if enable:
-                ok = self._engine.start_scrcpy()
+                safety_cfg = cast("dict[str, Any]", self._queue.get_safety_config()["config"])
+                profile = (
+                    str(video_profile).strip()
+                    if video_profile is not None and str(video_profile).strip()
+                    else str(safety_cfg.get("video_profile", "60fps_8m"))
+                )
+                ok = self._engine.start_scrcpy(video_profile=profile)
             else:
                 self._engine.stop_scrcpy()
                 ok = True
@@ -827,6 +889,34 @@ class DesktopScouterApi:
             AppPaths.get_base_dir(),
             self._engine.save_screenshot_to_file,
         )
+
+    def pair_wireless(self, host_port: str, pairing_code: str) -> dict[str, Any]:
+        """Pairs an Android device via Wireless Debugging host:port and 6-digit code."""
+        hp = str(host_port or "").strip()
+        code = str(pairing_code or "").strip()
+        host, sep, port = hp.rpartition(":")
+        if (
+            not hp
+            or not sep
+            or not host.strip()
+            or not port.isdigit()
+            or not (1 <= int(port) <= 65535)
+        ):
+            return {"ok": False, "error": "host_port must be in host:port format."}
+        if not code or not code.isdigit() or len(code) != 6:
+            return {"ok": False, "error": "pairing_code must be a 6-digit numeric code."}
+        try:
+            msg = self._engine.adb.pair_wireless(hp, code)
+            serial = self._engine.connect()
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        else:
+            return {
+                "ok": True,
+                "message": str(msg),
+                "serial": serial,
+                "devices": self._engine.list_devices(),
+            }
 
     def complete_wireless_qr(self, service_name: str, password: str) -> dict[str, Any]:
         """Waits for QR pairing confirmation and connects to the device."""

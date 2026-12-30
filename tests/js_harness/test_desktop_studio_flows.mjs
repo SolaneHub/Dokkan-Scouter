@@ -107,6 +107,9 @@ function bootDesktopStudioVm(allowedMethods, apiOverrides = {}) {
         max_runs: 10,
         watchdog_timeout_s: 180,
         refill_policy: "meat_only",
+        stop_on_box_full: true,
+        auto_pause_on_disconnect: true,
+        video_profile: "60fps_8m",
       },
     }),
     add_queue_job: async (mode, label, config) => {
@@ -120,11 +123,53 @@ function bootDesktopStudioVm(allowedMethods, apiOverrides = {}) {
       active_job_id: queueJobs[0]?.id ?? null,
       running: true,
     }),
+    start_queue_job: async (jobId) => ({
+      ok: true,
+      jobs: queueJobs.map((j) => ({ ...j, status: j.id === jobId ? "running" : j.status })),
+      active_job_id: jobId,
+      running: true,
+      bot_result: {
+        ok: true,
+        status: {
+          current_state: "RUNNING",
+          task_type: "eza",
+          runs_completed: 1,
+          runs_target: 999,
+          elapsed_seconds: 120,
+          avg_run_seconds: 24,
+          zeni_per_hour_m: 15.5,
+          eta_seconds: 300,
+          win_streak: 4,
+          stamina_spent: 20,
+          paused: false,
+          latency_ms: 12,
+        },
+      },
+    }),
     get_bot_status: async () => ({
       ok: true,
       running: true,
-      status: { state: "RUNNING", runs_completed: 1, target_level: 999, latency_ms: 12 },
+      status: {
+        current_state: "RUNNING",
+        task_type: "eza",
+        runs_completed: 1,
+        runs_target: 999,
+        elapsed_seconds: 120,
+        avg_run_seconds: 24,
+        zeni_per_hour_m: 15.5,
+        eta_seconds: 300,
+        win_streak: 4,
+        stamina_spent: 20,
+        paused: false,
+        latency_ms: 12,
+      },
       logs: ["12:00:00 INFO Starting EZA loop"],
+    }),
+    pair_wireless: async (ipPort, code) => ({
+      ok: true,
+      serial: ipPort,
+      paired_code: code,
+      devices: [{ serial: ipPort, model: "Pixel 9", status: "device" }],
     }),
     update_safety_config: async (payload) => ({ ok: true, config: payload }),
     ...apiOverrides,
@@ -335,12 +380,15 @@ describe("Desktop Studio UI flows (node:vm + DesktopScouterApi Proxy)", () => {
     }
   });
 
-  it("updates safety guard configuration and persists it across telemetry refreshes", async () => {
+  it("updates safety guard configuration and persists it across Queue, Telemetry, and Wireless Pairing", async () => {
     let persistedSafety = {
       stone_guard: true,
       max_runs: 10,
       watchdog_timeout_s: 180,
       refill_policy: "meat_only",
+      stop_on_box_full: true,
+      auto_pause_on_disconnect: true,
+      video_profile: "60fps_8m",
     };
 
     const env = bootDesktopStudioVm(allowedMethods, {
@@ -349,6 +397,13 @@ describe("Desktop Studio UI flows (node:vm + DesktopScouterApi Proxy)", () => {
         persistedSafety = { ...persistedSafety, ...payload };
         return { ok: true, config: { ...persistedSafety } };
       },
+      build_wireless_qr: async () => ({ ok: false }),
+      pair_wireless: async (ipPort, code) => ({
+        ok: true,
+        serial: ipPort,
+        paired_code: code,
+        devices: [{ serial: ipPort, model: "Pixel 9", status: "device" }],
+      }),
     });
     try {
       const { dom, ctx, calledMethods } = env;
@@ -359,78 +414,177 @@ describe("Desktop Studio UI flows (node:vm + DesktopScouterApi Proxy)", () => {
 
       // Verify initial values loaded from get_safety_config
       assert.equal(dom.document.getElementById("tel-stone-guard")?.checked, true);
+      assert.equal(dom.document.getElementById("tel-stone-guard-badge")?.textContent, "0 DS");
       assert.equal(dom.document.getElementById("tel-max-runs")?.value, "10");
       assert.equal(dom.document.getElementById("tel-watchdog-s")?.value, "180");
+      assert.equal(dom.document.getElementById("tel-autopause")?.checked, true);
 
       // Modify safety guard fields and save
       dom.document.getElementById("tel-stone-guard").checked = false;
       dom.document.getElementById("tel-max-runs").value = "25";
       dom.document.getElementById("tel-watchdog-s").value = "300";
+      dom.document.getElementById("tel-autopause").checked = false;
       await vm.runInContext("saveTelemetrySafetyConfig()", ctx);
 
       assert.ok(calledMethods.includes("update_safety_config"));
       assert.equal(dom.document.getElementById("tel-safety-msg")?.textContent, "Safety config saved.");
+      assert.equal(dom.document.getElementById("tel-stone-guard-badge")?.textContent, "OFF");
       assert.equal(vm.runInContext("studioState.safety.stone_guard", ctx), false);
       assert.equal(vm.runInContext("studioState.safety.max_runs", ctx), 25);
       assert.equal(vm.runInContext("studioState.safety.watchdog_timeout_s", ctx), 300);
+      assert.equal(vm.runInContext("studioState.safety.auto_pause_on_disconnect", ctx), false);
 
       // Re-entering telemetry view reloads persisted config into UI state and inputs
       await vm.runInContext("refreshTelemetryView()", ctx);
       assert.equal(dom.document.getElementById("tel-stone-guard")?.checked, false);
+      assert.equal(dom.document.getElementById("tel-stone-guard-badge")?.textContent, "OFF");
       assert.equal(dom.document.getElementById("tel-max-runs")?.value, "25");
       assert.equal(dom.document.getElementById("tel-watchdog-s")?.value, "300");
+      assert.equal(dom.document.getElementById("tel-autopause")?.checked, false);
       assert.equal(vm.runInContext("studioState.safety.max_runs", ctx), 25);
 
-      // Queue refill policy update keeps stone_guard enforced and updates refill_policy
+      // Queue policy update syncs stone_guard, refill_policy, and stop_on_box_full
+      dom.document.getElementById("pol-stone-guard").checked = true;
       dom.document.getElementById("pol-refill-mode").value = "no_refill";
+      dom.document.getElementById("pol-stop-box-full").checked = false;
       await vm.runInContext("saveQueueSafetyPolicy()", ctx);
       assert.equal(vm.runInContext("studioState.safety.refill_policy", ctx), "no_refill");
       assert.equal(vm.runInContext("studioState.safety.stone_guard", ctx), true);
+      assert.equal(vm.runInContext("studioState.safety.stop_on_box_full", ctx), false);
       assert.equal(persistedSafety.refill_policy, "no_refill");
+      assert.equal(persistedSafety.stop_on_box_full, false);
+
+      // Wireless Pairing modal syncs video_profile
+      vm.runInContext("openWirelessPairingModal()", ctx);
+      await flushAsync();
+      dom.document.getElementById("pair-video-profile").value = "60fps_16m";
+      dom.document.getElementById("pair-ip-port").value = "192.168.1.50:37421";
+      dom.document.getElementById("pair-code").value = "654321";
+      await vm.runInContext("submitWirelessPair()", ctx);
+      assert.equal(vm.runInContext("studioState.safety.video_profile", ctx), "60fps_16m");
+      assert.equal(persistedSafety.video_profile, "60fps_16m");
+      assert.ok(dom.document.getElementById("mirror-fps-badge")?.textContent.includes("16M"));
     } finally {
       env.cleanup();
     }
   });
 
-  it("drives live-run controls (start_bot, pause_bot, resume_bot, stop_bot) and updates view state", async () => {
+  it("drives live-run controls (start_queue_job, pause_bot, resume_bot, stop_bot) and renders real get_bot_status keys", async () => {
     let running = false;
-    let state = "IDLE";
+    let currentState = "IDLE";
+    let paused = false;
+    let runsCompleted = 2;
 
     const env = bootDesktopStudioVm(allowedMethods, {
-      start_bot: async () => {
+      start_queue_job: async (jobId) => {
         running = true;
-        state = "RUNNING";
+        currentState = "RUNNING";
+        paused = false;
         return {
           ok: true,
-          status: { state, runs_completed: 2, target_level: 999, latency_ms: 11 },
+          jobs: [{ id: jobId, mode: "eza", label: "EZA 999 Climb", config: { target: "999" }, status: "running" }],
+          active_job_id: jobId,
+          running: true,
+          bot_result: {
+            ok: true,
+            status: {
+              current_state: currentState,
+              task_type: "eza",
+              runs_completed: runsCompleted,
+              runs_target: 999,
+              elapsed_seconds: 125,
+              avg_run_seconds: 42,
+              zeni_per_hour_m: 18.4,
+              eta_seconds: 600,
+              win_streak: 7,
+              stamina_spent: 50,
+              paused,
+              latency_ms: 11,
+            },
+          },
         };
       },
       pause_bot: async () => {
-        state = "PAUSED";
+        currentState = "PAUSED";
+        paused = true;
         return {
           ok: true,
-          status: { state, runs_completed: 3, target_level: 999, latency_ms: 12 },
+          status: {
+            current_state: currentState,
+            task_type: "eza",
+            runs_completed: 3,
+            runs_target: 999,
+            elapsed_seconds: 165,
+            avg_run_seconds: 42,
+            zeni_per_hour_m: 18.4,
+            eta_seconds: 560,
+            win_streak: 8,
+            stamina_spent: 60,
+            paused,
+            latency_ms: 12,
+          },
         };
       },
       resume_bot: async () => {
-        state = "RUNNING";
+        currentState = "RUNNING";
+        paused = false;
         return {
           ok: true,
-          status: { state, runs_completed: 3, target_level: 999, latency_ms: 10 },
+          status: {
+            current_state: currentState,
+            task_type: "eza",
+            runs_completed: 3,
+            runs_target: 999,
+            elapsed_seconds: 170,
+            avg_run_seconds: 41,
+            zeni_per_hour_m: 19.2,
+            eta_seconds: 550,
+            win_streak: 8,
+            stamina_spent: 60,
+            paused,
+            latency_ms: 10,
+          },
         };
       },
       stop_bot: async () => {
         running = false;
-        state = "IDLE";
+        currentState = "IDLE";
+        paused = false;
+        runsCompleted = 4;
         return {
           ok: true,
-          status: { state, runs_completed: 4, target_level: 999 },
+          status: {
+            current_state: currentState,
+            task_type: "eza",
+            runs_completed: runsCompleted,
+            runs_target: 999,
+            elapsed_seconds: 190,
+            avg_run_seconds: 41,
+            zeni_per_hour_m: 19.2,
+            eta_seconds: 0,
+            win_streak: 9,
+            stamina_spent: 75,
+            paused,
+          },
         };
       },
       get_bot_status: async () => ({
         ok: true,
         running,
-        status: { state, runs_completed: 2, target_level: 999, latency_ms: 11 },
+        status: {
+          current_state: currentState,
+          task_type: "eza",
+          runs_completed: runsCompleted,
+          runs_target: 999,
+          elapsed_seconds: 125,
+          avg_run_seconds: 42,
+          zeni_per_hour_m: 18.4,
+          eta_seconds: 600,
+          win_streak: 7,
+          stamina_spent: 50,
+          paused,
+          latency_ms: 11,
+        },
         logs: ["12:01:00 INFO Tick active"],
       }),
     });
@@ -442,13 +596,18 @@ describe("Desktop Studio UI flows (node:vm + DesktopScouterApi Proxy)", () => {
       // Start immediately from New Job modal
       vm.runInContext("openNewJobModal('eza_999')", ctx);
       await vm.runInContext("submitNewJob(true)", ctx);
-      assert.ok(calledMethods.includes("start_bot"));
+      assert.ok(calledMethods.includes("start_queue_job"));
       assert.equal(dom.document.getElementById("view-live")?.classList.contains("hidden"), false);
       assert.equal(vm.runInContext("studioState.botRunning", ctx), true);
       assert.equal(dom.document.getElementById("live-status-pill")?.textContent, "RUNNING");
       assert.equal(dom.document.getElementById("live-pause-btn")?.disabled, false);
       assert.equal(dom.document.getElementById("live-pause-btn")?.textContent, "Pause");
       assert.equal(dom.document.getElementById("live-stop-btn")?.disabled, false);
+      assert.equal(dom.document.getElementById("live-progress-label")?.textContent, "Level / Run 2 / 999");
+      assert.equal(dom.document.getElementById("live-meta-eta")?.textContent, "ETA: 10m 00s");
+      assert.equal(dom.document.getElementById("live-meta-zeni")?.textContent, "Zeni/hr: 18.4M");
+      assert.equal(dom.document.getElementById("live-meta-streak")?.textContent, "Win Streak: 7");
+      assert.equal(dom.document.getElementById("live-kpi-avg")?.textContent, "42s");
 
       // Pause
       await vm.runInContext("toggleLivePause()", ctx);
@@ -464,22 +623,98 @@ describe("Desktop Studio UI flows (node:vm + DesktopScouterApi Proxy)", () => {
       assert.equal(dom.document.getElementById("live-status-pill")?.textContent, "RUNNING");
       assert.equal(dom.document.getElementById("live-pause-btn")?.textContent, "Pause");
 
-      // Stop
+      // Stop records stamina_spent and elapsed_seconds in Overview
       await vm.runInContext("stopLiveRun()", ctx);
       assert.ok(calledMethods.includes("stop_bot"));
       assert.equal(vm.runInContext("studioState.botRunning", ctx), false);
       assert.equal(dom.document.getElementById("live-status-pill")?.textContent, "IDLE");
       assert.equal(dom.document.getElementById("live-pause-btn")?.disabled, true);
       assert.equal(dom.document.getElementById("live-stop-btn")?.disabled, true);
+      assert.equal(dom.document.getElementById("ov-kpi-sta")?.textContent, "75 STA");
+      assert.ok(dom.document.getElementById("ov-runs-tbody")?.innerHTML.includes("3m 10s"));
     } finally {
       env.cleanup();
     }
   });
 
-  it("handles disconnected telemetry refresh and wireless QR pairing + connect_device flow", async () => {
+  it("renders MISSING/WARN when diagnose_environment reports opencv_ok=false and ocr_ok=false", async () => {
+    const env = bootDesktopStudioVm(allowedMethods, {
+      diagnose_environment: async () => ({
+        ok: true,
+        report: {
+          adb_ok: true,
+          adb_version: "35.0.2",
+          scrcpy_ok: false,
+          scrcpy_version: "Not installed",
+          opencv_ok: false,
+          opencv_error: "cv2 missing",
+          ocr_ok: false,
+          ocr_error: "onnxruntime missing",
+          hw_accel_ok: false,
+          hw_accel_error: "CPU only",
+          devices: [],
+        },
+      }),
+    });
+    try {
+      const { dom, ctx } = env;
+      await vm.runInContext("initApp()", ctx);
+      await vm.runInContext("runTelemetrySelfCheck()", ctx);
+
+      assert.equal(dom.document.getElementById("diag-pill-adb")?.textContent, "READY");
+      assert.equal(dom.document.getElementById("diag-pill-scrcpy")?.textContent, "WARN");
+      assert.equal(dom.document.getElementById("diag-pill-opencv")?.textContent, "MISSING");
+      assert.equal(dom.document.getElementById("diag-pill-ocr")?.textContent, "WARN");
+      assert.equal(dom.document.getElementById("diag-pill-hw")?.textContent, "WARN");
+      assert.notEqual(dom.document.getElementById("diag-pill-opencv")?.textContent, "READY");
+      assert.notEqual(dom.document.getElementById("diag-pill-ocr")?.textContent, "READY");
+      assert.equal(dom.document.getElementById("diag-det-opencv")?.textContent, "cv2 missing");
+      assert.equal(dom.document.getElementById("diag-det-ocr")?.textContent, "onnxruntime missing");
+    } finally {
+      env.cleanup();
+    }
+  });
+
+  it("validates New Job modal #nj-stop (defeat -> auto_recover=false, max_cards=0 -> inline error)", async () => {
+    const addedJobs = [];
+    const env = bootDesktopStudioVm(allowedMethods, {
+      add_queue_job: async (mode, label, config) => {
+        const job = { id: `job-${addedJobs.length + 1}`, mode, label, config, status: "pending" };
+        addedJobs.push(job);
+        return { ok: true, jobs: [...addedJobs], job };
+      },
+    });
+    try {
+      const { dom, ctx } = env;
+      await vm.runInContext("initApp()", ctx);
+
+      // EZA defeat stop condition -> auto_recover=false
+      vm.runInContext("openNewJobModal('eza_999')", ctx);
+      dom.document.getElementById("nj-stop").value = "defeat";
+      await vm.runInContext("submitNewJob(false)", ctx);
+      assert.equal(addedJobs.length, 1);
+      assert.equal(addedJobs[0].config.auto_recover, false);
+      assert.equal(addedJobs[0].config.stop_condition, "defeat");
+
+      // Box Scan max_cards with 0 -> inline error, no job added
+      vm.runInContext("openNewJobModal('box_scan')", ctx);
+      dom.document.getElementById("nj-target").value = "0";
+      dom.document.getElementById("nj-stop").value = "max_cards";
+      await vm.runInContext("submitNewJob(false)", ctx);
+      assert.equal(addedJobs.length, 1);
+      const njErr = dom.document.getElementById("nj-err");
+      assert.equal(njErr?.classList.contains("hidden"), false);
+      assert.ok(njErr?.textContent.includes("positive card limit"));
+    } finally {
+      env.cleanup();
+    }
+  });
+
+  it("handles disconnected telemetry refresh, wireless IP:port pairing, and QR pairing + connect_device flow", async () => {
     let devices = [];
     let telemetry = {};
     let pairedSerial = "192.168.1.99:5555";
+    const pairCalls = [];
 
     const env = bootDesktopStudioVm(allowedMethods, {
       bootstrap: async () => ({
@@ -506,6 +741,10 @@ describe("Desktop Studio UI flows (node:vm + DesktopScouterApi Proxy)", () => {
         password: "482910",
         qr_svg: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>",
       }),
+      pair_wireless: async (ipPort, code) => {
+        pairCalls.push({ ipPort, code });
+        return { ok: true, serial: ipPort, devices };
+      },
       complete_wireless_qr: async (svc, pwd) => {
         assert.equal(svc, "adb-qr-svc");
         assert.equal(pwd, "482910");
@@ -551,12 +790,144 @@ describe("Desktop Studio UI flows (node:vm + DesktopScouterApi Proxy)", () => {
       assert.equal(dom.document.getElementById("spec-transport")?.textContent, "Wi-Fi");
       assert.equal(dom.document.getElementById("spec-resolution")?.textContent, "1080x2424");
 
-      // 3. Connect paired device explicitly via Device Picker
+      // 3. Direct IP:port pairing invokes pair_wireless(ipPort, code)
+      vm.runInContext("openWirelessPairingModal()", ctx);
+      await flushAsync();
+      dom.document.getElementById("pair-ip-port").value = "192.168.1.50:37000";
+      dom.document.getElementById("pair-code").value = "123456";
+      await vm.runInContext("submitWirelessPair()", ctx);
+      assert.ok(calledMethods.includes("pair_wireless"));
+      assert.deepEqual(pairCalls[0], { ipPort: "192.168.1.50:37000", code: "123456" });
+
+      // 4. Connect paired device explicitly via Device Picker
       await vm.runInContext("openDeviceModal()", ctx);
       await flushAsync();
       await vm.runInContext(`pickerConnectDevice('${pairedSerial}')`, ctx);
       assert.ok(calledMethods.includes("connect_device"));
       assert.ok(dom.document.getElementById("diag-msg")?.textContent.includes(pairedSerial));
+    } finally {
+      env.cleanup();
+    }
+  });
+
+  it("handles last_error in pollLiveStatus without auto-advance and rejects invalid #pair-ip-port", async () => {
+    /** @type {Array<[boolean, boolean]>} */
+    const advanceCalls = [];
+    const env = bootDesktopStudioVm(allowedMethods, {
+      get_bot_status: async () => ({
+        ok: true,
+        running: false,
+        status: {
+          current_state: "IDLE",
+          task_type: "BoxScannerTask",
+          runs_completed: 2,
+          elapsed_seconds: 40,
+          stamina_spent: 0,
+          last_error: "Watchdog timeout: stuck in state UNKNOWN for >180s.",
+        },
+        logs: ["12:05:00 ERR Watchdog timeout"],
+      }),
+      advance_queue: async (succeeded, autoAdvance) => {
+        advanceCalls.push([succeeded, autoAdvance]);
+        return {
+          ok: true,
+          jobs: [{ id: "job-1", mode: "scan", label: "Box Scan", status: "error" }],
+          active_job_id: null,
+          running: false,
+          advanced: false,
+        };
+      },
+      build_wireless_qr: async () => ({
+        ok: true,
+        service_name: "adb-qr-svc",
+        password: "482910",
+        qr_svg: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>",
+      }),
+      complete_wireless_qr: async () => {
+        throw new Error("complete_wireless_qr must not be called for invalid ip:port");
+      },
+    });
+    try {
+      const { dom, ctx, calledMethods } = env;
+      await vm.runInContext("initApp()", ctx);
+
+      // 1. pollLiveStatus with last_error passes false to advance_queue and shows #live-err
+      vm.runInContext(
+        `
+        studioState.jobs = [{ id: 'job-1', mode: 'scan', label: 'Box Scan', status: 'running' }];
+        studioState.activeJobId = 'job-1';
+        studioState.queueRunning = true;
+        studioState.botRunning = true;
+        studioState.localPolicy.auto_advance = true;
+        `,
+        ctx,
+      );
+      await vm.runInContext("pollLiveStatus()", ctx);
+      assert.deepEqual(advanceCalls, [[false, true]]);
+      assert.equal(dom.document.getElementById("live-status-pill")?.textContent, "ERROR");
+      const liveErr = dom.document.getElementById("live-err");
+      assert.equal(liveErr?.classList.contains("hidden"), false);
+      assert.ok(liveErr?.textContent.includes("Watchdog timeout"));
+
+      // 2. submitWirelessPair with ipPortVal missing ':' shows #pair-modal-err without QR fallback or update_safety_config
+      vm.runInContext("openWirelessPairingModal()", ctx);
+      await flushAsync();
+      dom.document.getElementById("pair-ip-port").value = "192.168.1.50";
+      dom.document.getElementById("pair-code").value = "123456";
+      await vm.runInContext("submitWirelessPair()", ctx);
+      assert.equal(calledMethods.includes("update_safety_config"), false);
+      assert.equal(calledMethods.includes("complete_wireless_qr"), false);
+      const pairErr = dom.document.getElementById("pair-modal-err");
+      assert.equal(pairErr?.classList.contains("hidden"), false);
+      assert.equal(pairErr?.textContent, "Enter IP & Port in host:port format.");
+      assert.equal(dom.document.getElementById("pair-ip-port")?.getAttribute("aria-invalid"), "true");
+
+      // 3. submitWirelessPair with out-of-range port also rejects without QR fallback or update_safety_config
+      dom.document.getElementById("pair-ip-port").value = "192.168.1.50:99999";
+      await vm.runInContext("submitWirelessPair()", ctx);
+      assert.equal(calledMethods.includes("update_safety_config"), false);
+      assert.equal(calledMethods.includes("complete_wireless_qr"), false);
+      assert.equal(pairErr?.textContent, "Enter IP & Port in host:port format.");
+
+      // 4. submitWirelessPair with invalid pairing_code rejects without calling update_safety_config
+      dom.document.getElementById("pair-ip-port").value = "192.168.1.50:37421";
+      dom.document.getElementById("pair-code").value = "12ab";
+      await vm.runInContext("submitWirelessPair()", ctx);
+      assert.equal(calledMethods.includes("update_safety_config"), false);
+      assert.equal(calledMethods.includes("complete_wireless_qr"), false);
+      assert.equal(pairErr?.textContent, "Pairing code must be 6 digits when pairing by IP & Port.");
+    } finally {
+      env.cleanup();
+    }
+  });
+
+  it("preserves #live-err after submitNewJob(true) when start_queue_job fails", async () => {
+    const env = bootDesktopStudioVm(allowedMethods, {
+      start_queue_job: async () => ({
+        ok: false,
+        error: "Device busy starting job",
+        jobs: [],
+        active_job_id: null,
+        running: false,
+      }),
+      get_bot_status: async () => ({
+        ok: true,
+        running: false,
+        status: { current_state: "IDLE" },
+        logs: [],
+      }),
+    });
+    try {
+      const { dom, ctx } = env;
+      await vm.runInContext("initApp()", ctx);
+      vm.runInContext("openNewJobModal('eza_999')", ctx);
+      await vm.runInContext("submitNewJob(true)", ctx);
+      await flushAsync();
+
+      const liveErr = dom.document.getElementById("live-err");
+      assert.equal(dom.document.getElementById("view-live")?.classList.contains("hidden"), false);
+      assert.equal(liveErr?.classList.contains("hidden"), false);
+      assert.ok(liveErr?.textContent.includes("Device busy starting job"));
     } finally {
       env.cleanup();
     }

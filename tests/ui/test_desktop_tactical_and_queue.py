@@ -739,3 +739,171 @@ def test_build_tactical_notes_emits_burst_active_skill_suggestion() -> None:
     assert active_notes, "Expected Active Skill suggestion for burst/ultimate damage active"
     assert "Brutal Strike" in active_notes[0]["title"]
     assert active_notes[0].get("timing", "").startswith("T3+")
+
+
+def test_app_paths_studio_state_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(
+        "dokkan_scouter.core.system_tools.AppPaths.get_base_dir",
+        lambda: str(tmp_path),
+    )
+    assert Path(AppPaths.get_studio_state_path()) == tmp_path / "studio_state.json"
+
+
+def test_queue_manager_studio_state_roundtrip_and_corrupt_handling(tmp_path: Path) -> None:
+    from dokkan_scouter.ui.desktop_queue import QueueManager
+
+    state_file = tmp_path / "studio_state.json"
+    mgr = QueueManager(state_path=str(state_file))
+
+    defaults = mgr.get_safety_config()["config"]
+    assert defaults == {
+        "stone_guard": True,
+        "max_runs": 0,
+        "watchdog_timeout_s": 180,
+        "refill_policy": "meat_only",
+        "stop_on_box_full": True,
+        "auto_pause_on_disconnect": True,
+        "video_profile": "60fps_8m",
+    }
+
+    updated = mgr.update_safety_config(
+        {
+            "stone_guard": False,
+            "max_runs": 15,
+            "watchdog_timeout_s": 240,
+            "refill_policy": "no_refill",
+            "stop_on_box_full": False,
+            "auto_pause_on_disconnect": False,
+            "video_profile": "60fps_16m",
+        }
+    )
+    assert updated["ok"] is True
+    assert state_file.is_file()
+
+    assert mgr.add_job("eza", "EZA 30", {"target": "30"})["ok"] is True
+    assert mgr.save_preset("Daily")["ok"] is True
+
+    reloaded = QueueManager(state_path=str(state_file))
+    assert reloaded.get_safety_config()["config"] == updated["config"]
+    assert len(reloaded.get_state()["presets"]) == 1
+    assert reloaded.get_state()["presets"][0]["name"] == "Daily"
+
+    assert reloaded.delete_preset("Daily")["ok"] is True
+    reloaded_after_delete = QueueManager(state_path=str(state_file))
+    assert reloaded_after_delete.get_state()["presets"] == []
+
+    # Missing file and corrupt JSON must not raise.
+    missing_mgr = QueueManager(state_path=str(tmp_path / "missing_state.json"))
+    assert missing_mgr.get_safety_config()["config"] == defaults
+    assert missing_mgr.get_state()["presets"] == []
+
+    state_file.write_text("{corrupt json", encoding="utf-8")
+    corrupt_mgr = QueueManager(state_path=str(state_file))
+    assert corrupt_mgr.get_safety_config()["config"] == defaults
+    assert corrupt_mgr.get_state()["presets"] == []
+
+    state_file.write_text(json.dumps(["not", "an", "object"]), encoding="utf-8")
+    non_dict_mgr = QueueManager(state_path=str(state_file))
+    assert non_dict_mgr.get_safety_config()["config"] == defaults
+
+
+def test_queue_manager_safety_validation_atomic_reject(tmp_path: Path) -> None:
+    from dokkan_scouter.ui.desktop_queue import QueueManager
+
+    state_file = tmp_path / "studio_state.json"
+    mgr = QueueManager(state_path=str(state_file))
+
+    bad_profile = mgr.update_safety_config(
+        {"stop_on_box_full": False, "video_profile": "120fps_99m"}
+    )
+    assert bad_profile["ok"] is False
+    # Failed validation must not leave partial mutations in memory or on disk.
+    assert mgr.get_safety_config()["config"]["stop_on_box_full"] is True
+    assert mgr.get_safety_config()["config"]["video_profile"] == "60fps_8m"
+    assert not state_file.exists()
+
+    assert mgr.update_safety_config({"max_runs": -1})["ok"] is False
+    assert mgr.update_safety_config({"watchdog_timeout_s": -5})["ok"] is False
+    assert mgr.update_safety_config({"refill_policy": "stones"})["ok"] is False
+    assert mgr.update_safety_config({"video_profile": "30fps_4m"})["ok"] is True
+    assert mgr.get_safety_config()["config"]["video_profile"] == "30fps_4m"
+
+
+def test_build_start_kwargs_and_start_job(tmp_path: Path) -> None:
+    from dokkan_scouter.ui.desktop_queue import (
+        QueueJob,
+        QueueManager,
+        SafetyConfig,
+        build_start_kwargs,
+    )
+
+    safety = SafetyConfig(
+        stone_guard=False,
+        max_runs=10,
+        watchdog_timeout_s=300,
+        refill_policy="no_refill",
+        stop_on_box_full=False,
+        auto_pause_on_disconnect=True,
+        video_profile="30fps_4m",
+    )
+    eza_job = QueueJob(
+        id="eza1",
+        mode="eza",
+        label="EZA Defeat",
+        config={"target": "30", "auto_recover": True, "stop_condition": "defeat"},
+    )
+    eza_kwargs = build_start_kwargs(eza_job, safety)
+    assert eza_kwargs["auto_recover"] is False
+    assert eza_kwargs["stone_guard"] is False
+    assert eza_kwargs["watchdog_timeout_s"] == 300
+    assert eza_kwargs["stop_on_box_full"] is False
+    assert eza_kwargs["auto_pause_on_disconnect"] is True
+    assert eza_kwargs["runs"] == 10
+
+    scan_job = QueueJob(
+        id="scan1",
+        mode="scan",
+        label="Scan All",
+        config={"max_cards": 50, "stop_condition": "end_of_box"},
+    )
+    scan_kwargs = build_start_kwargs(scan_job, safety)
+    assert scan_kwargs["max_cards"] == 0
+
+    mgr = QueueManager(state_path=str(tmp_path / "studio_state.json"))
+    assert mgr.update_safety_config(safety.to_dict())["ok"] is True
+    j1 = mgr.add_job("stage", "Stage 1", {"use_meat": True})["job"]["id"]
+    j2 = mgr.add_job("eza", "EZA Now", {"target": "20", "stop_condition": "defeat"})["job"]["id"]
+
+    captured: list[dict[str, Any]] = []
+
+    def ok_starter(**kwargs: Any) -> dict[str, Any]:
+        captured.append(kwargs)
+        return {"ok": True, "started": True}
+
+    missing = mgr.start_job("nonexistent", ok_starter)
+    assert missing["ok"] is False
+
+    started = mgr.start_job(j2, ok_starter)
+    assert started["ok"] is True
+    assert started["running"] is True
+    assert started["active_index"] == 1
+    assert started["active_job_id"] == j2
+    assert started["started_job"]["id"] == j2
+    assert started["started_job"]["status"] == "running"
+    assert started["bot_result"] == {"ok": True, "started": True}
+    assert captured[-1]["stone_guard"] is False
+    assert captured[-1]["watchdog_timeout_s"] == 300
+    assert captured[-1]["stop_on_box_full"] is False
+    assert captured[-1]["auto_pause_on_disconnect"] is True
+    assert captured[-1]["auto_recover"] is False
+
+    def fail_starter(**_kwargs: Any) -> dict[str, Any]:
+        return {"ok": False, "error": "Device busy"}
+
+    failed = mgr.start_job(j1, fail_starter)
+    assert failed["ok"] is False
+    assert failed["running"] is False
+    assert failed["active_index"] is None
+    assert failed["started_job"]["id"] == j1
+    assert failed["started_job"]["status"] == "error"
+    assert failed["error"] == "Device busy"

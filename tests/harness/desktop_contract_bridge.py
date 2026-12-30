@@ -252,16 +252,19 @@ def run_desktop_contract() -> dict[str, Any]:
         patch.object(AppPaths, "get_base_dir", return_value=tmp_dir),
     ):
         engine = FakeDesktopEngine()
-        api = DesktopScouterApi(engine)
+        api = DesktopScouterApi(engine, studio_state_path=str(Path(tmp_dir) / "studio_state.json"))
 
         platform = api.get_platform_info()
         bootstrap = api.bootstrap()
         telemetry = api.get_device_telemetry()
         diagnose = api.diagnose_environment()
+        pair_wireless = api.pair_wireless("192.168.1.50:37000", "123456")
         queue_initial = api.get_queue_state()
         safety_initial = api.get_safety_config()
         queue_after_add = api.add_queue_job("eza", "EZA 999 Climb", {"target": "999"})
+        job_id = str(queue_after_add["job"]["id"])
         queue_after_start = api.start_queue()
+        queue_after_start_job = api.start_queue_job(job_id)
         bot_status = api.get_bot_status()
         safety_updated = api.update_safety_config(
             {
@@ -269,6 +272,9 @@ def run_desktop_contract() -> dict[str, Any]:
                 "max_runs": 10,
                 "watchdog_timeout_s": 180,
                 "refill_policy": "meat_only",
+                "stop_on_box_full": True,
+                "auto_pause_on_disconnect": True,
+                "video_profile": "60fps_8m",
             }
         )
         diagnostics_bundle = api.export_diagnostics_bundle()
@@ -289,10 +295,12 @@ def run_desktop_contract() -> dict[str, Any]:
         "bootstrap": bootstrap,
         "telemetry": telemetry,
         "diagnose": diagnose,
+        "pair_wireless": pair_wireless,
         "queue_initial": queue_initial,
         "safety_initial": safety_initial,
         "queue_after_add": queue_after_add,
         "queue_after_start": queue_after_start,
+        "queue_after_start_job": queue_after_start_job,
         "bot_status": bot_status,
         "safety_updated": safety_updated,
         "diagnostics_bundle": diagnostics_bundle,
