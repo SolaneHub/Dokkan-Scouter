@@ -228,12 +228,14 @@ export function initModals(store) {
     const activeStageLabel = stageName || String(event.stage ?? "Stage 1");
     const cacheKey = `${evId}:${stageNum || 0}`;
     const cached = missionsCache.get(cacheKey) ?? null;
-    const requestId = ++activeMissionsRequestId;
+    let requestId = activeMissionsRequestId;
     /** @type {Array<Record<string, unknown>> | null} */
     let pyMissions = cached ? cached.missions : null;
     /** @type {Array<Record<string, unknown>> | null} */
     let pyBundles = cached ? cached.bundles : null;
     let isLoading = !cached;
+    /** @type {string | null} */
+    let missionsError = null;
     /** @type {Set<string>} */
     let draftSelectedIds = new Set(getSelectedMissionIds(event));
 
@@ -353,6 +355,13 @@ export function initModals(store) {
         ? "Loading…"
         : `${missions.length} active mission${missions.length === 1 ? "" : "s"}`;
 
+      const errorBannerHtml = missionsError
+        ? `<div class="v6-missions-error" role="alert">
+            <span class="v6-missions-error-text">${escapeHtml(missionsError)}</span>
+            <button type="button" class="v6-btn-retry-missions" id="modal-retry-missions">Retry</button>
+          </div>`
+        : "";
+
       dialog.innerHTML = `
         <div class="v6-modal-inner v6-missions-modal">
           <div class="v6-modal-header">
@@ -364,6 +373,8 @@ export function initModals(store) {
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 2l8 8M10 2L2 10"/></svg>
             </button>
           </div>
+
+          ${errorBannerHtml}
 
           ${
             isLoading
@@ -419,6 +430,13 @@ export function initModals(store) {
         });
       }
 
+      dialog.querySelector("#modal-retry-missions")?.addEventListener("click", () => {
+        missionsError = null;
+        isLoading = true;
+        draw();
+        loadLiveMissions();
+      });
+
       dialog.querySelector("#modal-clear-missions")?.addEventListener("click", () => {
         draftSelectedIds = new Set();
         setSelectedMissionIds(evId, []);
@@ -432,54 +450,82 @@ export function initModals(store) {
       });
     };
 
+    const loadLiveMissions = () => {
+      requestId = ++activeMissionsRequestId;
+      const currentRequestId = requestId;
+      // Load live Python MissionBundler batches once per (event, stage) without flashing stale static rows
+      const q = new URLSearchParams({
+        eventId: evId,
+        eventName: String(event.name ?? ""),
+        stageNum: String(stageNum || 0),
+      });
+      fetch(`/api/missions?${q.toString()}`)
+        .then(async (res) => {
+          let data = null;
+          try {
+            data = await res.json();
+          } catch {
+            data = null;
+          }
+          if (!res.ok) {
+            const msg =
+              data && typeof data.error === "string" && data.error.trim()
+                ? data.error.trim()
+                : `Failed to load live missions (HTTP ${res.status}).`;
+            throw new Error(msg);
+          }
+          if (!data || data.ok !== true || !Array.isArray(data.missions)) {
+            const msg =
+              data && typeof data.error === "string" && data.error.trim()
+                ? data.error.trim()
+                : "Failed to load live missions.";
+            throw new Error(msg);
+          }
+          return data;
+        })
+        .then((data) => {
+          if (currentRequestId !== activeMissionsRequestId) return;
+          isLoading = false;
+          missionsError = null;
+          if (data.missions.length === 0 && stageNum > 0) {
+            pyMissions = [];
+            pyBundles = [];
+          } else if (data.missions.length > 0) {
+            pyMissions = data.missions.map((m) => ({
+              id: String(m.id),
+              label: String(m.name || m.description || `Mission ${m.id}`),
+              requirement: String(m.description || ""),
+              reward: "",
+            }));
+            pyBundles = Array.isArray(data.batches)
+              ? data.batches.map((b) => ({
+                  id: `py_batch_${b.index}`,
+                  label: String(b.summary || `Bundle ${b.index}`),
+                  mission_ids: Array.isArray(b.mission_ids) ? b.mission_ids.map(String) : [],
+                }))
+              : [];
+          }
+          if (pyMissions !== null && pyBundles !== null) {
+            missionsCache.set(cacheKey, { missions: pyMissions, bundles: pyBundles });
+          }
+          if (dialog.open) draw();
+        })
+        .catch((err) => {
+          if (currentRequestId !== activeMissionsRequestId) return;
+          isLoading = false;
+          missionsError =
+            err instanceof Error && err.message
+              ? err.message
+              : "Failed to load live missions.";
+          if (dialog.open) draw();
+        });
+    };
+
     draw();
     openDialogWithSize("680");
 
     if (cached) return;
-
-    // Load live Python MissionBundler batches once per (event, stage) without flashing stale static rows
-    const q = new URLSearchParams({
-      eventId: evId,
-      eventName: String(event.name ?? ""),
-      stageNum: String(stageNum || 0),
-    });
-    fetch(`/api/missions?${q.toString()}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (requestId !== activeMissionsRequestId) return;
-        isLoading = false;
-        if (!data || data.ok !== true || !Array.isArray(data.missions)) {
-          if (dialog.open) draw();
-          return;
-        }
-        if (data.missions.length === 0 && stageNum > 0) {
-          pyMissions = [];
-          pyBundles = [];
-        } else if (data.missions.length > 0) {
-          pyMissions = data.missions.map((m) => ({
-            id: String(m.id),
-            label: String(m.name || m.description || `Mission ${m.id}`),
-            requirement: String(m.description || ""),
-            reward: "",
-          }));
-          pyBundles = Array.isArray(data.batches)
-            ? data.batches.map((b) => ({
-                id: `py_batch_${b.index}`,
-                label: String(b.summary || `Bundle ${b.index}`),
-                mission_ids: Array.isArray(b.mission_ids) ? b.mission_ids.map(String) : [],
-              }))
-            : [];
-        }
-        if (pyMissions !== null && pyBundles !== null) {
-          missionsCache.set(cacheKey, { missions: pyMissions, bundles: pyBundles });
-        }
-        if (dialog.open) draw();
-      })
-      .catch(() => {
-        if (requestId !== activeMissionsRequestId) return;
-        isLoading = false;
-        if (dialog.open) draw();
-      });
+    loadLiveMissions();
   }
 
   // Intercept scouter:modal CustomEvents from solver.js, box.js, and events

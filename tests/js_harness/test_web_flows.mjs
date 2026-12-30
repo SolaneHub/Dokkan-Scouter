@@ -987,4 +987,89 @@ describe("web/js end-to-end in-memory flows", () => {
       dom.restoreGlobals();
     }
   });
+
+  it("shows inline error alert and Retry button when /api/missions fails, then renders live missions on retry", async () => {
+    let missionsCalls = 0;
+    const targetEvent =
+      EVENTS_SUBSET.find((e) => Array.isArray(e.missions) && e.missions.length > 0) ??
+      EVENTS_SUBSET[0];
+
+    const dom = createFakeDom({
+      html: WEB_HTML,
+      url: `http://127.0.0.1:8000/#solver/${encodeURIComponent(targetEvent.id)}`,
+      fetchHandler: async (url) => {
+        if (url.endsWith("/data/events.json")) return { body: { events: EVENTS_SUBSET } };
+        if (url.endsWith("/data/cards.json")) return { body: { cards: CARDS_SUBSET } };
+        if (url.startsWith("/api/missions")) {
+          missionsCalls += 1;
+          if (missionsCalls === 1) {
+            return {
+              status: 500,
+              body: { ok: false, error: "Live missions unavailable" },
+            };
+          }
+          return {
+            body: {
+              ok: true,
+              event_id: Number(targetEvent.id) || 1,
+              stage_num: 1,
+              missions: [
+                {
+                  id: 9901,
+                  name: "Live Mission Alpha",
+                  description: "Clear with 6 Super Class allies",
+                },
+              ],
+              batches: [
+                {
+                  index: 1,
+                  summary: "Live Batch 1",
+                  mission_ids: [9901],
+                },
+              ],
+            },
+          };
+        }
+        return { status: 404, body: { ok: false } };
+      },
+    });
+    dom.installGlobals();
+
+    try {
+      const { ScouterStore } = await import(webModuleUrl("store.js", "case=missions-retry"));
+      const { initModals } = await import(webModuleUrl("modals.js", "case=missions-retry"));
+
+      const store = new ScouterStore();
+      await store.init();
+      store.route = { route: "solver", eventId: targetEvent.id };
+      initModals(store);
+
+      globalThis.dispatchEvent(
+        new CustomEvent("scouter:modal", {
+          cancelable: true,
+          detail: { modalType: "missions", eventId: targetEvent.id, stageNum: 1 },
+        }),
+      );
+      await flushMicrotasks();
+
+      assert.equal(missionsCalls, 1);
+      const alertBanner = dom.document.querySelector('[role="alert"]');
+      assert.ok(alertBanner, "Expected inline error banner with role=alert");
+      assert.ok(alertBanner.textContent?.includes("Live missions unavailable"));
+
+      const retryBtn = dom.document.getElementById("modal-retry-missions");
+      assert.ok(retryBtn, "Expected Retry button inside error banner");
+
+      retryBtn.click();
+      await flushMicrotasks();
+
+      assert.equal(missionsCalls, 2);
+      assert.equal(dom.document.querySelector('[role="alert"]'), null);
+      const dialog = dom.document.getElementById("web-modal");
+      assert.ok(dialog?.innerHTML.includes("Live Mission Alpha"));
+      assert.ok(dialog?.innerHTML.includes("Live Batch 1"));
+    } finally {
+      dom.restoreGlobals();
+    }
+  });
 });

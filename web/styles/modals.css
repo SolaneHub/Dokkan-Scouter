@@ -1027,6 +1027,44 @@
   color: var(--text-muted);
 }
 
+.v6-missions-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgb(248 113 113 / 0.35);
+  background-color: rgb(248 113 113 / 0.08);
+}
+
+.v6-missions-error-text {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--status-error);
+}
+
+.v6-btn-retry-missions {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  block-size: 30px;
+  padding: 0 12px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.v6-btn-retry-missions:hover {
+  border-color: var(--border-strong);
+  background-color: var(--bg-hover);
+}
+
 .v6-btn-clear-missions {
   display: inline-flex;
   align-items: center;
