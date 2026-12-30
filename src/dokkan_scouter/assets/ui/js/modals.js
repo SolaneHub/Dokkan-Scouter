@@ -47,12 +47,44 @@ const _CMDK_COMMANDS = [
   { id: 'go-queue', label: 'Go to Queue Pipeline', kbd: 'G Q', run: () => goTab('queue') },
   { id: 'go-live', label: 'Go to Live Run Cockpit', kbd: 'G L', run: () => goTab('live') },
   { id: 'go-mirror', label: 'Go to Device Mirror', kbd: 'G M', run: () => goTab('mirror') },
-  { id: 'go-telemetry', label: 'Go to Telemetry & Safety', kbd: 'G T', run: () => goTab('telemetry') },
+  {
+    id: 'go-telemetry',
+    label: 'Go to Telemetry & Safety',
+    kbd: 'G T',
+    run: () => goTab('telemetry'),
+  },
   { id: 'new-job', label: 'New Automation Job', kbd: 'N', run: () => openNewJobModal() },
   { id: 'pair', label: 'Wireless ADB Pairing', kbd: 'P', run: () => openWirelessPairingModal() },
-  { id: 'capture', label: 'Capture Frame', kbd: 'C', run: () => { goTab('mirror'); if (typeof adbScreenshot === 'function') adbScreenshot(); } },
-  { id: 'selfcheck', label: 'Run Self-Check', kbd: 'D', run: () => { goTab('telemetry'); if (typeof runTelemetrySelfCheck === 'function') runTelemetrySelfCheck(); } },
-  { id: 'stop-bot', label: 'Pause / Stop Bot', kbd: 'S', run: () => { if (typeof studioState !== 'undefined' && studioState.botRunning) { toggleLivePause(); } else { goTab('live'); } } },
+  {
+    id: 'capture',
+    label: 'Capture Frame',
+    kbd: 'C',
+    run: () => {
+      goTab('mirror');
+      if (typeof adbScreenshot === 'function') adbScreenshot();
+    },
+  },
+  {
+    id: 'selfcheck',
+    label: 'Run Self-Check',
+    kbd: 'D',
+    run: () => {
+      goTab('telemetry');
+      if (typeof runTelemetrySelfCheck === 'function') runTelemetrySelfCheck();
+    },
+  },
+  {
+    id: 'stop-bot',
+    label: 'Pause / Stop Bot',
+    kbd: 'S',
+    run: () => {
+      if (typeof studioState !== 'undefined' && studioState.botRunning) {
+        toggleLivePause();
+      } else {
+        goTab('live');
+      }
+    },
+  },
 ];
 
 const _modalState = {
@@ -80,7 +112,7 @@ function _getModalEls() {
 
 function _openModalShell(kind, html, extraClass = '') {
   const { modal, body } = _getModalEls();
-  if (!modal || !body) return false;
+  if (!(modal && body)) return false;
   body.dataset.kind = kind;
   body.className = `modal-card v6-modal ${extraClass}`.trim();
   body.innerHTML = html;
@@ -93,7 +125,9 @@ function _openModalShell(kind, html, extraClass = '') {
 function _filteredCmdkItems() {
   const q = _modalState.cmdkQuery.trim().toLowerCase();
   if (!q) return _CMDK_COMMANDS;
-  return _CMDK_COMMANDS.filter(item => item.label.toLowerCase().includes(q) || item.kbd.toLowerCase().includes(q));
+  return _CMDK_COMMANDS.filter(
+    (item) => item.label.toLowerCase().includes(q) || item.kbd.toLowerCase().includes(q)
+  );
 }
 
 function _renderCmdkList() {
@@ -107,11 +141,13 @@ function _renderCmdkList() {
   if (_modalState.cmdkIndex >= items.length) _modalState.cmdkIndex = 0;
   if (_modalState.cmdkIndex < 0) _modalState.cmdkIndex = items.length - 1;
   list.innerHTML = items
-    .map((item, idx) => `
+    .map(
+      (item, idx) => `
       <button type="button" role="option" aria-selected="${idx === _modalState.cmdkIndex}" class="v6-cmdk-item${idx === _modalState.cmdkIndex ? ' is-active' : ''}" data-cmd-idx="${idx}" onclick="executeCmdkItem(${idx})">
         <span>${_mdEsc(item.label)}</span>
         <kbd class="v6-cmdk-kbd">${_mdEsc(item.kbd)}</kbd>
-      </button>`)
+      </button>`
+    )
     .join('');
   list.querySelector('.is-active')?.scrollIntoView?.({ block: 'nearest' });
 }
@@ -149,28 +185,33 @@ function executeCmdkItem(idx) {
 
 function openCommandPalette() {
   const { modal, body } = _getModalEls();
-  if (!modal || !body) return;
+  if (!(modal && body)) return;
   if (!modal.classList.contains('hidden') && body.dataset.kind === 'cmdk') {
     if (typeof closeModal === 'function') closeModal();
     return;
   }
   _modalState.cmdkQuery = '';
   _modalState.cmdkIndex = 0;
-  _openModalShell('cmdk', `
+  _openModalShell(
+    'cmdk',
+    `
     <div class="v6-cmdk-search-wrap">
       <svg class="ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       <input id="cmdk-input" class="v6-cmdk-input" type="search" placeholder="Type a command or jump to view…" aria-label="Search commands" autocomplete="off" oninput="onCmdkInput(this.value)" onkeydown="onCmdkKeydown(event)" />
       <kbd class="v6-cmdk-kbd">ESC</kbd>
     </div>
     <div id="cmdk-list" class="v6-cmdk-list" role="listbox" aria-label="Quick commands"></div>
-  `, 'is-cmdk');
+  `,
+    'is-cmdk'
+  );
   _renderCmdkList();
 }
 
 /* ---------------- MODAL 02 · NEW AUTOMATION JOB ---------------- */
 
 function _normalizePresetKey(rawKey) {
-  if (rawKey === 'quest_link' || rawKey === 'dokkan_medals' || rawKey === 'medals') return 'stage_link';
+  if (rawKey === 'quest_link' || rawKey === 'dokkan_medals' || rawKey === 'medals')
+    return 'stage_link';
   return _JOB_MODE_PRESETS[rawKey] ? rawKey : 'eza_999';
 }
 
@@ -240,13 +281,16 @@ function _renderNewJobFields(presetKey) {
   }
 }
 
+const _PAIR_PORT_DIGITS_RE = /^\d+$/;
+const _PAIR_CODE_6_RE = /^\d{6}$/;
+
 function selectJobPreset(presetKey, btnEl) {
   _modalState.jobPresetKey = _normalizePresetKey(presetKey);
-  document.querySelectorAll('#nj-mode-pills .v6-mode-pill').forEach(el => {
+  for (const el of document.querySelectorAll('#nj-mode-pills .v6-mode-pill')) {
     const isActive = el === btnEl || el.dataset.preset === _modalState.jobPresetKey;
     el.classList.toggle('active', isActive);
     el.setAttribute('aria-pressed', String(isActive));
-  });
+  }
   _renderNewJobFields(_modalState.jobPresetKey);
 }
 
@@ -255,10 +299,15 @@ function openNewJobModal(profileKey = '') {
   _modalState.jobPresetKey = key;
   const p = _JOB_MODE_PRESETS[key];
   const pillsHtml = Object.entries(_JOB_MODE_PRESETS)
-    .map(([k, cfg]) => `<button type="button" class="v6-mode-pill${k === key ? ' active' : ''}" data-preset="${k}" aria-pressed="${k === key}" onclick="selectJobPreset('${k}', this)">${_mdEsc(cfg.pillLabel)}</button>`)
+    .map(
+      ([k, cfg]) =>
+        `<button type="button" class="v6-mode-pill${k === key ? ' active' : ''}" data-preset="${k}" aria-pressed="${k === key}" onclick="selectJobPreset('${k}', this)">${_mdEsc(cfg.pillLabel)}</button>`
+    )
     .join('');
 
-  _openModalShell('new-job', `
+  _openModalShell(
+    'new-job',
+    `
     <div class="v6-m-head">
       <div>
         <h2 class="v6-m-title">New Automation Job</h2>
@@ -287,7 +336,8 @@ function openNewJobModal(profileKey = '') {
         <button type="button" class="btn-primary" onclick="submitNewJob(true)">Start Now</button>
       </div>
     </div>
-  `);
+  `
+  );
   _renderNewJobFields(key);
 }
 
@@ -298,9 +348,11 @@ async function submitNewJob(startNow) {
   const mode = p.backendMode;
   const label = String(document.getElementById('nj-label')?.value || p.label).trim();
   const targetVal = String(document.getElementById('nj-target')?.value || '').trim();
-  const stopCondition = String(document.getElementById('nj-stop')?.value || p.stopCondition || '').trim();
+  const stopCondition = String(
+    document.getElementById('nj-stop')?.value || p.stopCondition || ''
+  ).trim();
   const presetEl = document.getElementById('nj-preset');
-  const difficulty = presetEl ? (presetEl.value || null) : (p.difficulty || null);
+  const difficulty = presetEl ? presetEl.value || null : p.difficulty || null;
   const config = {
     target: mode === 'eza' ? targetVal : '',
     runs: mode === 'stage' && targetVal ? Number(targetVal) : null,
@@ -335,7 +387,10 @@ async function submitNewJob(startNow) {
   try {
     const res = await window.pywebview.api.add_queue_job(mode, label, config);
     if (!res?.ok) {
-      if (errEl) { errEl.textContent = res?.error || 'Could not queue job.'; errEl.classList.remove('hidden'); }
+      if (errEl) {
+        errEl.textContent = res?.error || 'Could not queue job.';
+        errEl.classList.remove('hidden');
+      }
       return;
     }
     if (typeof studioState !== 'undefined') {
@@ -361,7 +416,8 @@ async function submitNewJob(startNow) {
           if (typeof showStudioError === 'function') showStudioError('live', msg);
         }
         return;
-      } else if (typeof studioState !== 'undefined') {
+      }
+      if (typeof studioState !== 'undefined') {
         studioState.botRunning = true;
         studioState.botPaused = false;
         studioState.botStatus = startRes.bot_result?.status || {};
@@ -373,15 +429,21 @@ async function submitNewJob(startNow) {
       goTab('queue');
     }
   } catch (err) {
-    if (errEl) { errEl.textContent = err.message; errEl.classList.remove('hidden'); }
+    if (errEl) {
+      errEl.textContent = err.message;
+      errEl.classList.remove('hidden');
+    }
   }
 }
 
 /* ---------------- MODAL 03 · WIRELESS ADB PAIRING ---------------- */
 
 function openWirelessPairingModal() {
-  const currentProfile = (typeof studioState !== 'undefined' && studioState?.safety?.video_profile) || '60fps_8m';
-  _openModalShell('pair', `
+  const currentProfile =
+    (typeof studioState !== 'undefined' && studioState?.safety?.video_profile) || '60fps_8m';
+  _openModalShell(
+    'pair',
+    `
     <div class="v6-m-head">
       <div>
         <h2 class="v6-m-title">Wireless ADB Pairing</h2>
@@ -430,7 +492,8 @@ function openWirelessPairingModal() {
         <button id="pair-submit-btn" type="button" class="btn-primary" onclick="submitWirelessPair()">Pair &amp; Save</button>
       </div>
     </div>
-  `);
+  `
+  );
   generatePairingQr();
 }
 
@@ -459,7 +522,10 @@ async function generatePairingQr() {
     }
     if (msg) msg.textContent = 'Scan QR in Developer Options → Wireless Debugging.';
   } catch (err) {
-    if (errEl) { errEl.textContent = err.message; errEl.classList.remove('hidden'); }
+    if (errEl) {
+      errEl.textContent = err.message;
+      errEl.classList.remove('hidden');
+    }
   }
 }
 
@@ -479,7 +545,7 @@ async function submitWirelessPair() {
       const host = colonIdx > 0 ? ipPortVal.slice(0, colonIdx).trim() : '';
       const port = colonIdx > 0 ? ipPortVal.slice(colonIdx + 1).trim() : '';
       const portNum = Number(port);
-      if (!host || !/^\d+$/.test(port) || portNum < 1 || portNum > 65535) {
+      if (!(host && _PAIR_PORT_DIGITS_RE.test(port)) || portNum < 1 || portNum > 65535) {
         if (errEl) {
           errEl.textContent = 'Enter IP & Port in host:port format.';
           errEl.classList.remove('hidden');
@@ -489,7 +555,7 @@ async function submitWirelessPair() {
         return;
       }
       ipPortInput?.setAttribute('aria-invalid', 'false');
-      if (!/^\d{6}$/.test(codeVal)) {
+      if (!_PAIR_CODE_6_RE.test(codeVal)) {
         if (errEl) {
           errEl.textContent = 'Pairing code must be 6 digits when pairing by IP & Port.';
           errEl.classList.remove('hidden');
@@ -501,7 +567,9 @@ async function submitWirelessPair() {
     }
 
     const videoProfile = String(document.getElementById('pair-video-profile')?.value || '60fps_8m');
-    const safetyRes = await window.pywebview.api.update_safety_config({ video_profile: videoProfile });
+    const safetyRes = await window.pywebview.api.update_safety_config({
+      video_profile: videoProfile,
+    });
     if (safetyRes?.config && typeof studioState !== 'undefined') {
       studioState.safety = { ...studioState.safety, ...safetyRes.config };
     }
@@ -512,20 +580,26 @@ async function submitWirelessPair() {
     } else if (_modalState.qrSession) {
       res = await window.pywebview.api.complete_wireless_qr(
         _modalState.qrSession.service_name,
-        codeVal || _modalState.qrSession.password,
+        codeVal || _modalState.qrSession.password
       );
     } else {
       res = await window.pywebview.api.enable_wifi_adb();
     }
     if (!res?.ok) {
-      if (errEl) { errEl.textContent = res?.error || 'Pairing failed.'; errEl.classList.remove('hidden'); }
+      if (errEl) {
+        errEl.textContent = res?.error || 'Pairing failed.';
+        errEl.classList.remove('hidden');
+      }
       return;
     }
     if (msg) msg.textContent = `Paired: ${res.serial}`;
     if (typeof refreshAdbPanel === 'function') await refreshAdbPanel();
     if (typeof closeModal === 'function') closeModal();
   } catch (err) {
-    if (errEl) { errEl.textContent = err.message; errEl.classList.remove('hidden'); }
+    if (errEl) {
+      errEl.textContent = err.message;
+      errEl.classList.remove('hidden');
+    }
   } finally {
     if (submitBtn) submitBtn.disabled = false;
   }
@@ -538,9 +612,10 @@ function _renderPickerDeviceRow(d, activeSerial) {
   const status = String(d.status || 'device');
   const authorized = status === 'device';
   const isActive = authorized && activeSerial && s === activeSerial;
-  const tr = typeof _classifyAdbTransport === 'function'
-    ? _classifyAdbTransport(s)
-    : { label: s.includes(':') ? 'Wi-Fi' : 'USB', cls: 'info' };
+  const tr =
+    typeof _classifyAdbTransport === 'function'
+      ? _classifyAdbTransport(s)
+      : { label: s.includes(':') ? 'Wi-Fi' : 'USB', cls: 'info' };
 
   const btn = isActive
     ? `<button type="button" class="btn-ghost v6-btn-sm" onclick="pickerConnectDevice('${_mdEsc(s)}')">Active</button>`
@@ -565,7 +640,9 @@ function _renderPickerDeviceRow(d, activeSerial) {
 }
 
 async function openDeviceModal() {
-  _openModalShell('devices', `
+  _openModalShell(
+    'devices',
+    `
     <div class="v6-m-head">
       <div>
         <h2 class="v6-m-title">ADB Device Picker</h2>
@@ -576,7 +653,8 @@ async function openDeviceModal() {
     <div class="v6-m-body">
       <div class="v6-mono-muted">Checking environment…</div>
     </div>
-  `);
+  `
+  );
   if (!window.pywebview?.api) return;
   try {
     const diag = await window.pywebview.api.diagnose_environment();
@@ -587,13 +665,17 @@ async function openDeviceModal() {
       try {
         const tr = await window.pywebview.api.get_device_telemetry();
         activeSerial = tr?.telemetry?.serial || '';
-      } catch (_err) { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
     }
     const rowsHtml = devs.length
-      ? devs.map(d => _renderPickerDeviceRow(d, activeSerial)).join('')
+      ? devs.map((d) => _renderPickerDeviceRow(d, activeSerial)).join('')
       : '<div class="v6-dev-empty">No ADB devices detected. Connect via USB or Wireless Pairing.</div>';
 
-    _openModalShell('devices', `
+    _openModalShell(
+      'devices',
+      `
       <div class="v6-m-head">
         <div>
           <h2 class="v6-m-title">ADB Device Picker</h2>
@@ -617,15 +699,19 @@ async function openDeviceModal() {
           <button type="button" class="btn-ghost v6-btn-sm" onclick="pickerStartScrcpy()">Start scrcpy</button>
         </div>
       </div>
-    `);
+    `
+    );
   } catch (err) {
-    _openModalShell('devices', `
+    _openModalShell(
+      'devices',
+      `
       <div class="v6-m-head">
         <div><h2 class="v6-m-title">ADB Device Picker</h2></div>
         <button type="button" class="v6-m-close" onclick="closeModal()" aria-label="Close">×</button>
       </div>
       <div class="inline-err">${_mdEsc(err.message)}</div>
-    `);
+    `
+    );
   }
 }
 
@@ -633,7 +719,7 @@ async function pickerConnectDevice(serial) {
   const msg = document.getElementById('diag-msg');
   try {
     const res = await window.pywebview.api.connect_device(serial);
-    if (msg) msg.textContent = res?.ok ? `Connected: ${res.serial}` : (res?.error || 'Failed');
+    if (msg) msg.textContent = res?.ok ? `Connected: ${res.serial}` : res?.error || 'Failed';
     if (res?.ok && typeof refreshAdbPanel === 'function') await refreshAdbPanel();
   } catch (err) {
     if (msg) msg.textContent = err.message;
@@ -645,7 +731,10 @@ async function pickerConnectUsb() {
   if (msg) msg.textContent = 'Connecting via USB…';
   try {
     const res = await window.pywebview.api.connect_usb();
-    if (msg) msg.textContent = res?.ok ? `USB Connected: ${res.serial}` : (res?.error || 'USB connect failed');
+    if (msg)
+      msg.textContent = res?.ok
+        ? `USB Connected: ${res.serial}`
+        : res?.error || 'USB connect failed';
     if (res?.ok && typeof refreshAdbPanel === 'function') await refreshAdbPanel();
   } catch (err) {
     if (msg) msg.textContent = err.message;
@@ -656,7 +745,8 @@ async function pickerInspectScreen() {
   const msg = document.getElementById('diag-msg');
   try {
     const res = await window.pywebview.api.inspect_screen_state();
-    if (msg) msg.textContent = res?.ok ? `Detected State: ${res.state}` : (res?.error || 'Inspect failed');
+    if (msg)
+      msg.textContent = res?.ok ? `Detected State: ${res.state}` : res?.error || 'Inspect failed';
   } catch (err) {
     if (msg) msg.textContent = err.message;
   }
@@ -666,19 +756,21 @@ async function pickerStartScrcpy() {
   const msg = document.getElementById('diag-msg');
   try {
     const res = await window.pywebview.api.toggle_scrcpy(true);
-    if (msg) msg.textContent = res?.ok ? 'scrcpy started.' : (res?.error || 'scrcpy failed');
+    if (msg) msg.textContent = res?.ok ? 'scrcpy started.' : res?.error || 'scrcpy failed';
   } catch (err) {
     if (msg) msg.textContent = err.message;
   }
 }
 
 function _applyPlatformShortcutHints() {
-  const plat = String(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || '').toLowerCase();
+  const plat = String(
+    navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || ''
+  ).toLowerCase();
   const isMac = plat.includes('mac') || plat.includes('iphone') || plat.includes('ipad');
-  document.querySelectorAll('.cmdk-kbd .kbd-sym').forEach(el => {
+  for (const el of document.querySelectorAll('.cmdk-kbd .kbd-sym')) {
     el.textContent = isMac ? '⌘' : 'Ctrl';
     el.classList.toggle('is-text', !isMac);
-  });
+  }
 }
 
 if (document.readyState === 'loading') {

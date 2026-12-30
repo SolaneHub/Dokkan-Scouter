@@ -2,11 +2,15 @@
   <header class="v6-topbar">
     <div class="v6-topbar-text">
       <h1 id="q-title" class="v6-title">Queue Pipeline</h1>
-      <p class="v6-subtitle">Order sequential automation jobs and enforce stamina &amp; safety policies</p>
+      <p class="v6-subtitle">
+        Order sequential automation jobs and enforce stamina &amp; safety policies
+      </p>
     </div>
     <div class="v6-topbar-actions">
       <button type="button" class="btn-ghost" onclick="openSavePresetModal()">Save Preset</button>
-      <button id="q-run-btn" type="button" class="btn-primary" onclick="runQueuePipeline()">Run Queue</button>
+      <button id="q-run-btn" type="button" class="btn-primary" onclick="runQueuePipeline()">
+        Run Queue
+      </button>
     </div>
   </header>
 
@@ -21,19 +25,31 @@
             <h2 id="q-order-head" class="v6-section-label">Queue Order</h2>
             <span id="q-job-count" class="v6-mono-muted">0 jobs</span>
           </div>
-          <div style="display:flex;align-items:center;gap:6px;">
-            <button id="q-clear-btn" type="button" class="btn-ghost v6-btn-sm" onclick="clearQueuePipeline()" disabled>Clear</button>
-            <button type="button" class="btn-ghost v6-btn-sm" onclick="openNewJobModal()">+ Add Job</button>
+          <div class="v6-queue-head-actions">
+            <button
+              id="q-clear-btn"
+              type="button"
+              class="btn-ghost v6-btn-sm"
+              onclick="clearQueuePipeline()"
+              disabled
+            >
+              Clear
+            </button>
+            <button type="button" class="btn-ghost v6-btn-sm" onclick="openNewJobModal()">
+              + Add Job
+            </button>
           </div>
         </div>
 
-        <div id="q-list" class="v6-queue-list" role="list" aria-label="Queued automation jobs">
-          <div class="v6-queue-empty">
+        <ul id="q-list" class="v6-queue-list" aria-label="Queued automation jobs">
+          <li class="v6-queue-empty">
             <p class="v6-empty-title">Queue is empty</p>
-            <p class="v6-empty-sub">Add an EZA climb, stage farm, or box scan job to build your pipeline.</p>
+            <p class="v6-empty-sub">
+              Add an EZA climb, stage farm, or box scan job to build your pipeline.
+            </p>
             <button type="button" class="btn-primary" onclick="openNewJobModal()">+ Add Job</button>
-          </div>
-        </div>
+          </li>
+        </ul>
       </section>
 
       <aside class="v6-card v6-policy-panel" aria-labelledby="q-policy-head">
@@ -49,7 +65,14 @@
             </div>
             <div class="v6-policy-ctrl">
               <span id="pol-stone-guard-badge" class="v6-lock-badge">0 DS</span>
-              <input id="pol-stone-guard" class="v6-switch" type="checkbox" switch checked onchange="saveQueueSafetyPolicy()" />
+              <input
+                id="pol-stone-guard"
+                class="v6-switch"
+                type="checkbox"
+                switch
+                checked
+                onchange="saveQueueSafetyPolicy()"
+              >
             </div>
           </div>
 
@@ -66,7 +89,14 @@
               <label for="pol-stop-box-full" class="v6-policy-title">Stop on Box Full</label>
               <span class="v6-policy-sub">Halt queue if character box limit is reached</span>
             </div>
-            <input id="pol-stop-box-full" class="v6-switch" type="checkbox" switch checked onchange="saveQueueSafetyPolicy()" />
+            <input
+              id="pol-stop-box-full"
+              class="v6-switch"
+              type="checkbox"
+              switch
+              checked
+              onchange="saveQueueSafetyPolicy()"
+            >
           </div>
 
           <div class="v6-policy-row">
@@ -74,7 +104,14 @@
               <label for="pol-auto-advance" class="v6-policy-title">Auto-Advance Queue</label>
               <span class="v6-policy-sub">Proceed to the next job on clean completion</span>
             </div>
-            <input id="pol-auto-advance" class="v6-switch" type="checkbox" switch checked onchange="saveQueueLocalPolicy()" />
+            <input
+              id="pol-auto-advance"
+              class="v6-switch"
+              type="checkbox"
+              switch
+              checked
+              onchange="saveQueueLocalPolicy()"
+            >
           </div>
         </div>
 

@@ -2,10 +2,14 @@
   <header class="v6-topbar">
     <div class="v6-topbar-text">
       <h1 id="mirror-title" class="v6-title">Device Mirror</h1>
-      <p class="v6-subtitle">60 FPS scrcpy screen mirror, frame inspection, and ADB hardware telemetry</p>
+      <p class="v6-subtitle">
+        60 FPS scrcpy screen mirror, frame inspection, and ADB hardware telemetry
+      </p>
     </div>
     <div class="v6-topbar-actions">
-      <button type="button" class="btn-ghost" onclick="openWirelessPairingModal()">Wireless Pair</button>
+      <button type="button" class="btn-ghost" onclick="openWirelessPairingModal()">
+        Wireless Pair
+      </button>
       <button type="button" class="btn-primary" onclick="adbScreenshot()">Capture Frame</button>
     </div>
   </header>
@@ -23,31 +27,93 @@
           <span id="adb-state-pill" class="status-pill">IDLE</span>
         </div>
 
-        <div class="v6-mirror-stage" role="region" aria-label="Device screen preview">
-          <img id="shot-img" class="v6-mirror-img hidden" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Captured Android device frame" />
+        <section class="v6-mirror-stage" aria-label="Device screen preview">
+          <img
+            id="shot-img"
+            class="v6-mirror-img hidden"
+            src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+            alt="Captured Android device frame"
+          >
           <div id="mirror-placeholder" class="v6-mirror-placeholder">
-            <svg class="v6-mirror-ph-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>
+            <svg
+              class="v6-mirror-ph-ico"
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <rect x="7" y="2" width="10" height="20" rx="2" />
+              <path d="M11 18h2" />
+            </svg>
             <p class="v6-empty-title">No frame captured</p>
-            <p id="screen-msg" class="v6-mirror-msg" aria-live="polite">Start scrcpy mirror or click Capture Frame to inspect the live screen.</p>
+            <p id="screen-msg" class="v6-mirror-msg" aria-live="polite">
+              Start scrcpy mirror or click Capture Frame to inspect the live screen.
+            </p>
           </div>
           <span id="adb-stage-sub" class="v6-mirror-stage-sub"></span>
-        </div>
+        </section>
 
         <div class="v6-mirror-toolbar">
           <button type="button" class="btn-primary v6-btn-sm" onclick="adbScrcpy(true)">
-            <svg class="ico-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            <svg
+              class="ico-sm"
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <polygon points="6 4 20 12 6 20 6 4" />
+            </svg>
             <span>Start Mirror</span>
           </button>
           <button type="button" class="btn-ghost v6-btn-sm" onclick="adbScrcpy(false)">
-            <svg class="ico-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+            <svg
+              class="ico-sm"
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <rect x="5" y="5" width="14" height="14" rx="2" />
+            </svg>
             <span>Stop</span>
           </button>
           <button type="button" class="btn-ghost v6-btn-sm" onclick="adbInspect()">
-            <svg class="ico-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg
+              class="ico-sm"
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
             <span>Inspect</span>
           </button>
-          <button type="button" class="btn-ghost v6-btn-sm" onclick="adbQuickAction('save_snapshot')">
-            <svg class="ico-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <button
+            type="button"
+            class="btn-ghost v6-btn-sm"
+            onclick="adbQuickAction('save_snapshot')"
+          >
+            <svg
+              class="ico-sm"
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
             <span>Save PNG</span>
           </button>
         </div>

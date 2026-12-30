@@ -1,5 +1,7 @@
 /* PRECISION GLASS v6 — VIEWS 04 (Device Mirror) & 05 (Telemetry & Safety) */
 
+const _ADB_IPV4_PORT_RE = /^\d+\.\d+\.\d+\.\d+:\d+$/;
+
 const _VIDEO_PROFILE_LABELS = {
   '60fps_8m': '60 FPS · 8M · SCRCPY',
   '60fps_16m': '60 FPS · 16M · SCRCPY',
@@ -21,7 +23,7 @@ function _classifyAdbTransport(serial) {
   if (s.startsWith('emulator-') || s.startsWith('127.0.0.1:') || s.startsWith('localhost:')) {
     return { label: 'Emulator', cls: 'warn' };
   }
-  if (s.includes('_adb-tls-connect._tcp') || /^\d+\.\d+\.\d+\.\d+:\d+$/.test(s)) {
+  if (s.includes('_adb-tls-connect._tcp') || _ADB_IPV4_PORT_RE.test(s)) {
     return { label: 'Wi-Fi', cls: 'info' };
   }
   return { label: 'USB', cls: 'ok' };
@@ -57,9 +59,12 @@ function _updateDeviceRailCard(devices, latencyMs) {
   const d0 = Array.isArray(devices) && devices.length ? devices[0] : null;
   const tr = d0 ? _classifyAdbTransport(d0.serial) : { label: 'Disconnected', cls: '' };
   const sub = d0
-    ? [tr.label, latencyMs != null ? `${Math.round(latencyMs)} ms` : 'ADB Ready'].join(' · ')
+    ? [
+        tr.label,
+        latencyMs !== null && latencyMs !== undefined ? `${Math.round(latencyMs)} ms` : 'ADB Ready',
+      ].join(' · ')
     : 'Disconnected';
-  chip.innerHTML = `<span class="device-card-top"><span class="device-card-name">${_mEsc(d0 ? (d0.model || d0.serial) : 'No Device')}</span><span class="status-dot" aria-hidden="true"></span></span><span class="device-card-sub">${_mEsc(sub)}</span>`;
+  chip.innerHTML = `<span class="device-card-top"><span class="device-card-name">${_mEsc(d0 ? d0.model || d0.serial : 'No Device')}</span><span class="status-dot" aria-hidden="true"></span></span><span class="device-card-sub">${_mEsc(sub)}</span>`;
   chip.classList.toggle('online', Boolean(d0));
 }
 
@@ -74,11 +79,16 @@ async function refreshAdbPanel() {
       try {
         const tr = await window.pywebview.api.get_device_telemetry();
         tel = tr?.telemetry || {};
-      } catch (_err) { /* ignore telemetry fallback */ }
+      } catch {
+        /* ignore telemetry fallback */
+      }
     }
 
-    const latMs = tel.latency_ms != null ? Math.round(Number(tel.latency_ms)) : null;
-    if (typeof studioState !== 'undefined' && latMs != null) {
+    const latMs =
+      tel.latency_ms !== null && tel.latency_ms !== undefined
+        ? Math.round(Number(tel.latency_ms))
+        : null;
+    if (typeof studioState !== 'undefined' && latMs !== null) {
       studioState.lastLatencyMs = latMs;
     }
 
@@ -87,13 +97,18 @@ async function refreshAdbPanel() {
 
     const hPill = document.getElementById('adb-health-pill');
     if (hPill) {
-      hPill.textContent = tel.shell_alive ? `HEALTHY · ${latMs ?? 0}ms` : (devs.length ? 'READY' : 'OFFLINE');
+      hPill.textContent = tel.shell_alive
+        ? `HEALTHY · ${latMs ?? 0}ms`
+        : devs.length
+          ? 'READY'
+          : 'OFFLINE';
       hPill.className = `status-pill ${tel.shell_alive || devs.length ? 'ok' : 'warn'}`;
     }
 
     const fpsBadge = document.getElementById('mirror-fps-badge');
     if (fpsBadge) {
-      const profile = (typeof studioState !== 'undefined' && studioState.safety?.video_profile) || '60fps_8m';
+      const profile =
+        (typeof studioState !== 'undefined' && studioState.safety?.video_profile) || '60fps_8m';
       const profileLabel = _VIDEO_PROFILE_LABELS[profile] || 'SCRCPY READY';
       fpsBadge.textContent = r.scrcpy_ok ? profileLabel : 'SCRCPY MISSING';
       fpsBadge.className = `status-pill ${r.scrcpy_ok ? 'info' : 'warn'}`;
@@ -106,11 +121,16 @@ async function refreshAdbPanel() {
     const trEl = document.getElementById('spec-transport');
     if (trEl) trEl.textContent = serial ? trInfo.label : 'Disconnected';
     const latEl = document.getElementById('spec-latency');
-    if (latEl) latEl.textContent = latMs != null ? `${latMs} ms` : '—';
+    if (latEl) latEl.textContent = latMs !== null ? `${latMs} ms` : '—';
 
     const stageSub = document.getElementById('adb-stage-sub');
     if (stageSub) {
-      stageSub.textContent = [tel.resolution && tel.resolution !== '—' ? tel.resolution : '', latMs != null ? `${latMs}ms RTT` : ''].filter(Boolean).join(' · ');
+      stageSub.textContent = [
+        tel.resolution && tel.resolution !== '—' ? tel.resolution : '',
+        latMs !== null ? `${latMs}ms RTT` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
     }
 
     _updateDeviceRailCard(devs, latMs);
@@ -187,7 +207,7 @@ async function adbScreenshot() {
   if (msg) msg.textContent = 'Capturing frame...';
   try {
     const res = await window.pywebview.api.capture_screenshot();
-    if (!res?.ok || !res.data_url) {
+    if (!(res?.ok && res.data_url)) {
       _setMirrorError(res?.error || 'Screenshot capture failed.');
       return;
     }
@@ -267,12 +287,16 @@ async function runTelemetrySelfCheck() {
     const hwOk = Boolean(r.hw_accel_ok);
     const adbVer = r.adb_version || (adbOk ? 'Available' : 'Not found in PATH');
     const scrcpyVer = r.scrcpy_version || (scrcpyOk ? 'Available' : 'Not installed');
-    const cvDet = cvOk ? (r.opencv_version || 'Available') : (r.opencv_error || 'Unavailable');
-    const ocrDet = ocrOk ? (r.ocr_version || 'Available') : (r.ocr_error || 'Unavailable');
-    const hwDet = hwOk ? (r.hw_accel || 'Available') : (r.hw_accel_error || 'Unavailable');
+    const cvDet = cvOk ? r.opencv_version || 'Available' : r.opencv_error || 'Unavailable';
+    const ocrDet = ocrOk ? r.ocr_version || 'Available' : r.ocr_error || 'Unavailable';
+    const hwDet = hwOk ? r.hw_accel || 'Available' : r.hw_accel_error || 'Unavailable';
 
     _setDiagRow('adb', adbOk ? `adb ${adbVer}` : adbVer, adbOk ? 'READY' : 'MISSING');
-    _setDiagRow('scrcpy', scrcpyOk ? `scrcpy ${scrcpyVer}` : scrcpyVer, scrcpyOk ? 'READY' : 'WARN');
+    _setDiagRow(
+      'scrcpy',
+      scrcpyOk ? `scrcpy ${scrcpyVer}` : scrcpyVer,
+      scrcpyOk ? 'READY' : 'WARN'
+    );
     _setDiagRow('opencv', cvDet, cvOk ? 'READY' : 'MISSING');
     _setDiagRow('ocr', ocrDet, ocrOk ? 'READY' : 'WARN');
     _setDiagRow('hw', hwDet, hwOk ? 'READY' : 'WARN');

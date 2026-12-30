@@ -98,7 +98,7 @@ function _sEsc(val) {
 }
 
 function _apiReady() {
-  return Boolean(window.pywebview && window.pywebview.api);
+  return Boolean(window.pywebview?.api);
 }
 
 function _studioApiCall(methodName, args = [], timeoutMs = 12000) {
@@ -109,11 +109,11 @@ function _studioApiCall(methodName, args = [], timeoutMs = 12000) {
     const timer = setTimeout(() => reject(new Error(`${methodName} timed out`)), timeoutMs);
     Promise.resolve()
       .then(() => window.pywebview.api[methodName](...args))
-      .then(res => {
+      .then((res) => {
         clearTimeout(timer);
         resolve(res);
       })
-      .catch(err => {
+      .catch((err) => {
         clearTimeout(timer);
         reject(err);
       });
@@ -171,9 +171,10 @@ function renderOverviewView() {
   if (runsVal) runsVal.textContent = String(totalRuns);
   if (runsSub) runsSub.textContent = totalRuns > 0 ? 'Current session' : 'No runs yet';
 
-  const wins = studioState.recentRuns.filter(r => r.status === 'done').length;
+  const wins = studioState.recentRuns.filter((r) => r.status === 'done').length;
   const totalEntries = studioState.recentRuns.length;
-  if (rateVal) rateVal.textContent = totalEntries ? `${Math.round((wins / totalEntries) * 100)}%` : '—';
+  if (rateVal)
+    rateVal.textContent = totalEntries ? `${Math.round((wins / totalEntries) * 100)}%` : '—';
   if (rateSub) {
     rateSub.textContent = totalEntries ? `${wins}/${totalEntries} completed` : 'Awaiting telemetry';
     rateSub.className = `v6-kpi-sub ${totalEntries && wins === totalEntries ? 'ok' : ''}`;
@@ -182,23 +183,26 @@ function renderOverviewView() {
   const staSpent = studioState.recentRuns.reduce((sum, r) => sum + (Number(r.stamina) || 0), 0);
   if (staVal) staVal.textContent = `${staSpent} STA`;
 
-  if (latVal) latVal.textContent = studioState.lastLatencyMs != null ? `${studioState.lastLatencyMs} ms` : '—';
+  const hasLatency = studioState.lastLatencyMs !== null && studioState.lastLatencyMs !== undefined;
+  if (latVal) latVal.textContent = hasLatency ? `${studioState.lastLatencyMs} ms` : '—';
   if (latSub) {
-    latSub.textContent = studioState.lastLatencyMs != null ? 'Persistent shell RTT' : 'Device standby';
-    latSub.className = `v6-kpi-sub ${studioState.lastLatencyMs != null ? 'ok' : ''}`;
+    latSub.textContent = hasLatency ? 'Persistent shell RTT' : 'Device standby';
+    latSub.className = `v6-kpi-sub ${hasLatency ? 'ok' : ''}`;
   }
 
   const tbody = document.getElementById('ov-runs-tbody');
   const countEl = document.getElementById('ov-runs-count');
-  if (countEl) countEl.textContent = `${studioState.recentRuns.length} ${studioState.recentRuns.length === 1 ? 'entry' : 'entries'}`;
+  if (countEl)
+    countEl.textContent = `${studioState.recentRuns.length} ${studioState.recentRuns.length === 1 ? 'entry' : 'entries'}`;
   if (!tbody) return;
   if (!studioState.recentRuns.length) {
-    tbody.innerHTML = '<tr class="v6-empty-row"><td colspan="5" class="v6-table-empty">No runs recorded yet</td></tr>';
+    tbody.innerHTML =
+      '<tr class="v6-empty-row"><td colspan="5" class="v6-table-empty">No runs recorded yet</td></tr>';
     return;
   }
   tbody.innerHTML = studioState.recentRuns
     .slice(0, 12)
-    .map(r => {
+    .map((r) => {
       const pill = _statusToPill(r.status);
       return `
         <tr>
@@ -217,7 +221,7 @@ async function refreshOverviewTelemetry() {
   try {
     const res = await _studioApiCall('get_device_telemetry');
     const tel = res?.telemetry || {};
-    if (tel.latency_ms != null) {
+    if (tel.latency_ms !== null && tel.latency_ms !== undefined) {
       studioState.lastLatencyMs = Math.round(Number(tel.latency_ms));
     }
     clearStudioError('ov');
@@ -229,26 +233,29 @@ async function refreshOverviewTelemetry() {
 
 /* ---------------- LIVE RUN COCKPIT (VIEW 03) ---------------- */
 
+const _LIVE_LOG_LINE_RE = /^(\d{2}:\d{2}:\d{2})\s+(INFO|OK|WARN|ERR|ERROR)\s+(.*)$/i;
+
 function _formatLiveLogLine(line) {
   const text = String(line || '');
-  const m = text.match(/^(\d{2}:\d{2}:\d{2})\s+(INFO|OK|WARN|ERR|ERROR)\s+(.*)$/i);
+  const m = text.match(_LIVE_LOG_LINE_RE);
   if (!m) return `<div class="v6-log-row"><span>${_sEsc(text)}</span></div>`;
   const lvl = m[2].toUpperCase();
-  const cls = lvl === 'OK'
-    ? 'v6-log-lvl-ok'
-    : lvl === 'INFO'
-      ? 'v6-log-lvl-info'
-      : lvl === 'WARN'
-        ? 'v6-log-lvl-warn'
-        : 'v6-log-lvl-err';
+  const cls =
+    lvl === 'OK'
+      ? 'v6-log-lvl-ok'
+      : lvl === 'INFO'
+        ? 'v6-log-lvl-info'
+        : lvl === 'WARN'
+          ? 'v6-log-lvl-warn'
+          : 'v6-log-lvl-err';
   return `<div class="v6-log-row"><span class="v6-log-ts">${_sEsc(m[1])}</span><span class="${cls}">${_sEsc(lvl)}</span><span>${_sEsc(m[3])}</span></div>`;
 }
 
 function setLiveLogFilter(level, btn) {
   studioState.liveFilter = level || 'all';
-  document.querySelectorAll('[data-live-filter]').forEach(el => {
+  for (const el of document.querySelectorAll('[data-live-filter]')) {
     el.classList.toggle('active', el === btn);
-  });
+  }
   renderLiveLogs();
 }
 
@@ -265,11 +272,17 @@ function renderLiveLogs() {
     return;
   }
   const f = studioState.liveFilter;
-  const filtered = logs.filter(line => {
+  const filtered = logs.filter((line) => {
     const low = String(line).toLowerCase();
     if (f === 'warn') return low.includes('warn') || low.includes('err') || low.includes('fail');
-    if (f === 'ok') return low.includes('ok') || low.includes('clear') || low.includes('complete') || low.includes('sync');
-    if (f === 'info') return !low.includes('warn') && !low.includes('err') && !low.includes('fail');
+    if (f === 'ok')
+      return (
+        low.includes('ok') ||
+        low.includes('clear') ||
+        low.includes('complete') ||
+        low.includes('sync')
+      );
+    if (f === 'info') return !(low.includes('warn') || low.includes('err') || low.includes('fail'));
     return true;
   });
   box.innerHTML = filtered.length
@@ -286,8 +299,24 @@ function renderLiveView() {
   const rawState = String(st.current_state || (running ? 'RUNNING' : 'IDLE')).toUpperCase();
   const isError = rawState === 'ERROR' || Boolean(st.last_error);
   const isPaused = Boolean(studioState.botPaused || st.paused || rawState === 'PAUSED');
-  const pillState = !running ? (isError ? 'ERROR' : 'IDLE') : isPaused ? 'PAUSED' : isError ? 'ERROR' : 'RUNNING';
-  const pillCls = !running ? (isError ? 'error' : '') : isPaused ? 'warn' : isError ? 'error' : 'ok';
+  const pillState = !running
+    ? isError
+      ? 'ERROR'
+      : 'IDLE'
+    : isPaused
+      ? 'PAUSED'
+      : isError
+        ? 'ERROR'
+        : 'RUNNING';
+  const pillCls = !running
+    ? isError
+      ? 'error'
+      : ''
+    : isPaused
+      ? 'warn'
+      : isError
+        ? 'error'
+        : 'ok';
 
   const pill = document.getElementById('live-status-pill');
   if (pill) {
@@ -303,37 +332,47 @@ function renderLiveView() {
   const stopBtn = document.getElementById('live-stop-btn');
   if (stopBtn) stopBtn.disabled = !running;
 
-  const activeJob = studioState.jobs.find(j => j.id === studioState.activeJobId) || null;
+  const activeJob = studioState.jobs.find((j) => j.id === studioState.activeJobId) || null;
   const taskName = st.task_type && st.task_type !== 'None' ? st.task_type : '';
   const jobNameEl = document.getElementById('live-job-name');
   const jobSubEl = document.getElementById('live-job-sub');
   if (jobNameEl) {
-    jobNameEl.textContent = activeJob?.label || taskName || (running ? 'Active Automation' : 'No Active Job');
+    jobNameEl.textContent =
+      activeJob?.label || taskName || (running ? 'Active Automation' : 'No Active Job');
   }
   if (jobSubEl) {
     jobSubEl.textContent = running
-      ? (isPaused ? 'Execution paused by operator' : 'Streaming live ticks from BotEngine')
+      ? isPaused
+        ? 'Execution paused by operator'
+        : 'Streaming live ticks from BotEngine'
       : 'Start a job from Overview or Queue Pipeline';
   }
 
   const done = Number(st.runs_completed ?? 0);
-  const target = Number(st.target_level ?? st.runs_target ?? activeJob?.config?.target ?? activeJob?.config?.runs ?? 0);
-  const pct = target > 0 ? Math.min(100, Math.round((done / target) * 100)) : (running ? 15 : 0);
+  const target = Number(
+    st.target_level ?? st.runs_target ?? activeJob?.config?.target ?? activeJob?.config?.runs ?? 0
+  );
+  const pct = target > 0 ? Math.min(100, Math.round((done / target) * 100)) : running ? 15 : 0;
 
   const progLbl = document.getElementById('live-progress-label');
-  if (progLbl) progLbl.textContent = target > 0 ? `Level / Run ${done} / ${target}` : `Level / Run ${done} / —`;
+  if (progLbl)
+    progLbl.textContent =
+      target > 0 ? `Level / Run ${done} / ${target}` : `Level / Run ${done} / —`;
   const progBar = document.getElementById('live-progress-bar');
   if (progBar) progBar.setAttribute('aria-valuenow', String(pct));
   const progFill = document.getElementById('live-progress-fill');
   if (progFill) progFill.style.width = `${pct}%`;
 
   const etaEl = document.getElementById('live-meta-eta');
-  if (etaEl) etaEl.textContent = `ETA: ${st.eta_seconds != null ? _formatDuration(st.eta_seconds) : '—'}`;
+  if (etaEl)
+    etaEl.textContent = `ETA: ${st.eta_seconds !== null && st.eta_seconds !== undefined ? _formatDuration(st.eta_seconds) : '—'}`;
   const zeniVal = Number(st.zeni_per_hour_m);
   const zeniEl = document.getElementById('live-meta-zeni');
-  if (zeniEl) zeniEl.textContent = `Zeni/hr: ${Number.isFinite(zeniVal) && zeniVal > 0 ? `${st.zeni_per_hour_m}M` : '—'}`;
+  if (zeniEl)
+    zeniEl.textContent = `Zeni/hr: ${Number.isFinite(zeniVal) && zeniVal > 0 ? `${st.zeni_per_hour_m}M` : '—'}`;
   const streakEl = document.getElementById('live-meta-streak');
-  if (streakEl) streakEl.textContent = `Win Streak: ${st.win_streak != null ? st.win_streak : '—'}`;
+  if (streakEl)
+    streakEl.textContent = `Win Streak: ${st.win_streak !== null && st.win_streak !== undefined ? st.win_streak : '—'}`;
 
   const kState = document.getElementById('live-kpi-state');
   const kStateSub = document.getElementById('live-kpi-state-sub');
@@ -344,11 +383,19 @@ function renderLiveView() {
   if (kState) kState.textContent = pillState;
   if (kStateSub) {
     kStateSub.textContent = running ? 'Active worker loop' : 'Waiting to start';
-    kStateSub.className = `v6-kpi-sub ${running ? (isPaused ? 'warn' : isError ? 'error' : 'ok') : (isError ? 'error' : '')}`;
+    kStateSub.className = `v6-kpi-sub ${running ? (isPaused ? 'warn' : isError ? 'error' : 'ok') : isError ? 'error' : ''}`;
   }
   if (kDone) kDone.textContent = String(done);
-  if (kAvg) kAvg.textContent = st.avg_run_seconds != null ? _formatDuration(st.avg_run_seconds) : '—';
-  if (kRtt) kRtt.textContent = studioState.lastLatencyMs != null ? `${studioState.lastLatencyMs} ms` : '—';
+  if (kAvg)
+    kAvg.textContent =
+      st.avg_run_seconds !== null && st.avg_run_seconds !== undefined
+        ? _formatDuration(st.avg_run_seconds)
+        : '—';
+  if (kRtt)
+    kRtt.textContent =
+      studioState.lastLatencyMs !== null && studioState.lastLatencyMs !== undefined
+        ? `${studioState.lastLatencyMs} ms`
+        : '—';
 
   renderLiveLogs();
 }
@@ -379,7 +426,9 @@ async function pollLiveStatus() {
     const st = res?.status && typeof res.status === 'object' ? res.status : {};
     studioState.botRunning = Boolean(res?.running);
     studioState.botStatus = st;
-    studioState.botPaused = Boolean(st.paused || String(st.current_state || '').toUpperCase() === 'PAUSED');
+    studioState.botPaused = Boolean(
+      st.paused || String(st.current_state || '').toUpperCase() === 'PAUSED'
+    );
     if (Array.isArray(res?.logs)) studioState.liveLogs = res.logs;
     if (typeof st.latency_ms === 'number') {
       studioState.lastLatencyMs = Math.round(st.latency_ms);
@@ -392,7 +441,7 @@ async function pollLiveStatus() {
     if (wasRunning && !studioState.botRunning) {
       stopLivePolling();
       const finishedStatus = isErrorState ? 'error' : 'done';
-      const activeJob = studioState.jobs.find(j => j.id === studioState.activeJobId);
+      const activeJob = studioState.jobs.find((j) => j.id === studioState.activeJobId);
       const taskName = st.task_type && st.task_type !== 'None' ? st.task_type : '';
       studioState.recentRuns.unshift({
         label: activeJob?.label || taskName || 'Automation Job',
@@ -465,7 +514,7 @@ async function stopLiveRun() {
     if (res?.status) studioState.botStatus = res.status;
     stopLivePolling();
     if (studioState.queueRunning && studioState.activeJobId) {
-      const activeJob = studioState.jobs.find(j => j.id === studioState.activeJobId);
+      const activeJob = studioState.jobs.find((j) => j.id === studioState.activeJobId);
       const st = studioState.botStatus || {};
       const taskName = st.task_type && st.task_type !== 'None' ? st.task_type : '';
       studioState.recentRuns.unshift({
@@ -483,7 +532,9 @@ async function stopLiveRun() {
         studioState.activeJobId = adv?.active_job_id || null;
         studioState.queueRunning = Boolean(adv?.running);
         renderQueueView();
-      } catch (_err) { /* ignore stop advance sync */ }
+      } catch {
+        /* ignore stop advance sync */
+      }
       renderOverviewView();
     }
     clearStudioError('live');
@@ -513,19 +564,19 @@ function _showStudioView(tabId, btnEl) {
   studioState.activeView = resolved;
 
   const activeBtn = btnEl || document.getElementById(`nav-${resolved}`);
-  document.querySelectorAll('.nav-pill').forEach(t => {
+  for (const t of document.querySelectorAll('.nav-pill')) {
     t.classList.remove('active');
     t.removeAttribute('aria-current');
-  });
+  }
   if (activeBtn) {
     activeBtn.classList.add('active');
     activeBtn.setAttribute('aria-current', 'page');
   }
 
-  ['overview', 'queue', 'live', 'mirror', 'telemetry'].forEach(v => {
+  for (const v of ['overview', 'queue', 'live', 'mirror', 'telemetry']) {
     const node = document.getElementById(`view-${v}`);
     if (node) node.classList.toggle('hidden', v !== resolved);
-  });
+  }
 
   if (resolved === 'overview') {
     refreshOverviewTelemetry();

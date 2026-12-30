@@ -2,10 +2,14 @@
   <header class="v6-topbar">
     <div class="v6-topbar-text">
       <h1 id="ov-title" class="v6-title">Command Overview</h1>
-      <p class="v6-subtitle">Live ADB readiness, quick automation profiles, and recent run telemetry</p>
+      <p class="v6-subtitle">
+        Live ADB readiness, quick automation profiles, and recent run telemetry
+      </p>
     </div>
     <div class="v6-topbar-actions">
-      <button type="button" class="btn-ghost" onclick="openWirelessPairingModal()">Pair Device</button>
+      <button type="button" class="btn-ghost" onclick="openWirelessPairingModal()">
+        Pair Device
+      </button>
       <button type="button" class="btn-primary" onclick="openNewJobModal()">+ New Job</button>
     </div>
   </header>
@@ -13,7 +17,7 @@
   <div class="v6-body">
     <div id="ov-err" class="inline-err hidden" role="alert"></div>
 
-    <div class="v6-kpi-strip" role="region" aria-label="Session KPIs">
+    <section class="v6-kpi-strip" aria-label="Session KPIs">
       <article class="v6-kpi-card">
         <span class="v6-kpi-label">Runs Today</span>
         <strong id="ov-kpi-runs" class="v6-kpi-value">0</strong>
@@ -34,7 +38,7 @@
         <strong id="ov-kpi-lat" class="v6-kpi-value">—</strong>
         <span id="ov-kpi-lat-sub" class="v6-kpi-sub">Persistent shell</span>
       </article>
-    </div>
+    </section>
 
     <section aria-labelledby="ov-profiles-head">
       <div class="v6-section-head">
@@ -43,7 +47,7 @@
       <div class="v6-profiles-row">
         <button type="button" class="v6-profile-card" onclick="openNewJobModal('eza_999')">
           <span class="v6-profile-top">
-            <span class="v6-profile-dot" style="--dot-color:#f97316" aria-hidden="true"></span>
+            <span class="v6-profile-dot v6-dot-eza" aria-hidden="true"></span>
             <span class="v6-profile-title">EZA 999 Climb</span>
             <span class="v6-profile-tag">0 STA</span>
           </span>
@@ -52,7 +56,7 @@
 
         <button type="button" class="v6-profile-card" onclick="openNewJobModal('stage_link')">
           <span class="v6-profile-top">
-            <span class="v6-profile-dot" style="--dot-color:#60a5fa" aria-hidden="true"></span>
+            <span class="v6-profile-dot v6-dot-stage" aria-hidden="true"></span>
             <span class="v6-profile-title">Stage / Link Farm</span>
             <span class="v6-profile-tag">USES STA</span>
           </span>
@@ -61,7 +65,7 @@
 
         <button type="button" class="v6-profile-card" onclick="openNewJobModal('box_scan')">
           <span class="v6-profile-top">
-            <span class="v6-profile-dot" style="--dot-color:#a78bfa" aria-hidden="true"></span>
+            <span class="v6-profile-dot v6-dot-box" aria-hidden="true"></span>
             <span class="v6-profile-title">Box OCR Scan</span>
             <span class="v6-profile-tag">0 STA</span>
           </span>
@@ -75,8 +79,8 @@
         <h2 id="ov-recent-caption" class="v6-section-label">Recent Runs</h2>
         <span id="ov-runs-count" class="v6-mono-muted">0 entries</span>
       </div>
-      <div tabindex="0" role="region" aria-labelledby="ov-recent-caption" class="v6-table-wrap">
-        <table class="v6-table" style="--label-1:'Job';--label-2:'Mode';--label-3:'Runs / Level';--label-4:'Duration';--label-5:'Status';">
+      <section aria-labelledby="ov-recent-caption" class="v6-table-wrap">
+        <table class="v6-table v6-table-ov-runs">
           <thead>
             <tr>
               <th scope="col">Job</th>
@@ -92,7 +96,7 @@
             </tr>
           </tbody>
         </table>
-      </div>
+      </section>
     </section>
   </div>
 </section>

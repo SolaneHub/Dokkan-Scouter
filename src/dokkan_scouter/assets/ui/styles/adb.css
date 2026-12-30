@@ -147,7 +147,9 @@
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease;
 }
 .v6-quick-btn:hover {
   background: var(--bg-hover);
@@ -397,7 +399,10 @@
   font-weight: 500;
   cursor: pointer;
   text-align: center;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
 }
 .v6-mode-pill:hover {
   background: var(--bg-hover);

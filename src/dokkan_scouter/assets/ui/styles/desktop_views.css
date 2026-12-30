@@ -210,7 +210,9 @@
   gap: 8px;
   text-align: start;
   cursor: pointer;
-  transition: border-color 0.14s ease, background 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease;
   min-inline-size: 0;
 }
 .v6-profile-card:hover {
@@ -331,7 +333,9 @@
   cursor: pointer;
   font-family: inherit;
   font-size: inherit;
-  transition: color 120ms ease, background 120ms ease;
+  transition:
+    color 120ms ease,
+    background 120ms ease;
 }
 .v6-preset-load:hover {
   color: var(--text-primary);
@@ -366,7 +370,11 @@
 }
 
 @container (width < 600px) {
-  .v6-table, .v6-table thead, .v6-table tbody, .v6-table tr, .v6-table td {
+  .v6-table,
+  .v6-table thead,
+  .v6-table tbody,
+  .v6-table tr,
+  .v6-table td {
     display: block;
   }
   .v6-table thead {
@@ -486,7 +494,10 @@
   font-size: 12px;
   line-height: 1;
   padding: 0;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
 }
 .v6-icon-btn:hover:not(:disabled) {
   background: var(--bg-hover);
@@ -582,7 +593,8 @@
   flex-direction: column;
   gap: 6px;
 }
-.v6-select, .v6-input {
+.v6-select,
+.v6-input {
   inline-size: 100%;
   padding: 8px 10px;
   border-radius: 8px;
@@ -606,7 +618,8 @@
 .v6-select::picker-icon {
   display: none;
 }
-.v6-select:focus, .v6-input:focus {
+.v6-select:focus,
+.v6-input:focus {
   outline: none;
   border-color: var(--accent-orange);
 }
@@ -636,7 +649,9 @@
   background: var(--bg-elevated);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 0.14s ease, border-color 0.14s ease;
+  transition:
+    background 0.14s ease,
+    border-color 0.14s ease;
 }
 .v6-switch::before {
   content: "";
@@ -647,7 +662,9 @@
   block-size: 14px;
   border-radius: 50%;
   background: var(--text-secondary);
-  transition: transform 0.14s ease, background 0.14s ease;
+  transition:
+    transform 0.14s ease,
+    background 0.14s ease;
 }
 .v6-switch:checked {
   background: var(--accent-orange);
@@ -756,7 +773,10 @@
   font-weight: 500;
   padding: 3px 9px;
   cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
 }
 .v6-filter-pill:hover {
   background: var(--bg-hover);
@@ -801,10 +821,22 @@
   color: var(--text-muted);
   flex-shrink: 0;
 }
-.v6-log-lvl-ok { color: var(--status-success); font-weight: 500; }
-.v6-log-lvl-info { color: var(--status-info); font-weight: 500; }
-.v6-log-lvl-warn { color: var(--status-warn); font-weight: 500; }
-.v6-log-lvl-err { color: var(--status-error); font-weight: 500; }
+.v6-log-lvl-ok {
+  color: var(--status-success);
+  font-weight: 500;
+}
+.v6-log-lvl-info {
+  color: var(--status-info);
+  font-weight: 500;
+}
+.v6-log-lvl-warn {
+  color: var(--status-warn);
+  font-weight: 500;
+}
+.v6-log-lvl-err {
+  color: var(--status-error);
+  font-weight: 500;
+}
 
 /* MODAL FORM HELPERS */
 .v6-form-grid {
@@ -901,4 +933,53 @@
   .v6-progress-fill {
     transition: none;
   }
+}
+
+.v6-progress-fill-init {
+  width: 0%;
+}
+
+.v6-dot-eza {
+  --dot-color: #f97316;
+}
+
+.v6-dot-stage {
+  --dot-color: #60a5fa;
+}
+
+.v6-dot-box {
+  --dot-color: #a78bfa;
+}
+
+.v6-table-ov-runs {
+  --label-1: "Job";
+  --label-2: "Mode";
+  --label-3: "Runs / Level";
+  --label-4: "Duration";
+  --label-5: "Status";
+}
+
+.v6-table-tel-diag {
+  --label-1: "Subsystem";
+  --label-2: "Version / Detail";
+  --label-3: "Status";
+}
+
+.v6-queue-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+fieldset.v6-filter-pills {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+ul.v6-queue-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }

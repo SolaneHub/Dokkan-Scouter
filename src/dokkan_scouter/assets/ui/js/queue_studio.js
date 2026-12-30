@@ -17,8 +17,8 @@ function _formatJobTarget(job) {
 
 function _reorderChildren(container, orderedNodes) {
   const move = Object.hasOwn(Element.prototype, 'moveBefore')
-    ? node => container.moveBefore(node, null)
-    : node => container.append(node);
+    ? (node) => container.moveBefore(node, null)
+    : (node) => container.append(node);
   for (const node of orderedNodes) move(node);
 }
 
@@ -29,7 +29,7 @@ function renderQueueView() {
   const countEl = document.getElementById('q-job-count');
   const runBtn = document.getElementById('q-run-btn');
   const clearBtn = document.getElementById('q-clear-btn');
-  const jobs = studioState.jobs;
+  const { jobs } = studioState;
 
   if (countEl) countEl.textContent = `${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'}`;
   if (runBtn) runBtn.disabled = jobs.length === 0;
@@ -91,9 +91,11 @@ function renderQueueView() {
     if (studioState.presets.length) {
       presetsWrap.classList.remove('hidden');
       presetsList.innerHTML = studioState.presets
-        .map(p => {
+        .map((p) => {
           const safeName = _sEsc(p.name);
-          const jsName = String(p.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+          const jsName = String(p.name || '')
+            .replace(/\\/g, '\\\\')
+            .replace(/'/g, "\\'");
           return `<span class="v6-preset-chip"><button type="button" class="v6-preset-load" onclick="loadQueuePreset('${_sEsc(jsName)}')" title="Load preset">${safeName} (${(p.jobs || []).length})</button><button type="button" class="v6-preset-del" aria-label="Delete preset ${safeName}" onclick="deleteQueuePreset('${_sEsc(jsName)}')">×</button></span>`;
         })
         .join('');
@@ -106,8 +108,8 @@ function renderQueueView() {
 
 function _bindQueueDragHandlers(list) {
   const rows = list.querySelectorAll('.v6-queue-row');
-  rows.forEach(row => {
-    row.addEventListener('dragstart', e => {
+  for (const row of rows) {
+    row.addEventListener('dragstart', (e) => {
       studioState.dragJobId = row.dataset.jobId || null;
       row.classList.add('dragging');
       if (e.dataTransfer) {
@@ -117,22 +119,24 @@ function _bindQueueDragHandlers(list) {
     });
     row.addEventListener('dragend', () => {
       studioState.dragJobId = null;
-      list.querySelectorAll('.v6-queue-row').forEach(r => r.classList.remove('dragging', 'drag-over'));
+      for (const r of list.querySelectorAll('.v6-queue-row')) {
+        r.classList.remove('dragging', 'drag-over');
+      }
     });
-    row.addEventListener('dragover', e => {
+    row.addEventListener('dragover', (e) => {
       e.preventDefault();
       if (studioState.dragJobId && studioState.dragJobId !== row.dataset.jobId) {
         row.classList.add('drag-over');
       }
     });
     row.addEventListener('dragleave', () => row.classList.remove('drag-over'));
-    row.addEventListener('drop', e => {
+    row.addEventListener('drop', (e) => {
       e.preventDefault();
       row.classList.remove('drag-over');
       const fromId = studioState.dragJobId;
       const toId = row.dataset.jobId;
-      if (!fromId || !toId || fromId === toId) return;
-      const ids = studioState.jobs.map(j => j.id);
+      if (!(fromId && toId) || fromId === toId) return;
+      const ids = studioState.jobs.map((j) => j.id);
       const fromIdx = ids.indexOf(fromId);
       const toIdx = ids.indexOf(toId);
       if (fromIdx < 0 || toIdx < 0) return;
@@ -140,7 +144,7 @@ function _bindQueueDragHandlers(list) {
       ids.splice(toIdx, 0, moved);
       applyQueueReorder(ids, list, `Moved job to position ${toIdx + 1}`);
     });
-  });
+  }
 }
 
 function _announceReorder(text) {
@@ -149,14 +153,14 @@ function _announceReorder(text) {
 }
 
 async function applyQueueReorder(orderedIds, listEl, announcement) {
-  const byId = new Map(studioState.jobs.map(j => [j.id, j]));
-  const nextJobs = orderedIds.map(id => byId.get(id)).filter(Boolean);
+  const byId = new Map(studioState.jobs.map((j) => [j.id, j]));
+  const nextJobs = orderedIds.map((id) => byId.get(id)).filter(Boolean);
 
   if (listEl) {
     const nodeById = new Map(
-      Array.from(listEl.querySelectorAll('.v6-queue-row')).map(el => [el.dataset.jobId, el])
+      Array.from(listEl.querySelectorAll('.v6-queue-row')).map((el) => [el.dataset.jobId, el])
     );
-    const orderedNodes = orderedIds.map(id => nodeById.get(id)).filter(Boolean);
+    const orderedNodes = orderedIds.map((id) => nodeById.get(id)).filter(Boolean);
     const applyDom = () => _reorderChildren(listEl, orderedNodes);
     if (listEl.startViewTransition) listEl.startViewTransition(applyDom);
     else if (document.startViewTransition) document.startViewTransition(applyDom);
@@ -182,14 +186,18 @@ async function applyQueueReorder(orderedIds, listEl, announcement) {
 }
 
 function moveQueueJob(jobId, delta) {
-  const ids = studioState.jobs.map(j => j.id);
+  const ids = studioState.jobs.map((j) => j.id);
   const idx = ids.indexOf(jobId);
   const nextIdx = idx + delta;
   if (idx < 0 || nextIdx < 0 || nextIdx >= ids.length) return;
   const [item] = ids.splice(idx, 1);
   ids.splice(nextIdx, 0, item);
   const listEl = document.getElementById('q-list');
-  applyQueueReorder(ids, listEl, `Queue updated: job moved to position ${nextIdx + 1} of ${ids.length}`);
+  applyQueueReorder(
+    ids,
+    listEl,
+    `Queue updated: job moved to position ${nextIdx + 1} of ${ids.length}`
+  );
 }
 
 async function removeQueueJob(jobId) {
@@ -253,7 +261,8 @@ async function saveQueueSafetyPolicy() {
     }
     if (res?.config) studioState.safety = { ...studioState.safety, ...res.config };
     const stoneGuardBadge = document.getElementById('pol-stone-guard-badge');
-    if (stoneGuardBadge) stoneGuardBadge.textContent = Boolean(studioState.safety?.stone_guard) ? '0 DS' : 'OFF';
+    if (stoneGuardBadge)
+      stoneGuardBadge.textContent = studioState.safety?.stone_guard ? '0 DS' : 'OFF';
     clearStudioError('q');
   } catch (err) {
     showStudioError('q', `Policy update failed: ${err.message}`);
@@ -341,7 +350,7 @@ async function runQueuePipeline() {
 function openSavePresetModal() {
   const modal = document.getElementById('modal');
   const body = document.getElementById('modal-body');
-  if (!modal || !body) return;
+  if (!(modal && body)) return;
   body.dataset.kind = 'preset';
   body.className = 'modal-card v6-modal';
   body.innerHTML = `
@@ -368,19 +377,28 @@ async function submitSavePresetModal() {
   const name = String(input?.value || '').trim();
   const errEl = document.getElementById('preset-err');
   if (!name) {
-    if (errEl) { errEl.textContent = 'Preset name is required.'; errEl.classList.remove('hidden'); }
+    if (errEl) {
+      errEl.textContent = 'Preset name is required.';
+      errEl.classList.remove('hidden');
+    }
     return;
   }
   try {
     const res = await _studioApiCall('save_queue_preset', [name]);
     if (!res?.ok) {
-      if (errEl) { errEl.textContent = res?.error || 'Failed to save preset.'; errEl.classList.remove('hidden'); }
+      if (errEl) {
+        errEl.textContent = res?.error || 'Failed to save preset.';
+        errEl.classList.remove('hidden');
+      }
       return;
     }
     studioState.presets = Array.isArray(res.presets) ? res.presets : studioState.presets;
     renderQueueView();
     if (typeof closeModal === 'function') closeModal();
   } catch (err) {
-    if (errEl) { errEl.textContent = err.message; errEl.classList.remove('hidden'); }
+    if (errEl) {
+      errEl.textContent = err.message;
+      errEl.classList.remove('hidden');
+    }
   }
 }

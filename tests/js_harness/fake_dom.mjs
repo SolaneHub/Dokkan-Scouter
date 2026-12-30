@@ -3,24 +3,24 @@
  * Uses only Node.js built-ins (node:fs, node:path).
  */
 
-import fs from "node:fs";
-import path from "node:path";
+import fs from 'node:fs';
+import path from 'node:path';
 
 const VOID_TAGS = new Set([
-  "area",
-  "base",
-  "br",
-  "col",
-  "embed",
-  "hr",
-  "img",
-  "input",
-  "link",
-  "meta",
-  "param",
-  "source",
-  "track",
-  "wbr",
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
 ]);
 
 /**
@@ -29,13 +29,13 @@ const VOID_TAGS = new Set([
  * @returns {string}
  */
 function decodeEntities(text) {
-  return String(text ?? "")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&#39;", "'")
-    .replaceAll("&apos;", "'")
-    .replaceAll("&amp;", "&");
+  return String(text ?? '')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&apos;', "'")
+    .replaceAll('&amp;', '&');
 }
 
 /**
@@ -52,7 +52,7 @@ function camelToKebab(key) {
  * @param {string} key
  * @returns {string}
  */
-function kebabToCamel(key) {
+function _kebabToCamel(key) {
   return key.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
 }
 
@@ -64,7 +64,7 @@ function kebabToCamel(key) {
 export function assembleHtmlWithIncludes(entryPath) {
   const absPath = path.resolve(entryPath);
   const baseDir = path.dirname(absPath);
-  const raw = fs.readFileSync(absPath, "utf8");
+  const raw = fs.readFileSync(absPath, 'utf8');
   return raw.replace(/<!--\s*@include\s+([^\s]+)\s*-->/g, (_, rel) => {
     const target = path.resolve(baseDir, rel);
     return assembleHtmlWithIncludes(target);
@@ -86,7 +86,7 @@ export class FakeEvent {
     this.target = null;
     /** @type {unknown} */
     this.currentTarget = null;
-    this.key = init.key ?? "";
+    this.key = init.key ?? '';
     this.metaKey = Boolean(init.metaKey);
     this.ctrlKey = Boolean(init.ctrlKey);
     this.shiftKey = Boolean(init.shiftKey);
@@ -127,7 +127,7 @@ export class FakeStorage {
   /** @param {string} key */
   getItem(key) {
     const k = String(key);
-    return this._map.has(k) ? this._map.get(k) ?? null : null;
+    return this._map.has(k) ? (this._map.get(k) ?? null) : null;
   }
 
   /**
@@ -153,6 +153,11 @@ export class FakeStorage {
   }
 }
 
+const CLASS_TOKEN_SPLIT_RE = /\s+/;
+const PSEUDO_NOT_RE = /:not\(([^)]+)\)/;
+const SINGLE_WHITESPACE_RE = /\s/;
+const HTML_BODY_CONTENT_RE = /<body[^>]*>([\s\S]*?)<\/body>/i;
+
 class FakeClassList {
   /** @param {FakeElement} el */
   constructor(el) {
@@ -161,13 +166,13 @@ class FakeClassList {
 
   /** @returns {string[]} */
   _tokens() {
-    const raw = this._el._attributes.get("class") ?? "";
-    return raw.trim() ? raw.trim().split(/\s+/) : [];
+    const raw = this._el._attributes.get('class') ?? '';
+    return raw.trim() ? raw.trim().split(CLASS_TOKEN_SPLIT_RE) : [];
   }
 
   /** @param {string[]} tokens */
   _save(tokens) {
-    this._el._attributes.set("class", tokens.join(" "));
+    this._el._attributes.set('class', tokens.join(' '));
   }
 
   get length() {
@@ -228,7 +233,7 @@ class FakeClassList {
   }
 
   toString() {
-    return this._el._attributes.get("class") ?? "";
+    return this._el._attributes.get('class') ?? '';
   }
 
   [Symbol.iterator]() {
@@ -240,16 +245,17 @@ class FakeStyle {
   constructor() {
     /** @type {Map<string, string>} */
     this._props = new Map();
+    // biome-ignore lint/correctness/noConstructorReturn: Proxy-backed CSSStyleDeclaration mock
     return new Proxy(this, {
       get(target, prop, receiver) {
-        if (typeof prop === "string" && !(prop in target)) {
-          return target._props.get(prop) ?? "";
+        if (typeof prop === 'string' && !(prop in target)) {
+          return target._props.get(prop) ?? '';
         }
         return Reflect.get(target, prop, receiver);
       },
       set(target, prop, value, receiver) {
-        if (typeof prop === "string" && !(prop in target)) {
-          target._props.set(prop, String(value ?? ""));
+        if (typeof prop === 'string' && !(prop in target)) {
+          target._props.set(prop, String(value ?? ''));
           return true;
         }
         return Reflect.set(target, prop, value, receiver);
@@ -262,17 +268,17 @@ class FakeStyle {
    * @param {string} value
    */
   setProperty(name, value) {
-    this._props.set(String(name), String(value ?? ""));
+    this._props.set(String(name), String(value ?? ''));
   }
 
   /** @param {string} name */
   getPropertyValue(name) {
-    return this._props.get(String(name)) ?? "";
+    return this._props.get(String(name)) ?? '';
   }
 
   /** @param {string} name */
   removeProperty(name) {
-    const old = this._props.get(String(name)) ?? "";
+    const old = this._props.get(String(name)) ?? '';
     this._props.delete(String(name));
     return old;
   }
@@ -286,34 +292,33 @@ class FakeStyle {
  */
 function matchesSimpleSelector(el, simple) {
   let rest = simple.trim();
-  if (!rest || rest === "*") return Boolean(rest);
+  if (!rest || rest === '*') return Boolean(rest);
 
   // Attribute selectors: [attr] or [attr="val"] or [attr='val'] or [attr=val]
-  const attrRe = /\[([^\]=~\|\^\$\*]+)(?:=([^\]]*))?\]/g;
-  let attrMatch;
-  while ((attrMatch = attrRe.exec(rest)) !== null) {
-    const attrName = attrMatch[1].trim();
-    const rawVal = attrMatch[2];
+  const attrRe = /\[([^\]=~|^$*]+)(?:=([^\]]*))?\]/g;
+  for (const attrMatch of rest.matchAll(attrRe)) {
+    const [, rawAttrName, rawVal] = attrMatch;
+    const attrName = rawAttrName.trim();
     if (rawVal === undefined) {
       if (!el.hasAttribute(attrName)) return false;
     } else {
-      const expected = rawVal.trim().replace(/^["']|["']$/g, "");
+      const expected = rawVal.trim().replace(/^["']|["']$/g, '');
       if (el.getAttribute(attrName) !== expected) return false;
     }
   }
-  rest = rest.replace(attrRe, "");
+  rest = rest.replace(attrRe, '');
 
   // Pseudo-classes we minimally understand
-  if (rest.includes(":not(")) {
-    const notMatch = rest.match(/:not\(([^)]+)\)/);
+  if (rest.includes(':not(')) {
+    const notMatch = rest.match(PSEUDO_NOT_RE);
     if (notMatch) {
       if (matchesSimpleSelector(el, notMatch[1])) return false;
-      rest = rest.replace(notMatch[0], "");
+      rest = rest.replace(notMatch[0], '');
     }
   }
-  if (rest.includes(":popover-open")) {
+  if (rest.includes(':popover-open')) {
     if (!el._popoverOpen) return false;
-    rest = rest.replace(":popover-open", "");
+    rest = rest.replace(':popover-open', '');
   }
 
   // ID selector
@@ -322,7 +327,7 @@ function matchesSimpleSelector(el, simple) {
     for (const m of idMatches) {
       if (el.id !== m.slice(1)) return false;
     }
-    rest = rest.replace(/#([a-zA-Z0-9_-]+)/g, "");
+    rest = rest.replace(/#([a-zA-Z0-9_-]+)/g, '');
   }
 
   // Class selectors
@@ -331,7 +336,7 @@ function matchesSimpleSelector(el, simple) {
     for (const m of classMatches) {
       if (!el.classList.contains(m.slice(1))) return false;
     }
-    rest = rest.replace(/\.([a-zA-Z0-9_-]+)/g, "");
+    rest = rest.replace(/\.([a-zA-Z0-9_-]+)/g, '');
   }
 
   // Tag selector
@@ -351,25 +356,25 @@ function matchesSimpleSelector(el, simple) {
 function splitDescendantParts(group) {
   /** @type {string[]} */
   const parts = [];
-  let buf = "";
-  let inQuote = "";
+  let buf = '';
+  let inQuote = '';
   let bracketDepth = 0;
   for (const ch of group) {
     if (inQuote) {
       buf += ch;
-      if (ch === inQuote) inQuote = "";
+      if (ch === inQuote) inQuote = '';
     } else if (ch === '"' || ch === "'") {
       inQuote = ch;
       buf += ch;
-    } else if (ch === "[") {
+    } else if (ch === '[') {
       bracketDepth += 1;
       buf += ch;
-    } else if (ch === "]") {
+    } else if (ch === ']') {
       bracketDepth = Math.max(0, bracketDepth - 1);
       buf += ch;
-    } else if (/\s/.test(ch) && bracketDepth === 0) {
+    } else if (SINGLE_WHITESPACE_RE.test(ch) && bracketDepth === 0) {
       if (buf.trim()) parts.push(buf.trim());
-      buf = "";
+      buf = '';
     } else {
       buf += ch;
     }
@@ -385,14 +390,14 @@ function splitDescendantParts(group) {
  * @returns {boolean}
  */
 function matchesSelector(el, selector) {
-  const groups = String(selector ?? "")
-    .split(",")
+  const groups = String(selector ?? '')
+    .split(',')
     .map((g) => g.trim())
     .filter(Boolean);
   for (const group of groups) {
     const parts = splitDescendantParts(group);
     if (parts.length === 0) continue;
-    if (!matchesSimpleSelector(el, parts[parts.length - 1])) continue;
+    if (!matchesSimpleSelector(el, parts.at(-1))) continue;
     let cur = el.parentElement;
     let idx = parts.length - 2;
     while (idx >= 0 && cur) {
@@ -426,14 +431,14 @@ function collectElements(root, out) {
  * @param {string} html
  */
 function parseHtmlInto(doc, parent, html) {
-  const src = String(html ?? "").replace(/<!--[\s\S]*?-->/g, "");
-  const tokenRe = /<\/?([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^"'<>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*(\/?)>|([^<]+)/g;
+  const src = String(html ?? '').replace(/<!--[\s\S]*?-->/g, '');
+  const tokenRe =
+    /<\/?([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^"'<>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*(\/?)>|([^<]+)/g;
   /** @type {FakeElement[]} */
   const stack = [parent];
-  let match;
-  while ((match = tokenRe.exec(src)) !== null) {
+  for (const match of src.matchAll(tokenRe)) {
     const [full, tagName, attrsStr, selfClose, textChunk] = match;
-    const current = stack[stack.length - 1];
+    const current = stack.at(-1);
     if (textChunk !== undefined) {
       const decoded = decodeEntities(textChunk);
       if (decoded.length > 0) {
@@ -443,7 +448,7 @@ function parseHtmlInto(doc, parent, html) {
       continue;
     }
 
-    const isClose = full.startsWith("</");
+    const isClose = full.startsWith('</');
     const upperTag = tagName.toUpperCase();
     if (isClose) {
       for (let i = stack.length - 1; i > 0; i -= 1) {
@@ -457,16 +462,16 @@ function parseHtmlInto(doc, parent, html) {
 
     const el = doc.createElement(tagName);
     if (attrsStr) {
-      const attrRe = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-      let aMatch;
-      while ((aMatch = attrRe.exec(attrsStr)) !== null) {
-        const aName = aMatch[1];
-        const aVal = aMatch[2] ?? aMatch[3] ?? aMatch[4] ?? "";
+      const attrRe =
+        /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+      for (const aMatch of attrsStr.matchAll(attrRe)) {
+        const [, aName, v2, v3, v4] = aMatch;
+        const aVal = v2 ?? v3 ?? v4 ?? '';
         el.setAttribute(aName, decodeEntities(aVal));
       }
     }
     current.appendChild(el);
-    if (!selfClose && !VOID_TAGS.has(tagName.toLowerCase())) {
+    if (!(selfClose || VOID_TAGS.has(tagName.toLowerCase()))) {
       stack.push(el);
     }
   }
@@ -510,124 +515,128 @@ export class FakeElement {
       {},
       {
         get: (_, prop) => {
-          if (typeof prop !== "string") return undefined;
+          if (typeof prop !== 'string') return;
           return this._attributes.get(`data-${camelToKebab(prop)}`);
         },
         set: (_, prop, value) => {
-          if (typeof prop !== "string") return false;
+          if (typeof prop !== 'string') return false;
           this.setAttribute(`data-${camelToKebab(prop)}`, String(value));
           return true;
         },
         deleteProperty: (_, prop) => {
-          if (typeof prop !== "string") return false;
+          if (typeof prop !== 'string') return false;
           this.removeAttribute(`data-${camelToKebab(prop)}`);
           return true;
         },
         has: (_, prop) => {
-          if (typeof prop !== "string") return false;
+          if (typeof prop !== 'string') return false;
           return this._attributes.has(`data-${camelToKebab(prop)}`);
         },
-      },
+      }
     );
   }
 
   get id() {
-    return this._attributes.get("id") ?? "";
+    return this._attributes.get('id') ?? '';
   }
 
   set id(val) {
-    this.setAttribute("id", String(val ?? ""));
+    this.setAttribute('id', String(val ?? ''));
   }
 
   get className() {
-    return this._attributes.get("class") ?? "";
+    return this._attributes.get('class') ?? '';
   }
 
   set className(val) {
-    this.setAttribute("class", String(val ?? ""));
+    this.setAttribute('class', String(val ?? ''));
   }
 
   get hidden() {
-    return this._attributes.has("hidden");
+    return this._attributes.has('hidden');
   }
 
   set hidden(val) {
     if (val) {
-      this._attributes.set("hidden", "");
+      this._attributes.set('hidden', '');
     } else {
-      this._attributes.delete("hidden");
+      this._attributes.delete('hidden');
     }
   }
 
   get disabled() {
-    return this._attributes.has("disabled");
+    return this._attributes.has('disabled');
   }
 
   set disabled(val) {
     if (val) {
-      this._attributes.set("disabled", "");
+      this._attributes.set('disabled', '');
     } else {
-      this._attributes.delete("disabled");
+      this._attributes.delete('disabled');
     }
   }
 
   get checked() {
     if (this._checked !== undefined) return this._checked;
-    return this._attributes.has("checked");
+    return this._attributes.has('checked');
   }
 
   set checked(val) {
     this._checked = Boolean(val);
     if (this._checked) {
-      this._attributes.set("checked", "");
+      this._attributes.set('checked', '');
     } else {
-      this._attributes.delete("checked");
+      this._attributes.delete('checked');
     }
   }
 
   get value() {
     if (this._value !== undefined) return this._value;
-    if (this.tagName === "SELECT") {
-      const opts = this.querySelectorAll("option");
-      const sel = opts.find((o) => o.hasAttribute("selected")) ?? opts[0];
-      return sel ? (sel.hasAttribute("value") ? sel.getAttribute("value") ?? "" : sel.textContent) : "";
+    if (this.tagName === 'SELECT') {
+      const opts = this.querySelectorAll('option');
+      const sel = opts.find((o) => o.hasAttribute('selected')) ?? opts[0];
+      return sel
+        ? sel.hasAttribute('value')
+          ? (sel.getAttribute('value') ?? '')
+          : sel.textContent
+        : '';
     }
-    return this._attributes.get("value") ?? "";
+    return this._attributes.get('value') ?? '';
   }
 
   set value(val) {
-    this._value = String(val ?? "");
-    this._attributes.set("value", this._value);
+    this._value = String(val ?? '');
+    this._attributes.set('value', this._value);
   }
 
   get selected() {
     if (this._selected !== undefined) return this._selected;
-    return this._attributes.has("selected");
+    return this._attributes.has('selected');
   }
 
   set selected(val) {
     this._selected = Boolean(val);
     if (this._selected) {
-      this._attributes.set("selected", "");
+      this._attributes.set('selected', '');
     } else {
-      this._attributes.delete("selected");
+      this._attributes.delete('selected');
     }
   }
 
   get selectedOptions() {
-    if (this.tagName !== "SELECT") return [];
-    const opts = this.querySelectorAll("option");
+    if (this.tagName !== 'SELECT') return [];
+    const opts = this.querySelectorAll('option');
     const val = this.value;
     const match = opts.find((o) => o.value === val || o.selected);
     return match ? [match] : opts.slice(0, 1);
   }
 
   get options() {
-    return this.tagName === "SELECT" ? this.querySelectorAll("option") : [];
+    return this.tagName === 'SELECT' ? this.querySelectorAll('option') : [];
   }
 
   get textContent() {
-    let out = "";
+    let out = '';
     for (const node of this.childNodes) {
       out += node.nodeType === 3 ? node.textContent : node.textContent;
     }
@@ -636,7 +645,7 @@ export class FakeElement {
 
   set textContent(val) {
     this._clearChildren();
-    const text = String(val ?? "");
+    const text = String(val ?? '');
     if (text.length > 0) {
       this._textNodes.push(text);
       this.childNodes.push({ nodeType: 3, textContent: text, parentNode: this });
@@ -644,12 +653,15 @@ export class FakeElement {
   }
 
   get innerHTML() {
-    return this._rawInnerHtml ?? this.childNodes.map((n) => (n.nodeType === 3 ? n.textContent : n._serialize())).join("");
+    return (
+      this._rawInnerHtml ??
+      this.childNodes.map((n) => (n.nodeType === 3 ? n.textContent : n._serialize())).join('')
+    );
   }
 
   set innerHTML(val) {
     this._clearChildren();
-    const html = String(val ?? "");
+    const html = String(val ?? '');
     this._rawInnerHtml = html;
     if (html) {
       parseHtmlInto(this.ownerDocument, this, html);
@@ -658,9 +670,9 @@ export class FakeElement {
 
   _serialize() {
     const tag = this.tagName.toLowerCase();
-    const attrs = [...this._attributes.entries()].map(([k, v]) => ` ${k}="${v}"`).join("");
+    const attrs = [...this._attributes.entries()].map(([k, v]) => ` ${k}="${v}"`).join('');
     if (VOID_TAGS.has(tag)) return `<${tag}${attrs} />`;
-    return `<${tag}${attrs}>${this.childNodes.map((n) => (n.nodeType === 3 ? n.textContent : n._serialize())).join("")}</${tag}>`;
+    return `<${tag}${attrs}>${this.childNodes.map((n) => (n.nodeType === 3 ? n.textContent : n._serialize())).join('')}</${tag}>`;
   }
 
   _clearChildren() {
@@ -672,13 +684,13 @@ export class FakeElement {
     this.children = [];
     this.childNodes = [];
     this._textNodes = [];
-    this._rawInnerHtml = "";
+    this._rawInnerHtml = '';
   }
 
   /** @param {string} name */
   getAttribute(name) {
     const k = String(name).toLowerCase();
-    return this._attributes.has(k) ? this._attributes.get(k) ?? "" : null;
+    return this._attributes.has(k) ? (this._attributes.get(k) ?? '') : null;
   }
 
   /**
@@ -687,13 +699,13 @@ export class FakeElement {
    */
   setAttribute(name, value) {
     const k = String(name).toLowerCase();
-    const v = String(value ?? "");
-    if (k === "id") {
-      const oldId = this._attributes.get("id");
+    const v = String(value ?? '');
+    if (k === 'id') {
+      const oldId = this._attributes.get('id');
       if (oldId && this.ownerDocument._byId.get(oldId) === this) {
         this.ownerDocument._byId.delete(oldId);
       }
-      this._attributes.set("id", v);
+      this._attributes.set('id', v);
       if (v && this.ownerDocument._isConnected(this)) {
         this.ownerDocument._byId.set(v, this);
       }
@@ -705,8 +717,8 @@ export class FakeElement {
   /** @param {string} name */
   removeAttribute(name) {
     const k = String(name).toLowerCase();
-    if (k === "id") {
-      const oldId = this._attributes.get("id");
+    if (k === 'id') {
+      const oldId = this._attributes.get('id');
       if (oldId && this.ownerDocument._byId.get(oldId) === this) {
         this.ownerDocument._byId.delete(oldId);
       }
@@ -737,7 +749,7 @@ export class FakeElement {
   /** @param {...(FakeElement | string)} nodes */
   append(...nodes) {
     for (const n of nodes) {
-      if (typeof n === "string") {
+      if (typeof n === 'string') {
         this._textNodes.push(n);
         this.childNodes.push({ nodeType: 3, textContent: n, parentNode: this });
       } else if (n) {
@@ -749,7 +761,7 @@ export class FakeElement {
   /** @param {...(FakeElement | string)} nodes */
   prepend(...nodes) {
     for (const n of [...nodes].reverse()) {
-      if (typeof n === "string") {
+      if (typeof n === 'string') {
         this._textNodes.unshift(n);
         this.childNodes.unshift({ nodeType: 3, textContent: n, parentNode: this });
       } else if (n) {
@@ -865,7 +877,7 @@ export class FakeElement {
   }
 
   click() {
-    const ev = new FakeEvent("click", { bubbles: true, cancelable: true });
+    const ev = new FakeEvent('click', { bubbles: true, cancelable: true });
     this.dispatchEvent(ev);
   }
 
@@ -878,16 +890,18 @@ export class FakeElement {
     this.selectionEnd = end;
   }
 
-  select() {}
+  select() {
+    /* no-op selection mock */
+  }
 
   showModal() {
     this.open = true;
-    this._attributes.set("open", "");
+    this._attributes.set('open', '');
   }
 
   close() {
     this.open = false;
-    this._attributes.delete("open");
+    this._attributes.delete('open');
   }
 
   hidePopover() {
@@ -901,9 +915,9 @@ export class FakeDocument {
     this._byId = new Map();
     /** @type {Map<string, Set<Function>>} */
     this._listeners = new Map();
-    this.documentElement = new FakeElement("html", this);
-    this.head = new FakeElement("head", this);
-    this.body = new FakeElement("body", this);
+    this.documentElement = new FakeElement('html', this);
+    this.head = new FakeElement('head', this);
+    this.body = new FakeElement('body', this);
     this.documentElement.children.push(this.head, this.body);
     this.documentElement.childNodes.push(this.head, this.body);
     this.head.parentNode = this.documentElement;
@@ -945,7 +959,7 @@ export class FakeDocument {
 
   /** @param {string} text */
   createTextNode(text) {
-    return { nodeType: 3, textContent: String(text ?? ""), parentNode: null };
+    return { nodeType: 3, textContent: String(text ?? ''), parentNode: null };
   }
 
   /** @param {string} id */
@@ -995,17 +1009,20 @@ export class FakeDocument {
   /** @param {string} html */
   loadHtml(html) {
     this.body._clearChildren();
-    const bodyMatch = String(html ?? "").match(/<body[^>]*>([\s\S]*?)<\/body>/i);
-    const bodyContent = bodyMatch ? bodyMatch[1] : String(html ?? "");
+    const bodyMatch = String(html ?? '').match(HTML_BODY_CONTENT_RE);
+    const bodyContent = bodyMatch ? bodyMatch[1] : String(html ?? '');
     parseHtmlInto(this, this.body, bodyContent);
     this._registerSubtree(this.body);
   }
 }
 
 export class FakeMutationObserver {
-  constructor() {}
-  observe() {}
-  disconnect() {}
+  observe() {
+    /* no-op observer mock */
+  }
+  disconnect() {
+    /* no-op observer mock */
+  }
   takeRecords() {
     return [];
   }
@@ -1017,9 +1034,9 @@ export class FakeMutationObserver {
  */
 export function createFetchStub(handler) {
   return async function fakeFetch(input, init = {}) {
-    const url = typeof input === "string" ? input : String(input?.url ?? input);
+    const url = typeof input === 'string' ? input : String(input?.url ?? input);
     const result = await handler(url, init);
-    if (result && typeof result === "object" && "ok" in result && "json" in result) {
+    if (result && typeof result === 'object' && 'ok' in result && 'json' in result) {
       return result;
     }
     const status = result?.status ?? 200;
@@ -1028,10 +1045,10 @@ export function createFetchStub(handler) {
       ok: status >= 200 && status < 300,
       status,
       async json() {
-        return typeof body === "string" ? JSON.parse(body) : body;
+        return typeof body === 'string' ? JSON.parse(body) : body;
       },
       async text() {
-        return typeof body === "string" ? body : JSON.stringify(body);
+        return typeof body === 'string' ? body : JSON.stringify(body);
       },
     };
   };
@@ -1047,7 +1064,7 @@ export function createFakeDom(options = {}) {
     document.loadHtml(options.html);
   }
   const localStorage = new FakeStorage();
-  const parsedUrl = new URL(options.url ?? "http://127.0.0.1:8000/#events");
+  const parsedUrl = new URL(options.url ?? 'http://127.0.0.1:8000/#events');
   const location = {
     href: parsedUrl.href,
     hash: parsedUrl.hash,
@@ -1057,7 +1074,7 @@ export function createFakeDom(options = {}) {
   };
   const fetch = createFetchStub(
     options.fetchHandler ??
-      (async (url) => ({ status: 404, body: { ok: false, error: `Unmocked fetch: ${url}` } })),
+      (async (url) => ({ status: 404, body: { ok: false, error: `Unmocked fetch: ${url}` } }))
   );
 
   /** @type {Map<string, Set<Function>>} */
@@ -1067,8 +1084,14 @@ export function createFakeDom(options = {}) {
     localStorage,
     location,
     fetch,
-    navigator: { clipboard: { writeText: async () => {} } },
-    CSS: { escape: (s) => String(s).replace(/["\\]/g, "\\$&") },
+    navigator: {
+      clipboard: {
+        writeText: async () => {
+          /* no-op clipboard mock */
+        },
+      },
+    },
+    CSS: { escape: (s) => String(s).replace(/["\\]/g, '\\$&') },
     HTMLElement: FakeElement,
     HTMLInputElement: FakeElement,
     HTMLSelectElement: FakeElement,
@@ -1110,23 +1133,23 @@ export function createFakeDom(options = {}) {
   /** @type {Record<string, PropertyDescriptor | undefined>} */
   const savedDescriptors = {};
   const installKeys = [
-    "document",
-    "localStorage",
-    "location",
-    "fetch",
-    "navigator",
-    "CSS",
-    "HTMLElement",
-    "HTMLInputElement",
-    "HTMLSelectElement",
-    "HTMLDialogElement",
-    "Element",
-    "Event",
-    "CustomEvent",
-    "MutationObserver",
-    "addEventListener",
-    "removeEventListener",
-    "dispatchEvent",
+    'document',
+    'localStorage',
+    'location',
+    'fetch',
+    'navigator',
+    'CSS',
+    'HTMLElement',
+    'HTMLInputElement',
+    'HTMLSelectElement',
+    'HTMLDialogElement',
+    'Element',
+    'Event',
+    'CustomEvent',
+    'MutationObserver',
+    'addEventListener',
+    'removeEventListener',
+    'dispatchEvent',
   ];
 
   function installGlobals() {
