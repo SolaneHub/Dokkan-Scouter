@@ -230,6 +230,20 @@ def score_leader_friend_pair(
                 any(cn in (c.name or "").strip().lower() for cn in c_names_low) for c in roster_7
             )
             mech_team_delta += 45.0 if has_counter else -40.0
+    # Reward higher effective leader coverage across the 7-card roster (e.g. 220% > 200% > 170%)
+    avg_lead_pct = sum(ev.lead_boost_pct for ev in roster_evs) / max(1, len(roster_evs))
+    lead_coverage_bonus = max(0.0, avg_lead_pct - 170.0) * 0.45
+    hp_surplus_l = (
+        max(0.0, float(leader.leader_spec.hp_stat_pct) - float(leader.leader_spec.base_boost_pct))
+        if leader.leader_spec and leader.leader_spec.hp_stat_pct > 0
+        else 0.0
+    )
+    hp_surplus_f = (
+        max(0.0, float(friend.leader_spec.hp_stat_pct) - float(friend.leader_spec.base_boost_pct))
+        if friend.leader_spec and friend.leader_spec.hp_stat_pct > 0
+        else 0.0
+    )
+    hp_lead_bonus = ((hp_surplus_l + hp_surplus_f) / 2.0) * 0.25
     total = (
         compressed_sum
         - neg_penalty
@@ -237,6 +251,8 @@ def score_leader_friend_pair(
         + synergy_bonus
         + mirror_bonus
         + mech_team_delta
+        + lead_coverage_bonus
+        + hp_lead_bonus
         - domain_penalty
         - weakest_link_penalty
     )
@@ -306,6 +322,7 @@ def select_best_leader_and_friend(
         scored: list[tuple[DokkanCard, float, int]] = []
         for c, max_boost, eligible_pairs in tier_cands:
             count_200 = sum(1 for _, boost in eligible_pairs if boost >= 200.0)
+            count_220 = sum(1 for _, boost in eligible_pairs if boost >= 220.0)
             kit_power = eval_cache.kit_power(c)
             s1_bonus = (
                 15.0
@@ -313,7 +330,16 @@ def select_best_leader_and_friend(
                 else -15.0
             )
             type_bonus = compute_leader_type_bonus(c, ctx)
-            boost_200_bonus = (30.0 if count_200 >= 5 else 0.0) + min(count_200, 300) * 0.1
+            boost_200_bonus = (
+                (30.0 if count_200 >= 5 else 0.0)
+                + (15.0 if count_220 >= 5 else count_220 * 2.0)
+                + min(count_200, 300) * 0.1
+            )
+            hp_surplus = (
+                max(0.0, float(c.leader_spec.hp_stat_pct) - float(c.leader_spec.base_boost_pct))
+                if c.leader_spec and c.leader_spec.hp_stat_pct > 0
+                else 0.0
+            )
 
             mission_bonus = 0.0
             cov_prio = 0
@@ -340,6 +366,7 @@ def select_best_leader_and_friend(
                 + s1_bonus
                 + type_bonus
                 + boost_200_bonus
+                + hp_surplus * 0.15
                 + mission_bonus
                 + leader_eval_adj
                 + min(len(eligible_pairs), 20) * 0.5

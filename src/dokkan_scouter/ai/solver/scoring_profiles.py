@@ -116,15 +116,18 @@ def score_slot_and_kit_components(
 ) -> float:
     """Scores leader boost, slot restrictions, orb/kit/stacking, gimmicks, and transformations."""
     score = 0.0
-    if lead_pct >= 200.0:
+    if lead_pct >= 220.0:
+        score += 40.0
+        counter_points.append(f"Full 220% Leader Boost ({lead_pct:.0f}%)")
+    elif lead_pct >= 200.0:
         score += 32.0
-        counter_points.append(f"Full 200% Leader Boost ({lead_pct}%)")
+        counter_points.append(f"Full 200% Leader Boost ({lead_pct:.0f}%)")
     elif lead_pct >= 170.0:
-        score += 24.0
-        counter_points.append(f"170% Base Leader Boost ({lead_pct}%)")
+        score += 22.0
+        counter_points.append(f"170% Base Leader Boost ({lead_pct:.0f}%)")
     elif lead_pct >= 150.0:
-        score += 12.0
-        counter_points.append(f"150% Sub-Leader Boost ({lead_pct}%)")
+        score += 10.0
+        counter_points.append(f"150% Sub-Leader Boost ({lead_pct:.0f}%)")
 
     bypasses_orbs = bool(team_def.get("bypasses_orb_requirement", False))
     if base_s1:

@@ -19,6 +19,7 @@ from dokkan_scouter.ai.solver.engine import (
     get_base_form_name,
 )
 from dokkan_scouter.ai.solver.mission_solver import MissionBatch
+from dokkan_scouter.ai.solver.scoring import evaluate_card
 
 _ROG, _PS, _FS, _MBS = ["Realm of Gods"], ["Pure Saiyans"], ["Future Saga"], ["Majin Buu Saga"]
 _AB = ["Cat A", "Cat B"]
@@ -570,3 +571,47 @@ class TestFullSolverIntegration:
         assert c1.leader_spec.main_category_ids == [8]
         assert c2.leader_spec is not None
         assert c2.leader_spec.main_category_ids == [19]
+
+    def test_220pct_leader_and_sub_boost_outscores_200pct_and_170pct(self) -> None:
+        passive = "Guards all attacks; damage reduction rate 50%"
+        l170 = _card(
+            6101,
+            cids=[9],
+            cats=_MBS,
+            p=passive,
+            spec=_spec([9], b=170),
+        )
+        l200 = _card(
+            6102,
+            cids=[9, 20],
+            cats=[*_MBS, "Full Power"],
+            p=passive,
+            spec=_spec([9], [20], b=170, e=30),
+        )
+        l220 = _card(
+            6103,
+            cids=[9, 20],
+            cats=[*_MBS, "Full Power"],
+            p=passive,
+            spec=LeaderSkillSpec(
+                main_category_ids=[9],
+                extra_category_ids=[20],
+                base_boost_pct=170.0,
+                extra_boost_pct=50.0,
+                hp_stat_pct=200.0,
+                atk_stat_pct=170.0,
+                def_stat_pct=170.0,
+            ),
+        )
+        sub = _card(6200, cids=[9, 20], cats=[*_MBS, "Full Power"], p=passive)
+        ev170 = evaluate_card(sub, l170, None)
+        ev200 = evaluate_card(sub, l200, None)
+        ev220 = evaluate_card(sub, l220, None)
+        assert ev220.score > ev200.score > ev170.score
+        assert any("Full 220% Leader Boost" in pt for pt in ev220.counter_points)
+
+        subs = [
+            _card(6201 + i, cids=[9, 20], cats=[*_MBS, "Full Power"], p=passive) for i in range(5)
+        ]
+        res = DokkanConstraintSolver().solve([l200, l220, *subs])
+        assert res.leader.id == 6103
