@@ -63,6 +63,33 @@ class TestCLISmoke:
         assert "Traceback (most recent call last)" not in proc.stderr
         assert "unrecognized arguments" in proc.stderr.lower()
 
+    def test_web_flags_forwarded_to_web_server_main(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from dokkan_scouter import __main__ as cli_main
+        from dokkan_scouter.ui import web_server
+
+        captured: list[list[str] | None] = []
+
+        def _fake_web_main(argv: list[str] | None = None) -> int:
+            captured.append(argv)
+            return 0
+
+        monkeypatch.setattr(web_server, "main", _fake_web_main)
+
+        with pytest.raises(SystemExit) as exc:
+            cli_main.main(["--web", "--port", "8765"])
+        assert exc.value.code == 0
+        assert captured[-1] == ["--port", "8765"]
+
+        with pytest.raises(SystemExit) as exc:
+            cli_main.main(["--web", "--host", "127.0.0.2", "--port", "9001"])
+        assert exc.value.code == 0
+        assert captured[-1] == ["--host", "127.0.0.2", "--port", "9001"]
+
+        with pytest.raises(SystemExit) as exc:
+            cli_main.main(["--web"])
+        assert exc.value.code == 0
+        assert captured[-1] == []
+
     def test_corrupt_config_creates_backup_without_traceback(self, tmp_path: Path) -> None:
         corrupt_cfg = tmp_path / "corrupt.yaml"
         corrupt_cfg.write_text(":::\n  [unclosed\n", encoding="utf-8")
