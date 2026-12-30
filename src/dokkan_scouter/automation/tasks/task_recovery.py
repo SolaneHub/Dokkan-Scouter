@@ -130,6 +130,7 @@ def run_stamina_refill_flow(
     last_sta_max: int | None,
     inspect_screen: Callable[..., Any] = inspect_restore_sta_screen,
     stop_event: Event | None = None,
+    stone_guard: bool = True,
 ) -> tuple[bool, int | None, int | None]:
     """Handles Dokkan's multi-screen Restore STA flow using Aged Meat (never Dragon Stones).
 
@@ -139,7 +140,19 @@ def run_stamina_refill_flow(
     cancel_pos = meta.get("cancel_button") or default_cancel
 
     if mode != "meat":
-        log("Stamina depleted! Refill mode is disabled. Stopping bot.")
+        if mode == "stones" and not stone_guard:
+            stone_btn = meta.get("stone_button")
+            if stone_btn:
+                log("Stamina depleted: stone_guard disabled, using configured Dragon Stone branch.")
+                adb.tap(stone_btn[0], stone_btn[1], delay_after=0.6)
+                return True, last_sta_current, last_sta_max
+            log("Stamina depleted: stone_guard disabled, but no Dragon Stone target available.")
+            adb.tap(*cancel_pos, delay_after=0.5)
+            return False, last_sta_current, last_sta_max
+        if mode == "stones" and stone_guard:
+            log("Stamina depleted! Dragon Stone guard active: blocking stone refill. Stopping bot.")
+        else:
+            log("Stamina depleted! Refill mode is disabled. Stopping bot.")
         adb.tap(*cancel_pos, delay_after=0.5)
         return False, last_sta_current, last_sta_max
 

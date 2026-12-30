@@ -249,3 +249,132 @@ class TestPostStageRankUpRecovery:
         runner.run_task_until_complete(task)
         assert task.runs_completed == 1
         assert (540, 1200) in [(t["x"], t["y"]) for t in runner.adb.tap_history]
+
+
+class TestSafetyPoliciesRuntime:
+    """Deterministic tests for watchdog, auto-pause on disconnect, box-full, and stone_guard."""
+
+    def test_watchdog_stops_task_with_error_using_virtual_clock(self) -> None:
+        from tests.harness.fake_clock import VirtualClock
+
+        with VirtualClock() as clock:
+            runner = AutomatedScenarioRunner()
+            logs: list[str] = []
+            task = StageFarmTask(
+                adb=runner.adb,
+                vision=runner.vision,
+                config=runner.create_default_config(),
+                on_status=logs.append,
+            )
+            task.watchdog_timeout_s = 30
+            task.reset_watchdog(GameState.BATTLE_SCREEN)
+
+            assert task.check_watchdog(GameState.BATTLE_SCREEN) is False
+            clock.advance(25.0)
+            assert task.check_watchdog(GameState.BATTLE_SCREEN) is False
+            clock.advance(10.0)
+            assert task.check_watchdog(GameState.BATTLE_SCREEN) is True
+            assert task.is_stopped() is True
+            assert task.last_error is not None
+            assert "Watchdog timeout" in task.last_error
+            assert any("Watchdog timeout" in msg for msg in logs)
+
+    def test_auto_pause_on_disconnect_pauses_instead_of_crashing(self) -> None:
+        runner = AutomatedScenarioRunner()
+        logs: list[str] = []
+        task = StageFarmTask(
+            adb=runner.adb,
+            vision=runner.vision,
+            config=runner.create_default_config(),
+            on_status=logs.append,
+        )
+        task.auto_pause_on_disconnect = True
+
+        def _disconnected_screencap() -> np.ndarray:
+            raise RuntimeError("device offline")
+
+        runner.adb.screencap = _disconnected_screencap
+
+        t = threading.Thread(target=task.run, daemon=True)
+        t.start()
+        deadline = time.perf_counter() + 2.0
+        while not task.is_paused() and time.perf_counter() < deadline:
+            time.sleep(0.01)
+        assert task.is_paused() is True
+        assert any("auto-pausing" in msg for msg in logs)
+        task.stop()
+        t.join(timeout=2.0)
+        assert not t.is_alive()
+
+    def test_stop_on_box_full_stops_task_cleanly(self) -> None:
+        runner = AutomatedScenarioRunner()
+        logs: list[str] = []
+        task = StageFarmTask(
+            adb=runner.adb,
+            vision=runner.vision,
+            config=runner.create_default_config(),
+            on_status=logs.append,
+        )
+        task.stop_on_box_full = True
+        frame = runner.get_frame_for_state(GameState.RESULTS_SCREEN)
+        runner.adb.set_current_frame(frame)
+        orig_find = runner.vision.find_template
+
+        def _find_with_box_full(img: Any, name: str, *args: Any, **kwargs: Any) -> Any:
+            if name == "popup_box_full":
+                return (540, 1200, 0.99)
+            return orig_find(img, name, *args, **kwargs)
+
+        runner.vision.find_template = _find_with_box_full
+        task.run()
+        assert task.is_stopped() is True
+        assert any("Character Box full" in msg for msg in logs)
+
+    def test_stone_guard_blocks_and_allows_configured_branch(self) -> None:
+        from dokkan_scouter.automation.tasks import task_recovery
+
+        runner = AutomatedScenarioRunner()
+        logs: list[str] = []
+        ok_blocked, _, _ = task_recovery.run_stamina_refill_flow(
+            runner.adb,
+            runner.vision,
+            StageFarmTask(
+                adb=runner.adb, vision=runner.vision, config=runner.create_default_config()
+            ).meat_planner,
+            logs.append,
+            lambda _s: None,
+            mode="stones",
+            screen_w=1080,
+            screen_h=2400,
+            meta={"stone_button": (700, 1100), "cancel_button": (300, 1400)},
+            runs_remaining=5,
+            last_sta_required=25,
+            last_sta_current=0,
+            last_sta_max=100,
+            stone_guard=True,
+        )
+        assert ok_blocked is False
+        assert any("Dragon Stone guard active" in m for m in logs)
+        assert (700, 1100) not in [(t["x"], t["y"]) for t in runner.adb.tap_history]
+
+        runner.adb.tap_history.clear()
+        ok_allowed, _, _ = task_recovery.run_stamina_refill_flow(
+            runner.adb,
+            runner.vision,
+            StageFarmTask(
+                adb=runner.adb, vision=runner.vision, config=runner.create_default_config()
+            ).meat_planner,
+            logs.append,
+            lambda _s: None,
+            mode="stones",
+            screen_w=1080,
+            screen_h=2400,
+            meta={"stone_button": (700, 1100), "cancel_button": (300, 1400)},
+            runs_remaining=5,
+            last_sta_required=25,
+            last_sta_current=0,
+            last_sta_max=100,
+            stone_guard=False,
+        )
+        assert ok_allowed is True
+        assert (700, 1100) in [(t["x"], t["y"]) for t in runner.adb.tap_history]

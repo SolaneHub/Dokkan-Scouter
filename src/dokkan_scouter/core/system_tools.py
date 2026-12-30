@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, Self
+from typing import IO, TYPE_CHECKING, Any, Self, cast
 
 import yaml
 
@@ -127,6 +127,11 @@ class AppPaths:
     def get_user_box_path(cls) -> str:
         """Returns the canonical path to user_box.json inside base dir."""
         return os.path.join(cls.get_base_dir(), "user_box.json")
+
+    @classmethod
+    def get_studio_state_path(cls) -> str:
+        """Returns the canonical path to studio_state.json inside base dir."""
+        return os.path.join(cls.get_base_dir(), "studio_state.json")
 
     @classmethod
     def get_box_scan_log_path(cls) -> str:
@@ -542,6 +547,49 @@ class ToolLocator:
             },
         }.get(os_name, {})
 
+        # Runtime ML/Vision dependency diagnostics
+        import importlib
+        import importlib.metadata
+
+        opencv_ok = False
+        opencv_version = ""
+        try:
+            cv2_mod = importlib.import_module("cv2")
+            opencv_version = str(getattr(cv2_mod, "__version__", "") or "")
+            opencv_ok = True
+        except (ImportError, OSError, AttributeError) as exc:
+            logger.debug("OpenCV diagnostics unavailable: %s", exc)
+
+        ocr_ok = False
+        ocr_version = ""
+        try:
+            ocr_mod = importlib.import_module("rapidocr_onnxruntime")
+            try:
+                ocr_version = str(importlib.metadata.version("rapidocr-onnxruntime") or "")
+            except importlib.metadata.PackageNotFoundError:
+                ocr_version = str(getattr(ocr_mod, "__version__", "") or "")
+            ocr_ok = True
+        except (ImportError, OSError, AttributeError) as exc:
+            logger.debug("RapidOCR diagnostics unavailable: %s", exc)
+
+        hw_accel_ok = False
+        hw_accel = "CPU"
+        try:
+            ort_mod = importlib.import_module("onnxruntime")
+            get_providers = getattr(ort_mod, "get_available_providers", None)
+            raw_providers: Any = get_providers() if callable(get_providers) else []
+            providers: list[str] = (
+                [str(p) for p in cast("list[Any]", raw_providers)]
+                if isinstance(raw_providers, (list, tuple))
+                else []
+            )
+            if providers:
+                hw_accel_ok = True
+                preferred = [p for p in providers if p != "CPUExecutionProvider"]
+                hw_accel = preferred[0] if preferred else "CPU"
+        except (ImportError, OSError, AttributeError, RuntimeError) as exc:
+            logger.debug("ONNX Runtime provider diagnostics unavailable: %s", exc)
+
         return {
             "os": os_name,
             "platform": sys.platform,
@@ -557,6 +605,12 @@ class ToolLocator:
                 "path": adb_path,
                 "version": adb_ver,
             },
+            "opencv_ok": opencv_ok,
+            "opencv_version": opencv_version,
+            "ocr_ok": ocr_ok,
+            "ocr_version": ocr_version,
+            "hw_accel_ok": hw_accel_ok,
+            "hw_accel": hw_accel,
             "install_help": install_help,
         }
 

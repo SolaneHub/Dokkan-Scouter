@@ -349,6 +349,7 @@ class BoxScannerTask(BaseTask):
         logger.info("=" * 70)
 
         self.is_running = True
+        self.reset_watchdog()
         try:
             self.log(
                 "🚀 Starting Autonomous Character Box Scanner (Detail Evaluator & Swipe Controller)..."
@@ -359,7 +360,28 @@ class BoxScannerTask(BaseTask):
             w, h = self.adb.get_screen_size()
             self.log(f"Device resolution: {w}x{h}. Initializing detail scanning pipeline...")
 
-            initial_screen = self.adb.screencap()
+            initial_screen: np.ndarray | None = None
+            while initial_screen is None and not self.is_stopped():
+                self._pause_event.wait()
+                if self.is_stopped():
+                    break
+                if not self.adb.is_connected():
+                    if self.handle_disconnect("device disconnected"):
+                        continue
+                    self.wait_check(0.5)
+                    continue
+                if self.check_watchdog(self.current_state):
+                    break
+                try:
+                    initial_screen = self.adb.screencap()
+                except Exception as exc:
+                    if self.handle_disconnect(str(exc)):
+                        continue
+                    self.log(f"⚠️ Screencap error: {exc!s}")
+                    self.wait_check(0.5)
+                    continue
+            if initial_screen is None or self.is_stopped():
+                return
             total_detected = None
             if not self.is_card_details_screen(initial_screen):
                 self.ensure_box_filters()
@@ -406,6 +428,19 @@ class BoxScannerTask(BaseTask):
             consecutive_seen_skips = 0
 
             while not self.is_stopped() and scanned_count < target_limit:
+                self._pause_event.wait()
+                if self.is_stopped():
+                    break
+
+                if not self.adb.is_connected():
+                    if self.handle_disconnect("device disconnected"):
+                        continue
+                    self.wait_check(0.5)
+                    continue
+
+                if self.check_watchdog(self.current_state):
+                    break
+
                 cand, score, is_rainbow, is_eza, pot_pct = scan_detail_screen(self, current_screen)
                 card_id = int(cand.get("id") or cand.get("card_id") or 0) if cand else None
 
@@ -455,9 +490,16 @@ class BoxScannerTask(BaseTask):
                     self.log(f"Reached target scan limit of {target_limit} cards.")
                     break
 
-                current_screen, advanced = advance_to_next_card(
-                    self, current_screen, current_card_id=card_id
-                )
+                try:
+                    current_screen, advanced = advance_to_next_card(
+                        self, current_screen, current_card_id=card_id
+                    )
+                except Exception as exc:
+                    if self.handle_disconnect(str(exc)):
+                        continue
+                    self.log(f"⚠️ Screencap error: {exc!s}")
+                    self.wait_check(0.5)
+                    continue
                 if not advanced:
                     self.log("No further card advancement detected. End of character box reached.")
                     break
@@ -465,12 +507,17 @@ class BoxScannerTask(BaseTask):
                 if scanned_count % 5 == 0:
                     self._save_box(enrich=False)
 
-            self.log("Enriching owned cards with DokkanDB links and optimal linking partners...")
-            self._save_box(enrich=True)
-            total_instances = sum(int(c.get("copies", 1)) for c in self.scanned_cards.values())
-            self.log(
-                f"✅ Box Scan Completed! Stored {total_instances} total cards ({len(self.scanned_cards)} unique) in '{self.output_file}'."
-            )
+            if self.last_error:
+                self.log(f"❌ Box scan stopped with error: {self.last_error}")
+            else:
+                self.log(
+                    "Enriching owned cards with DokkanDB links and optimal linking partners..."
+                )
+                self._save_box(enrich=True)
+                total_instances = sum(int(c.get("copies", 1)) for c in self.scanned_cards.values())
+                self.log(
+                    f"✅ Box Scan Completed! Stored {total_instances} total cards ({len(self.scanned_cards)} unique) in '{self.output_file}'."
+                )
         except Exception as exc:
             logger.exception("Unhandled exception during box scanning")
             self.log(f"❌ Box scan interrupted by error: {exc}")

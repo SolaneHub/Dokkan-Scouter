@@ -35,6 +35,13 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+_SCRCPY_VIDEO_PROFILES: dict[str, list[str]] = {
+    "60fps_8m": ["--max-fps=60", "--video-bit-rate=8M"],
+    "60fps_16m": ["--max-fps=60", "--video-bit-rate=16M"],
+    "30fps_4m": ["--max-fps=30", "--video-bit-rate=4M"],
+}
+
+
 def _deep_merge_dicts(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     """Recursively merges ``override`` onto a copy of ``base``."""
     merged: dict[str, Any] = copy.deepcopy(base)
@@ -70,7 +77,7 @@ class BotEngineProtocol(Protocol):
 
     def diagnose_environment(self) -> dict[str, Any]: ...
 
-    def start_scrcpy(self) -> bool: ...
+    def start_scrcpy(self, video_profile: str = "60fps_8m") -> bool: ...
 
     def stop_scrcpy(self) -> None: ...
 
@@ -90,6 +97,10 @@ class BotEngineProtocol(Protocol):
         *,
         auto_recover: bool = True,
         friend_fallback: bool = False,
+        stone_guard: bool = True,
+        watchdog_timeout_s: int = 180,
+        stop_on_box_full: bool = True,
+        auto_pause_on_disconnect: bool = True,
     ) -> bool: ...
 
     def start_stage_farm(
@@ -101,6 +112,11 @@ class BotEngineProtocol(Protocol):
         auto_swap_links: bool = False,
         filter_ur: bool = False,
         filter_lr: bool = False,
+        *,
+        stone_guard: bool = True,
+        watchdog_timeout_s: int = 180,
+        stop_on_box_full: bool = True,
+        auto_pause_on_disconnect: bool = True,
     ) -> bool: ...
 
     def start_box_scanner(
@@ -109,6 +125,11 @@ class BotEngineProtocol(Protocol):
         max_cards_to_scan: int | None = None,
         log_file: str | None = None,
         fresh_scan: bool = False,
+        *,
+        stone_guard: bool = True,
+        watchdog_timeout_s: int = 180,
+        stop_on_box_full: bool = True,
+        auto_pause_on_disconnect: bool = True,
     ) -> bool: ...
 
     def load_user_box(self, box_path: str | None = None) -> list[Any]: ...
@@ -254,10 +275,13 @@ class BotEngine:
             report["device_error"] = str(e)
         return report
 
-    def start_scrcpy(self) -> bool:
-        """Launches scrcpy mirror window."""
+    def start_scrcpy(self, video_profile: str = "60fps_8m") -> bool:
+        """Launches scrcpy mirror window with the requested video profile."""
         scrcpy_path = self.config.get("device", {}).get("scrcpy_path", "scrcpy")
-        ok = self.adb.start_scrcpy(scrcpy_path=scrcpy_path)
+        extra_args = list(
+            _SCRCPY_VIDEO_PROFILES.get(video_profile, _SCRCPY_VIDEO_PROFILES["60fps_8m"])
+        )
+        ok = self.adb.start_scrcpy(scrcpy_path=scrcpy_path, extra_args=extra_args)
         if ok:
             self.emit_log("scrcpy screen mirror started successfully.")
         else:
@@ -284,12 +308,30 @@ class BotEngine:
         state, _ = self.detector.detect(screen)
         return state
 
+    @staticmethod
+    def _apply_safety_policies(
+        task: BaseTask,
+        *,
+        stone_guard: bool,
+        watchdog_timeout_s: int,
+        stop_on_box_full: bool,
+        auto_pause_on_disconnect: bool,
+    ) -> None:
+        task.stone_guard = bool(stone_guard)
+        task.watchdog_timeout_s = max(0, int(watchdog_timeout_s))
+        task.stop_on_box_full = bool(stop_on_box_full)
+        task.auto_pause_on_disconnect = bool(auto_pause_on_disconnect)
+
     def start_eza_farm(
         self,
         target_level: int | None = None,
         *,
         auto_recover: bool = True,
         friend_fallback: bool = False,
+        stone_guard: bool = True,
+        watchdog_timeout_s: int = 180,
+        stop_on_box_full: bool = True,
+        auto_pause_on_disconnect: bool = True,
     ) -> bool:
         """Starts EZA repeated clearing task on the currently open EZA."""
         if self.is_task_running():
@@ -306,6 +348,13 @@ class BotEngine:
         )
         task.auto_recover = bool(auto_recover)
         task.friend_fallback = bool(friend_fallback)
+        self._apply_safety_policies(
+            task,
+            stone_guard=stone_guard,
+            watchdog_timeout_s=watchdog_timeout_s,
+            stop_on_box_full=stop_on_box_full,
+            auto_pause_on_disconnect=auto_pause_on_disconnect,
+        )
         self.current_task = task
         self._start_task_thread()
         return True
@@ -319,13 +368,18 @@ class BotEngine:
         auto_swap_links: bool = False,
         filter_ur: bool = False,
         filter_lr: bool = False,
+        *,
+        stone_guard: bool = True,
+        watchdog_timeout_s: int = 180,
+        stop_on_box_full: bool = True,
+        auto_pause_on_disconnect: bool = True,
     ) -> bool:
         """Starts repeated clearing of currently selected stage until stamina runs out."""
         if self.is_task_running():
             self.emit_log("A task is already running! Stop the current task first.")
             return False
 
-        self.current_task = StageFarmTask(
+        task = StageFarmTask(
             self.adb,
             self.vision,
             self.config,
@@ -339,6 +393,14 @@ class BotEngine:
             on_status=self.emit_log,
             on_run_complete=self.emit_run,
         )
+        self._apply_safety_policies(
+            task,
+            stone_guard=stone_guard,
+            watchdog_timeout_s=watchdog_timeout_s,
+            stop_on_box_full=stop_on_box_full,
+            auto_pause_on_disconnect=auto_pause_on_disconnect,
+        )
+        self.current_task = task
         self._start_task_thread()
         return True
 
@@ -348,6 +410,11 @@ class BotEngine:
         max_cards_to_scan: int | None = None,
         log_file: str | None = None,
         fresh_scan: bool = False,
+        *,
+        stone_guard: bool = True,
+        watchdog_timeout_s: int = 180,
+        stop_on_box_full: bool = True,
+        auto_pause_on_disconnect: bool = True,
     ) -> bool:
         """Starts autonomous Character Box scanner with DokkanDB enrichment and debug logging."""
         if self.is_task_running():
@@ -362,7 +429,7 @@ class BotEngine:
         target_log = log_file if log_file is not None else AppPaths.get_box_scan_log_path()
         db_cache = getattr(self.dokkandb, "cache_dir", None)
         syncer_cache = db_cache if isinstance(db_cache, str) else None
-        self.current_task = BoxScannerTask(
+        task = BoxScannerTask(
             self.adb,
             self.vision,
             self.config,
@@ -378,6 +445,14 @@ class BotEngine:
             on_status=self.emit_log,
             on_run_complete=self.emit_run,
         )
+        self._apply_safety_policies(
+            task,
+            stone_guard=stone_guard,
+            watchdog_timeout_s=watchdog_timeout_s,
+            stop_on_box_full=stop_on_box_full,
+            auto_pause_on_disconnect=auto_pause_on_disconnect,
+        )
+        self.current_task = task
         self._start_task_thread()
         return True
 
@@ -445,7 +520,7 @@ class BotEngine:
         return bool(self.current_task is not None and self.current_task.is_running)
 
     def get_status_summary(self) -> dict[str, Any]:
-        """Provides status dictionary for UI and Discord reporting."""
+        """Provides status dictionary for UI and telemetry reporting."""
         import time
 
         running = self.is_task_running()
@@ -456,22 +531,58 @@ class BotEngine:
         elapsed = max(0.0, time.monotonic() - started) if isinstance(started, (int, float)) else 0.0
         statues = int(getattr(task, "platinum_statues_earned", 0) or 0) if task else 0
         total_attempts = runs + failed
+        runs_target = getattr(task, "runs_target", None) if task else 0
+        target_level = getattr(task, "target_level", None) if task else None
+        avg_run = round(elapsed / runs, 1) if runs > 0 and elapsed > 0 else None
+        effective_target = (
+            runs_target
+            if isinstance(runs_target, int) and runs_target > 0
+            else target_level
+            if isinstance(target_level, int) and target_level > 0
+            else None
+        )
+        eta_seconds: float | None = (
+            round(avg_run * (effective_target - runs), 1)
+            if avg_run is not None and effective_target is not None and effective_target > runs
+            else None
+        )
+        is_paused_fn = getattr(task, "is_paused", None) if task else None
+        paused = bool(is_paused_fn()) if callable(is_paused_fn) else False
+        win_streak = int(getattr(task, "win_streak", 0) or 0) if task else 0
+        stamina_spent = int(getattr(task, "stamina_spent", 0) or 0) if task else 0
+        raw_latency = getattr(
+            self.adb, "last_latency_ms", getattr(self.adb, "_last_latency_ms", None)
+        )
+        latency_ms = float(raw_latency) if isinstance(raw_latency, (int, float)) else None
+        raw_last_error = getattr(task, "last_error", None) if task else None
+        last_error: str | None = str(raw_last_error) if raw_last_error else None
+        current_state = (
+            "ERROR"
+            if not running and last_error
+            else (task.current_state.value if task else "IDLE")
+        )
         return {
             "device_serial": self.adb.serial,
             "task_running": running,
+            "paused": paused,
             "task_type": type(task).__name__ if running and task else "None",
             "runs_completed": runs,
             "runs_failed": failed,
-            "runs_target": getattr(task, "runs_target", None) if task else 0,
-            "target_level": getattr(task, "target_level", None) if task else None,
-            "current_state": task.current_state.value if task else "IDLE",
+            "runs_target": runs_target,
+            "target_level": target_level,
+            "current_state": current_state,
+            "last_error": last_error,
             "elapsed_seconds": round(elapsed, 1),
-            "avg_run_seconds": round(elapsed / runs, 1) if runs > 0 and elapsed > 0 else None,
+            "avg_run_seconds": avg_run,
+            "eta_seconds": eta_seconds,
             "platinum_statues": statues,
             "zeni_per_hour_m": round((statues * 1.5) / (elapsed / 3600.0), 1)
             if statues > 0 and elapsed >= 1.0
             else 0.0,
             "win_rate_pct": round(100.0 * runs / total_attempts, 1) if total_attempts > 0 else None,
+            "win_streak": win_streak,
+            "stamina_spent": stamina_spent,
+            "latency_ms": latency_ms,
             "auto_recover": bool(getattr(task, "auto_recover", True)) if task else True,
             "friend_fallback": bool(getattr(task, "friend_fallback", False)) if task else False,
         }

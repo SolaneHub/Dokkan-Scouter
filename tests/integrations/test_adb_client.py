@@ -319,3 +319,26 @@ class TestADBPerformance:
         assert len(fake.tap_history) == 3
         assert fake.tap_history[1]["x"] == 10
         assert fake.tap_history[2]["x"] == 30
+
+    def test_measure_shell_latency_updates_last_latency_ms(
+        self, runner: _FakeSubprocessRunner
+    ) -> None:
+        client = runner.make_client()
+        assert client.last_latency_ms is None
+
+        measured = client.measure_shell_latency_ms()
+        assert isinstance(measured, int)
+        assert measured >= 1
+        assert client.last_latency_ms == float(measured)
+
+        def _fail(cmd: list[str]) -> subprocess.CompletedProcess[Any]:
+            raise subprocess.CalledProcessError(1, cmd, stderr="device offline")
+
+        runner.run_handler = _fail
+        assert client.measure_shell_latency_ms() is None
+        assert client.last_latency_ms is None
+
+        client.serial = None
+        client.last_latency_ms = 12.0
+        assert client.measure_shell_latency_ms() is None
+        assert client.last_latency_ms is None

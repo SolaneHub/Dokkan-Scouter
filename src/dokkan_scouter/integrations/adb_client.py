@@ -122,6 +122,7 @@ class ADBClient:
         self.adb_path = self._resolve_executable(adb_path)
         self.serial = serial
         self.device_id: str | None = None
+        self.last_latency_ms: float | None = None
         self._screen_size: tuple[int, int] | None = None
         self._scrcpy_proc: subprocess.Popen[Any] | None = None
         self._frame_buffer: np.ndarray | None = None
@@ -691,13 +692,17 @@ class ADBClient:
     def measure_shell_latency_ms(self) -> int | None:
         """Measures a lightweight ADB shell round-trip latency in milliseconds."""
         if not self.serial:
+            self.last_latency_ms = None
             return None
         t0 = time.perf_counter()
         try:
             self.run_cmd(["shell", "echo", "ok"], timeout=4)
         except _ADB_CMD_ERRORS:
+            self.last_latency_ms = None
             return None
-        return max(1, round((time.perf_counter() - t0) * 1000.0))
+        ms = max(1, round((time.perf_counter() - t0) * 1000.0))
+        self.last_latency_ms = float(ms)
+        return ms
 
     def get_device_telemetry(self) -> dict[str, Any]:
         """Queries live resolution, Android OS version, latency, and connection mode."""

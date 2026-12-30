@@ -55,10 +55,19 @@ class BaseTask:
         self.runs_completed = 0
         self.runs_failed = 0
         self.runs_target = 0
+        self.win_streak = 0
+        self.stamina_spent = 0
         self.started_at: float | None = None
         self.auto_recover = True
         self.friend_fallback = False
+        self.stone_guard = True
+        self.watchdog_timeout_s = 180
+        self.stop_on_box_full = True
+        self.auto_pause_on_disconnect = True
+        self.last_error: str | None = None
         self.current_state = GameState.UNKNOWN
+        self._watchdog_state = GameState.UNKNOWN
+        self._state_entered_at = time.monotonic()
         self.is_running = False
         self._last_auto_map_tap_ts = 0.0
         self._last_auto_battle_tap_ts = 0.0
@@ -152,8 +161,44 @@ class BaseTask:
 
     def resume(self) -> None:
         """Resumes the task loop."""
+        self._state_entered_at = time.monotonic()
         self._pause_event.set()
         self.log("Task resumed.")
+
+    def is_paused(self) -> bool:
+        """Returns True if the task is currently paused."""
+        return not self._pause_event.is_set()
+
+    def reset_watchdog(self, state: GameState = GameState.UNKNOWN) -> None:
+        """Resets the watchdog timer for a fresh run or state."""
+        self._watchdog_state = state
+        self._state_entered_at = time.monotonic()
+
+    def check_watchdog(self, state: GameState) -> bool:
+        """Stops the task with an error if ``state`` stays unchanged beyond ``watchdog_timeout_s``."""
+        now = time.monotonic()
+        if state != self._watchdog_state:
+            self._watchdog_state = state
+            self._state_entered_at = now
+            return False
+        if self.watchdog_timeout_s > 0 and (now - self._state_entered_at) > self.watchdog_timeout_s:
+            msg = (
+                f"Watchdog timeout: stuck in state {state.value} for "
+                f">{self.watchdog_timeout_s}s. Stopping task with error."
+            )
+            self.last_error = msg
+            self.log(f"⚠️ {msg}")
+            self.stop()
+            return True
+        return False
+
+    def handle_disconnect(self, reason: str) -> bool:
+        """Pauses the task on ADB disconnect when ``auto_pause_on_disconnect`` is enabled."""
+        if not self.auto_pause_on_disconnect:
+            return False
+        self.log(f"⚠️ ADB connection lost ({reason}): auto-pausing task.")
+        self.pause()
+        return True
 
     def is_stopped(self) -> bool:
         """Returns True if the task has been asked to stop."""
@@ -510,6 +555,7 @@ class BaseTask:
             last_sta_max=self._last_sta_max,
             inspect_screen=inspect_restore_sta_screen,
             stop_event=self._stop_event,
+            stone_guard=self.stone_guard,
         )
         self._last_sta_current = sta_current
         self._last_sta_max = sta_max

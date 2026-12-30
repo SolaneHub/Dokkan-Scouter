@@ -116,6 +116,9 @@ class StageFarmTask(BaseTask):
     def _record_run_completed(self) -> None:
         """Records a completed run and schedules link check for next run if auto_swap is active."""
         self.runs_completed += 1
+        self.win_streak += 1
+        if self._last_sta_required is not None:
+            self.stamina_spent += self._last_sta_required
         if self.auto_swap:
             self._needs_team_link_check = True
         self._team_prepared_for_run = False
@@ -215,7 +218,10 @@ class StageFarmTask(BaseTask):
         """Main Stage Auto-Clear loop."""
         self.is_running = True
         self.runs_completed = 0
+        self.win_streak = 0
+        self.stamina_spent = 0
         self.stamina_depleted = False
+        self.reset_watchdog()
 
         runs_display = (
             str(self.runs_target) if self.runs_target is not None else "until stamina is depleted"
@@ -243,6 +249,14 @@ class StageFarmTask(BaseTask):
             self.runs_target is None or self.runs_completed < self.runs_target
         ):
             self._pause_event.wait()
+            if self._stop_event.is_set():
+                break
+
+            if not self.adb.is_connected():
+                if self.handle_disconnect("device disconnected"):
+                    continue
+                self.wait_check(0.5)
+                continue
 
             try:
                 screen: Any = self.adb.screencap()
@@ -252,6 +266,8 @@ class StageFarmTask(BaseTask):
                     self.wait_check(backoff)
                     continue
             except Exception as e:
+                if self.handle_disconnect(str(e)):
+                    continue
                 screencap_error_streak += 1
                 backoff = min(4.0, 0.5 * (2 ** min(screencap_error_streak - 1, 3)))
                 self.log(f"⚠️ Screencap error (retry in {backoff:.1f}s): {e!s}")
@@ -283,6 +299,8 @@ class StageFarmTask(BaseTask):
                 if self._stop_event.is_set():
                     break
                 self.current_state = state
+                if self.check_watchdog(state):
+                    break
                 if state not in (GameState.STAGE_SELECT, GameState.UNKNOWN):
                     self._last_selected_difficulty = None
                 if state not in (
@@ -299,9 +317,13 @@ class StageFarmTask(BaseTask):
                     GameState.UNKNOWN,
                     GameState.RESULTS_SCREEN,
                 ) and self.vision.find_template(screen, "popup_box_full"):
-                    self.log("📦 Character Box full! Sell or train Hercule statues and restart.")
-                    self.stop()
-                    break
+                    if self.stop_on_box_full:
+                        self.log(
+                            "📦 Character Box full! Sell or train Hercule statues and restart."
+                        )
+                        self.stop()
+                        break
+                    self.log("📦 Character Box full detected (stop_on_box_full=False): continuing.")
 
                 # 1. Stamina Empty (Refill with Aged Meat if meat mode enabled, otherwise stop cleanly)
                 if state == GameState.STAMINA_EMPTY:
@@ -472,6 +494,8 @@ class StageFarmTask(BaseTask):
 
                 # 10. Game Over Screen
                 if state == GameState.GAME_OVER:
+                    self.runs_failed += 1
+                    self.win_streak = 0
                     self.log("Defeat detected (Game Over)! Cancelling revival and stopping task.")
                     if "cancel_button" in meta:
                         self.adb.tap(*meta["cancel_button"], delay_after=0.6)

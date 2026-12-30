@@ -649,3 +649,124 @@ class TestDynamicResolutionScaling:
         assert ry_20_9 == 2080
         assert lx_20_9 == 364
         assert ly_20_9 == 2080
+
+
+class TestBoxScannerSafetyPolicies:
+    """Validates disconnect auto-pause and watchdog timeout inside BoxScannerTask.run()."""
+
+    def test_auto_pause_on_disconnect(self, tmp_path: Path) -> None:
+        adb = FakeADBClient(screen_size=(1080, 2400))
+
+        def _disconnected() -> bool:
+            return False
+
+        adb.is_connected = _disconnected
+
+        class _InMemorySyncer:
+            def sync_catalog(self, include_ssr: bool = False) -> list[dict[str, Any]]:
+                _ = include_ssr
+                return []
+
+        dokkandb = FakeDokkanDBClient(cache_dir=str(tmp_path))
+        dokkandb.catalog = []
+        scanner = BoxScannerTask(
+            adb=adb,
+            vision=FakeVision(),
+            config={},
+            dokkandb=dokkandb,
+            syncer=cast("Any", _InMemorySyncer()),
+            output_file=str(tmp_path / "user_box.json"),
+            log_file=str(tmp_path / "box_scan.log"),
+            fresh_scan=True,
+            ocr_engine=_empty_ocr,
+        )
+        scanner.auto_pause_on_disconnect = True
+
+        paused_events: list[bool] = []
+        orig_pause = scanner.pause
+
+        def _pause_then_stop() -> None:
+            orig_pause()
+            paused_events.append(scanner.is_paused())
+            scanner.stop()
+
+        scanner.pause = _pause_then_stop
+
+        with VirtualClock():
+            scanner.run()
+
+        assert paused_events == [True]
+        assert scanner.is_running is False
+        assert scanner.is_stopped() is True
+
+    def test_watchdog_timeout_stops_with_last_error(self, tmp_path: Path) -> None:
+        clock = VirtualClock()
+        adb = FakeADBClient(screen_size=(1080, 2400))
+        frame = create_synthetic_card_detail_frame(
+            subname="Subname 0",
+            name="Card 0",
+            card_class="SUPER",
+            card_element="AGL",
+            is_rainbow=False,
+            curr_level=120,
+            max_level=120,
+            curr_sa=10,
+            max_sa=10,
+            has_right_arrow=True,
+            has_back_button=True,
+            detail_page=3,
+            art_seed=1,
+        )
+        adb.set_current_frame(frame)
+
+        class _InMemorySyncer:
+            def sync_catalog(self, include_ssr: bool = False) -> list[dict[str, Any]]:
+                _ = include_ssr
+                return [{"id": 1000, "name": "Card 0", "subname": "Subname 0", "rarity": 4}]
+
+        dokkandb = FakeDokkanDBClient(cache_dir=str(tmp_path))
+        dokkandb.catalog = [{"id": 1000, "name": "Card 0", "subname": "Subname 0", "rarity": 4}]
+
+        def _details_ocr(crop: np.ndarray) -> tuple[list[Any], float]:
+            h_c, w_c = crop.shape[:2]
+            if h_c == 480 and w_c == 1080:
+                return [([[10, 10], [100, 10], [100, 40], [10, 40]], "GROWTH", 0.99)], 0.99
+            return [], 0.0
+
+        scanner = BoxScannerTask(
+            adb=adb,
+            vision=FakeVision(),
+            config={},
+            dokkandb=dokkandb,
+            syncer=cast("Any", _InMemorySyncer()),
+            save_box_fn=save_box,
+            output_file=str(tmp_path / "user_box.json"),
+            log_file=str(tmp_path / "box_scan.log"),
+            fresh_scan=True,
+            ocr_engine=_details_ocr,
+        )
+        scanner.watchdog_timeout_s = 10
+
+        def _slow_scan(*_args: Any, **_kwargs: Any) -> tuple[None, float, bool, bool, int]:
+            clock.advance(25.0)
+            return None, 0.0, False, False, 0
+
+        def _stay_on_screen(_task: Any, scr: np.ndarray, **_kwargs: Any) -> tuple[np.ndarray, bool]:
+            return scr, True
+
+        with (
+            clock,
+            patch(
+                "dokkan_scouter.automation.tasks.box_scanner.scan_detail_screen",
+                side_effect=_slow_scan,
+            ),
+            patch(
+                "dokkan_scouter.automation.tasks.box_scanner.advance_to_next_card",
+                side_effect=_stay_on_screen,
+            ),
+        ):
+            scanner.run()
+
+        assert scanner.is_running is False
+        assert scanner.last_error is not None
+        assert "Watchdog timeout" in scanner.last_error

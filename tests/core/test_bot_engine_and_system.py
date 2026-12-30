@@ -96,6 +96,112 @@ class TestSystemTools:
         assert "found" in diag["adb"]
         assert "found" in diag["scrcpy"]
         assert "install_help" in diag
+        assert isinstance(diag["opencv_ok"], bool)
+        assert isinstance(diag["opencv_version"], str)
+        assert isinstance(diag["ocr_ok"], bool)
+        assert isinstance(diag["ocr_version"], str)
+        assert isinstance(diag["hw_accel_ok"], bool)
+        assert isinstance(diag["hw_accel"], str)
+        assert diag["opencv_ok"] is True
+        assert diag["opencv_version"] != ""
+
+    @pytest.mark.parametrize(
+        ("profile", "expected_args"),
+        [
+            ("60fps_8m", ["--max-fps=60", "--video-bit-rate=8M"]),
+            ("60fps_16m", ["--max-fps=60", "--video-bit-rate=16M"]),
+            ("30fps_4m", ["--max-fps=30", "--video-bit-rate=4M"]),
+        ],
+    )
+    def test_bot_engine_start_scrcpy_video_profiles(
+        self,
+        make_bot_engine: Callable[..., BotEngine],
+        profile: str,
+        expected_args: list[str],
+    ) -> None:
+        engine = make_bot_engine(with_fakes=True)
+        captured: dict[str, Any] = {}
+
+        def _fake_start_scrcpy(
+            scrcpy_path: str = "scrcpy", extra_args: list[str] | None = None
+        ) -> bool:
+            captured["scrcpy_path"] = scrcpy_path
+            captured["extra_args"] = extra_args
+            return True
+
+        engine.adb.start_scrcpy = _fake_start_scrcpy
+        assert engine.start_scrcpy(video_profile=profile) is True
+        assert captured["extra_args"] == expected_args
+
+    def test_bot_engine_safety_kwargs_and_status_summary_telemetry(
+        self, make_bot_engine: Callable[..., BotEngine]
+    ) -> None:
+        import time
+
+        engine = make_bot_engine(with_fakes=True)
+        setattr(engine.adb, "last_latency_ms", 24.5)  # noqa: B010
+
+        ok = engine.start_stage_farm(
+            runs=10,
+            stone_guard=False,
+            watchdog_timeout_s=45,
+            stop_on_box_full=False,
+            auto_pause_on_disconnect=False,
+        )
+        assert ok is True
+        task = engine.current_task
+        assert task is not None
+        assert task.stone_guard is False
+        assert task.watchdog_timeout_s == 45
+        assert task.stop_on_box_full is False
+        assert task.auto_pause_on_disconnect is False
+
+        # Populate telemetry fields deterministically
+        task.runs_completed = 4
+        task.win_streak = 4
+        task.stamina_spent = 100
+        task.started_at = time.monotonic() - 40.0
+        engine.pause_task()
+
+        summary = engine.get_status_summary()
+        assert summary["paused"] is True
+        assert summary["win_streak"] == 4
+        assert summary["stamina_spent"] == 100
+        assert summary["latency_ms"] == 24.5
+        assert summary["avg_run_seconds"] is not None
+        assert summary["eta_seconds"] is not None
+        assert summary["eta_seconds"] > 0
+
+        engine.stop_task()
+        assert engine.wait_for_task(timeout=5.0) is True
+
+    def test_bot_engine_status_summary_propagates_last_error(
+        self, make_bot_engine: Callable[..., BotEngine]
+    ) -> None:
+        def _empty_ocr(_img: Any) -> tuple[list[Any], float]:
+            return [], 0.0
+
+        engine = make_bot_engine(with_fakes=True)
+        task = BoxScannerTask(
+            engine.adb,
+            engine.vision,
+            engine.config,
+            ocr_engine=_empty_ocr,
+        )
+        engine.current_task = task
+
+        # Healthy idle task reports last_error=None and non-ERROR state
+        healthy = engine.get_status_summary()
+        assert healthy["last_error"] is None
+        assert healthy["current_state"] != "ERROR"
+
+        # Stopped task with last_error forces current_state == "ERROR"
+        task.is_running = False
+        task.last_error = "Watchdog timeout: stuck in state UNKNOWN for >10s."
+        errored = engine.get_status_summary()
+        assert errored["task_running"] is False
+        assert errored["current_state"] == "ERROR"
+        assert errored["last_error"] == task.last_error
 
 
 class TestAppPaths:

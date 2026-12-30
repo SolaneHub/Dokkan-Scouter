@@ -42,6 +42,7 @@ class EZAFarmTask(BaseTask):
     def _record_victory(self) -> None:
         """Records cleared stage and calculates estimated Zeni earnings."""
         self.runs_completed += 1
+        self.win_streak += 1
         self.platinum_statues_earned += 1
         est_zeni = self.platinum_statues_earned * 1.5
         target_display = str(self.target_level) if self.target_level is not None else "∞"
@@ -54,7 +55,9 @@ class EZAFarmTask(BaseTask):
         """Main EZA repeat-clear loop."""
         self.is_running = True
         self.runs_completed = 0
+        self.win_streak = 0
         self.platinum_statues_earned = 0
+        self.reset_watchdog()
         target_display = (
             f"up to {self.target_level} clears" if self.target_level is not None else "infinite (∞)"
         )
@@ -68,6 +71,14 @@ class EZAFarmTask(BaseTask):
 
         while not self._stop_event.is_set():
             self._pause_event.wait()
+            if self._stop_event.is_set():
+                break
+
+            if not self.adb.is_connected():
+                if self.handle_disconnect("device disconnected"):
+                    continue
+                self.wait_check(0.5)
+                continue
 
             try:
                 screen: Any = self.adb.screencap()
@@ -75,6 +86,8 @@ class EZAFarmTask(BaseTask):
                     self.wait_check(0.5)
                     continue
             except Exception as e:
+                if self.handle_disconnect(str(e)):
+                    continue
                 self.log(f"⚠️ Screencap error: {e!s}")
                 self.wait_check(0.5)
                 continue
@@ -101,6 +114,8 @@ class EZAFarmTask(BaseTask):
                 if self._stop_event.is_set():
                     break
                 self.current_state = state
+                if self.check_watchdog(state):
+                    break
                 if state not in (
                     GameState.UNKNOWN,
                     GameState.RESULTS_SCREEN,
@@ -115,9 +130,13 @@ class EZAFarmTask(BaseTask):
                     GameState.UNKNOWN,
                     GameState.RESULTS_SCREEN,
                 ) and self.vision.find_template(screen, "popup_box_full"):
-                    self.log("📦 Character Box full! Sell or train Hercule statues and restart.")
-                    self.stop()
-                    break
+                    if self.stop_on_box_full:
+                        self.log(
+                            "📦 Character Box full! Sell or train Hercule statues and restart."
+                        )
+                        self.stop()
+                        break
+                    self.log("📦 Character Box full detected (stop_on_box_full=False): continuing.")
 
                 # 1. EZA Level Select Screen (Challenge / Next Level)
                 if state == GameState.EZA_SELECT:
@@ -221,6 +240,8 @@ class EZAFarmTask(BaseTask):
 
                 # 8. Game Over Safety Check
                 if state == GameState.GAME_OVER:
+                    self.runs_failed += 1
+                    self.win_streak = 0
                     self.log("⚠️ EZA defeat! Boss is too strong for current team.")
                     self.log(
                         "Battle defeated. Cancelling continuation (no Dragon Stones used). Stopping bot."
