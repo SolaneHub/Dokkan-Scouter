@@ -5,6 +5,14 @@ All notable changes to **Dokkan-Scouter Web (Event Clearing)** will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the web app follows independent Semantic Versioning (`web-vX.Y.Z`, tracked in `src/dokkan_scouter/_version.py` as `__web_version__`).
 
+## [web-v1.5.3] - 2026-12-30
+
+### Web App & UI
+- **Missions Modal (`web/js/modals.js`, `web/styles/modals.css`)**: added inline `role="alert"` error banner and Retry button when live `/api/missions` loading fails.
+
+### Tests
+- **JS Harness (`tests/js_harness/test_web_flows.mjs`)**: added flow coverage for `/api/missions` failure, error alert rendering, and retry recovery.
+
 ## [web-v1.5.2] - 2026-12-30
 
 ### Web App & UI

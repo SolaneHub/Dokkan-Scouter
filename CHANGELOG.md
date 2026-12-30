@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.7.0] - 2026-12-30
+
+### Automation, Core & ADB
+- **Safety Policies (`automation/tasks/`, `core/bot_engine.py`)**: enforced `stone_guard`, `watchdog_timeout_s`, and `auto_pause_on_disconnect` across farming and box-scanning flows, with Dragon Stone branch handling in `task_recovery.py`.
+- **ADB & Studio State (`integrations/adb_client.py`, `core/system_tools.py`)**: tracked `last_latency_ms`, added studio state path resolution, and extended `ToolLocator` helpers and `start_scrcpy` video profile support.
+
+### Desktop UI & Queue
+- **Queue Persistence & API (`ui/desktop_queue.py`, `ui/desktop_api.py`)**: persisted studio queue/safety state, added `start_queue_job`, `pair_wireless`, and `toggle_scrcpy` video profile controls.
+- **Studio Views (`assets/ui/`)**: wired safety toggles (`stone_guard`, `auto_pause_on_disconnect`, `stop_on_box_full`), scrcpy profile badges, and wireless pairing modal flows.
+
+### Web App & UI
+- **Missions Modal (`web/js/modals.js`, `web/styles/modals.css`)**: added inline `role="alert"` error banner and Retry button when `/api/missions` fails (paired with `web-v1.5.3`).
+
+### Tests
+- Added unit, harness, and JS flow coverage across `tests/integrations/`, `tests/core/`, `tests/automation/`, `tests/ui/`, `tests/harness/`, and `tests/js_harness/`.
+
 ## [v5.6.2] - 2026-12-30
 
 ### Web App & UI
