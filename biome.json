@@ -1,0 +1,132 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+  "files": {
+    "includes": [
+      "web/index.html",
+      "web/js/**/*.js",
+      "web/styles/**/*.css",
+      "src/dokkan_scouter/assets/ui/partials/**/*.html",
+      "src/dokkan_scouter/assets/ui/js/**/*.js",
+      "src/dokkan_scouter/assets/ui/styles/**/*.css",
+      "tests/js_harness/**/*.mjs"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineEnding": "lf",
+    "lineWidth": 100
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single",
+      "semicolons": "always",
+      "trailingCommas": "es5"
+    }
+  },
+  "css": {
+    "formatter": {
+      "quoteStyle": "double"
+    }
+  },
+  "html": {
+    "formatter": {
+      "enabled": true,
+      "indentScriptAndStyle": true
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "domains": {
+      "project": "all",
+      "types": "all"
+    },
+    "rules": {
+      "preset": "all",
+      "complexity": {
+        "noExcessiveCognitiveComplexity": "off",
+        "noExcessiveLinesPerFunction": "off",
+        "noImportantStyles": "off",
+        "useMaxParams": "off"
+      },
+      "correctness": {
+        "useQwikValidLexicalScope": "off"
+      },
+      "performance": {
+        "noAwaitInLoops": "off"
+      },
+      "security": {
+        "noSecrets": "off"
+      },
+      "style": {
+        "noContinue": "off",
+        "noDescendingSpecificity": "off",
+        "noExcessiveLinesPerFile": "off",
+        "noHexColors": "off",
+        "noMagicNumbers": "off",
+        "noNegationElse": "off",
+        "noNestedTernary": "off",
+        "noTernary": "off",
+        "useBlockStatements": "off",
+        "useDomQuerySelector": "off",
+        "useExplicitLengthCheck": "off",
+        "useExportsLast": "off",
+        "useGlobalThis": "off",
+        "useNamedCaptureGroup": "off",
+        "useNamingConvention": "off",
+        "useNumericSeparators": "off",
+        "useThisInClassMethods": "off",
+        "useUnicodeRegex": "off"
+      },
+      "suspicious": {
+        "noLoopFunc": "off",
+        "noUnnecessaryConditions": "off",
+        "useBaseline": "off"
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["src/dokkan_scouter/assets/ui/js/**/*.js"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noUndeclaredVariables": "off",
+            "noUnusedVariables": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["tests/js_harness/fake_dom.mjs"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noExcessiveClassesPerFile": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["tests/js_harness/**/*.mjs"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noNodejsModules": "off",
+            "noProcessGlobal": "off"
+          },
+          "style": {
+            "noProcessEnv": "off"
+          },
+          "suspicious": {
+            "noConditionalExpect": "off",
+            "noMisplacedAssertion": "off",
+            "noParametersOnlyUsedInRecursion": "off",
+            "useAwait": "off"
+          }
+        }
+      }
+    }
+  ]
+}

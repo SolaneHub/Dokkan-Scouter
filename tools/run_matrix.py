@@ -36,6 +36,7 @@ class MatrixStep:
     command: list[str]
     env_overrides: dict[str, str] | None = None
     requires_node: bool = False
+    requires_biome: bool = False
 
 
 @dataclass(frozen=True)
@@ -119,7 +120,7 @@ def _web_js_syntax_command() -> list[str]:
         "dirs = [pathlib.Path(d) for d in sys.argv[2:]]\n"
         "rc = 0\n"
         "for d in dirs:\n"
-        "    files = sorted(d.glob('*.js'))\n"
+        "    files = sorted(d.rglob('*.js'))\n"
         "    if not files:\n"
         "        print(f'No *.js files found in {d}', file=sys.stderr)\n"
         "        rc = 1\n"
@@ -158,6 +159,32 @@ def _web_live_e2e_command() -> list[str]:
     return [node_exe, "--test", str(e2e_file)]
 
 
+def _resolve_biome_executable() -> str | None:
+    """Resolve the local `node_modules/.bin/biome` binary or global `biome` executable."""
+    bin_dir = _REPO_ROOT / "node_modules" / ".bin"
+    candidates = (
+        [bin_dir / "biome.cmd", bin_dir / "biome.exe", bin_dir / "biome"]
+        if sys.platform == "win32"
+        else [bin_dir / "biome"]
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    return shutil.which("biome")
+
+
+def _frontend_biome_command() -> list[str]:
+    """Build cross-OS command running strict `biome check` on frontend files."""
+    biome_exe = _resolve_biome_executable() or "biome"
+    return [biome_exe, "check", "--error-on-warnings", "--diagnostic-level=info"]
+
+
+_FRONTEND_BIOME_STEP = MatrixStep(
+    "Frontend Biome Check",
+    _frontend_biome_command(),
+    requires_biome=True,
+)
+
 _WEB_JS_SYNTAX_STEP = MatrixStep(
     "Web JS Syntax",
     _web_js_syntax_command(),
@@ -165,6 +192,7 @@ _WEB_JS_SYNTAX_STEP = MatrixStep(
 )
 
 _WEB_JS_CHECKS: list[MatrixStep] = [
+    _FRONTEND_BIOME_STEP,
     _WEB_JS_SYNTAX_STEP,
     MatrixStep(
         "JS UI Harness",
@@ -405,6 +433,19 @@ def _print_summary(
 
 def _run_step(step: MatrixStep) -> tuple[StepResult, str, str]:
     """Execute a single MatrixStep and capture its output and duration."""
+    if step.requires_biome and _resolve_biome_executable() is None:
+        if os.environ.get("CI"):
+            return (
+                StepResult(name=step.name, passed=False, duration_s=0.0, returncode=1),
+                "",
+                "biome executable not found (run 'npm ci'; required when CI is set).\n",
+            )
+        return (
+            StepResult(name=step.name, passed=True, duration_s=0.0, returncode=0),
+            "SKIP: biome executable not found (run 'npm ci' for local frontend checks).\n",
+            "",
+        )
+
     if step.requires_node and shutil.which("node") is None:
         if os.environ.get("CI"):
             return (

@@ -5,6 +5,9 @@
 # Virtual Environment (uv / PEP 668)
 .venv/
 
+# Node / Frontend Tooling (Biome)
+node_modules/
+
 # Byte-compiled / cache files
 __pycache__/
 *.py[cod]

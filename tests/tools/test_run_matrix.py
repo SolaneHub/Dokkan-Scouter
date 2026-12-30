@@ -69,13 +69,17 @@ def test_tier_step_hierarchy_invariants() -> None:
     # Monotonic superset hierarchy: fast < pr < release
     assert fast_names < pr_names < release_names
 
-    # Web tier includes JS checks, contract parity harness, live E2E harness, and web tests
+    # Web tier includes Biome, JS checks, contract parity harness, live E2E harness, and web tests
     assert {
+        "Frontend Biome Check",
         "Web JS Syntax",
         "JS UI Harness",
         "Contract Parity Harness",
         "Web Live E2E Harness",
     } <= web_names
+    assert "Frontend Biome Check" in fast_names
+    biome_step = next(step for step in web_steps if step.name == "Frontend Biome Check")
+    assert biome_step.requires_biome is True
     web_commands = [" ".join(step.command) for step in web_steps]
     assert any("test_web_server.py" in cmd for cmd in web_commands)
     assert any("test_contract_parity.mjs" in cmd for cmd in web_commands)
