@@ -6,6 +6,7 @@ import argparse
 import functools
 import json
 import re
+import socketserver
 import threading
 import time
 import urllib.error
@@ -303,6 +304,13 @@ class _ScouterHTTPServer(ThreadingHTTPServer):
 
     request_queue_size = 64
     allow_reuse_address = True
+
+    def server_bind(self) -> None:
+        """Bind socket without slow reverse-DNS (`socket.getfqdn`) lookup on loopback/macOS."""
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host)
+        self.server_port = int(port)
 
 
 def create_web_server(

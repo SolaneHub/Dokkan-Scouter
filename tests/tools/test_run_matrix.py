@@ -248,32 +248,43 @@ def test_run_tier_parallel_preserves_order_and_propagates_first_failure(
 
 @pytest.mark.fast
 def test_run_tier_isolates_benchmarks_sequentially(tmp_path: Path) -> None:
-    log_file = tmp_path / "order.log"
+    parallel_labels = ("a", "b", "slow_e2e")
+    seq_log = tmp_path / "seq.log"
 
-    def _log_step(name: str, label: str) -> MatrixStep:
+    def _parallel_step(name: str, label: str) -> MatrixStep:
+        marker = tmp_path / f"{label}.done"
+        code = f"from pathlib import Path; Path({str(marker)!r}).write_text('ok', encoding='utf-8')"
+        return MatrixStep(name, [sys.executable, "-c", code])
+
+    def _benchmark_step(name: str, label: str) -> MatrixStep:
         code = (
-            f"from pathlib import Path; "
-            f"p = Path({str(log_file)!r}); "
-            f"p.open('a', encoding='utf-8').write('{label}\\n')"
+            "from pathlib import Path; "
+            f"root = Path({str(tmp_path)!r}); "
+            f"missing = [lbl for lbl in {parallel_labels!r} if not (root / f'{{lbl}}.done').is_file()]; "
+            "assert not missing, f'Parallel steps not finished: {missing}'; "
+            f"Path({str(seq_log)!r}).open('a', encoding='utf-8').write('{label}\\n')"
         )
         return MatrixStep(name, [sys.executable, "-c", code])
 
     steps = [
-        _log_step("Step A", "a"),
-        _log_step("Solver Benchmark", "solver"),
-        _log_step("Step B", "b"),
-        _log_step("Vision Benchmark", "vision"),
-        _log_step("Hot-Path Benchmark", "hotpaths"),
-        _log_step("Slow E2E Tests", "slow_e2e"),
+        _parallel_step("Step A", "a"),
+        _benchmark_step("Solver Benchmark", "solver"),
+        _parallel_step("Step B", "b"),
+        _benchmark_step("Vision Benchmark", "vision"),
+        _benchmark_step("Hot-Path Benchmark", "hotpaths"),
+        _parallel_step("Slow E2E Tests", "slow_e2e"),
     ]
 
     rc = run_tier("release", strict_sla=False, steps=steps)
     assert rc == 0
-    order = log_file.read_text(encoding="utf-8").splitlines()
-    # CPU-sensitive benchmarks always run after parallel steps and in order;
-    # Slow E2E Tests runs in parallel with other non-benchmark checks.
-    assert set(order[:3]) == {"a", "b", "slow_e2e"}
-    assert order[3:] == ["solver", "vision", "hotpaths"]
+    # All parallel steps completed before any sequential benchmark started,
+    # and CPU-sensitive benchmarks ran in strict sequential order.
+    assert all((tmp_path / f"{lbl}.done").is_file() for lbl in parallel_labels)
+    assert seq_log.read_text(encoding="utf-8").splitlines() == [
+        "solver",
+        "vision",
+        "hotpaths",
+    ]
 
 
 @pytest.mark.fast
