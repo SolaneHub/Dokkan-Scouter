@@ -1,22 +1,31 @@
-"""Micro-benchmark standalone CLI tool for ADBClient & BoxScanner hot paths.
+"""Micro-benchmark standalone CLI tool for critical Dokkan-Scouter hot paths.
 
-Measures two deterministic, zero-I/O micro-benchmarks:
+Measures four deterministic, zero-I/O micro-benchmarks:
 1. ``ADBClient`` persistent shell hot path (``tap_fast``, ``tap_burst``, ``swipe``)
    using an in-memory synthetic shell process injected via ``popen_fn``.
 2. ``BoxScannerTask`` frame-processing and deduplication tick using
    ``Vision.frame_context``, ``FakeADBClient``, and synthetic 1080x2400 frames.
+3. Local loopback HTTP roundtrip ``POST /api/solve`` on ``web_server`` bound to
+   ``127.0.0.1:0`` backed by ``FakeDesktopEngine``.
+4. Multi-tick deterministic ``EZAFarmTask`` cycle via ``AutomatedScenarioRunner``
+   and ``Vision.frame_context``.
 
-Zero network or device I/O. Total runtime is kept strictly under 3 seconds.
+Zero external network or device I/O. Total runtime is kept strictly under 3 seconds.
 Exits with code 0 if all throughput & latency targets are met, 1 otherwise.
 """
 
 from __future__ import annotations
 
+import contextlib
+import http.client
 import io
+import json
 import os
 import statistics
 import sys
+import threading
 import time
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +49,12 @@ TARGET_ADB_SWIPE_OPS = 2_000.0 if _IS_CI else 5_000.0
 
 # Median per-frame latency target (ms) for BoxScanner frame-processing & dedup tick
 TARGET_BOX_SCAN_TICK_MS = 120.0 if _IS_CI else 45.0
+
+# Median roundtrip latency target (ms) for local HTTP POST /api/solve
+TARGET_HTTP_SOLVE_MS = 80.0 if _IS_CI else 35.0
+
+# Median per-tick latency target (ms) for EZAFarmTask multi-tick cycle
+TARGET_EZA_FARM_TICK_MS = 10.0 if _IS_CI else 3.0
 
 
 class _SyntheticShellProcess:
@@ -233,7 +248,7 @@ def _bench_box_scanner_tick() -> tuple[str, float, float, float, float, bool]:
             potential_percent=pot_pct,
         )
 
-    iterations = 10
+    iterations = 6
     samples_ms: list[float] = []
     dedup_verified = False
 
@@ -273,21 +288,160 @@ def _bench_box_scanner_tick() -> tuple[str, float, float, float, float, bool]:
     )
 
 
+def _bench_http_solve_roundtrip() -> tuple[str, float, float, float, float, bool]:
+    """Benchmarks local loopback HTTP POST /api/solve roundtrip median latency."""
+    from tests.harness.fake_desktop_engine import FakeDesktopEngine
+
+    from dokkan_scouter.ui.web_server import create_web_server
+
+    server = create_web_server(
+        host="127.0.0.1",
+        port=0,
+        engine=FakeDesktopEngine(),
+        prewarm=False,
+    )
+    port = int(server.server_address[1])
+
+    def _serve_quietly() -> None:
+        with contextlib.redirect_stderr(io.StringIO()):
+            server.serve_forever()
+
+    thread = threading.Thread(target=_serve_quietly, name="bench-http-solve", daemon=True)
+    thread.start()
+
+    payload = json.dumps(
+        {
+            "eventId": 7001,
+            "stageId": 700101,
+            "eventName": "Supreme Magnificent Battle: Beast",
+            "stageName": "Stage 1",
+            "difficulty": 5,
+            "mode": "lazy",
+        }
+    ).encode("utf-8")
+    headers = {"Content-Type": "application/json", "Content-Length": str(len(payload))}
+
+    def _post_once() -> bool:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+        try:
+            conn.request("POST", "/api/solve", body=payload, headers=headers)
+            resp = conn.getresponse()
+            body = resp.read()
+        finally:
+            conn.close()
+        if resp.status != HTTPStatus.OK:
+            return False
+        parsed = json.loads(body.decode("utf-8"))
+        return isinstance(parsed, dict) and bool(parsed.get("ok"))
+
+    samples_ms: list[float] = []
+    all_ok = True
+    try:
+        # Warmup
+        for _ in range(2):
+            if not _post_once():
+                all_ok = False
+
+        iterations = 10
+        for _ in range(iterations):
+            t0 = time.perf_counter()
+            ok = _post_once()
+            samples_ms.append((time.perf_counter() - t0) * 1000.0)
+            if not ok:
+                all_ok = False
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2.0)
+
+    median_ms = statistics.median(samples_ms)
+    passed = median_ms < TARGET_HTTP_SOLVE_MS and all_ok
+    return (
+        "WebServer POST /api/solve (loopback)",
+        TARGET_HTTP_SOLVE_MS,
+        median_ms,
+        min(samples_ms),
+        max(samples_ms),
+        passed,
+    )
+
+
+def _bench_eza_farm_ticks() -> tuple[str, float, float, float, float, bool]:
+    """Benchmarks multi-tick deterministic EZAFarmTask cycle median ms/tick."""
+    from tests.harness.scenario_runner import AutomatedScenarioRunner
+
+    from dokkan_scouter.automation.tasks.eza_farm import EZAFarmTask
+    from dokkan_scouter.automation.vision.game_state import GameState
+
+    clear_cycle = [
+        GameState.EZA_SELECT,
+        GameState.FRIEND_SELECT,
+        GameState.TEAM_CONFIRM,
+        GameState.BATTLE_SCREEN,
+        GameState.RESULTS_SCREEN,
+        GameState.RESULTS_SCREEN,
+    ]
+    clears_per_run = 3
+    sequence = [*clear_cycle * clears_per_run, GameState.EZA_SELECT]
+    ticks_per_run = clears_per_run * 5 + 1
+
+    def _run_once() -> tuple[float, bool]:
+        runner = AutomatedScenarioRunner(max_taps=200)
+        runner.register_state_sequence(sequence)
+        task = EZAFarmTask(
+            adb=runner.adb,
+            vision=runner.vision,
+            config=runner.create_default_config(),
+            target_level=clears_per_run,
+            on_status=runner.on_status_handler,
+        )
+        t0 = time.perf_counter()
+        runner.run_task_until_complete(task)
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        ms_per_tick = elapsed_ms / max(ticks_per_run, 1)
+        return ms_per_tick, task.runs_completed == clears_per_run
+
+    # Warmup
+    _, warm_ok = _run_once()
+
+    iterations = 6
+    samples_ms: list[float] = []
+    all_ok = warm_ok
+    for _ in range(iterations):
+        ms_per_tick, ok = _run_once()
+        samples_ms.append(ms_per_tick)
+        if not ok:
+            all_ok = False
+
+    median_ms = statistics.median(samples_ms)
+    passed = median_ms < TARGET_EZA_FARM_TICK_MS and all_ok
+    return (
+        "EZAFarmTask multi-tick cycle (ms/tick)",
+        TARGET_EZA_FARM_TICK_MS,
+        median_ms,
+        min(samples_ms),
+        max(samples_ms),
+        passed,
+    )
+
+
 def run_benchmark() -> int:
-    """Executes deterministic ADBClient & BoxScanner hot-path micro-benchmarks."""
+    """Executes deterministic hot-path micro-benchmarks."""
     console = Console()
     console.print(
         Panel.fit(
             "[bold cyan]Dokkan-Scouter Hot-Path Micro-Benchmark[/bold cyan]\n"
-            "[dim]Measures ADBClient persistent shell throughput & BoxScanner frame/dedup latency[/dim]",
+            "[dim]Measures ADBClient shell, BoxScanner tick, HTTP /api/solve, and EZAFarmTask ticks[/dim]",
             border_style="cyan",
         )
     )
 
     adb_results = _bench_adb_hotpath()
-    box_label, box_target_ms, box_med_ms, box_min_ms, box_max_ms, box_passed = (
-        _bench_box_scanner_tick()
-    )
+    latency_results = [
+        _bench_box_scanner_tick(),
+        _bench_http_solve_roundtrip(),
+        _bench_eza_farm_ticks(),
+    ]
 
     table = Table(title="Hot-Path Performance Metrics", border_style="blue")
     table.add_column("Benchmark", style="bold white")
@@ -306,14 +460,15 @@ def run_benchmark() -> int:
             "[bold green]PASS[/bold green]" if passed else "[bold red]FAIL[/bold red]",
         )
 
-    if not box_passed:
-        all_passed = False
-    table.add_row(
-        box_label,
-        f"< {box_target_ms:.1f} ms",
-        f"{box_med_ms:.2f} ms [dim](min: {box_min_ms:.2f}ms, max: {box_max_ms:.2f}ms)[/dim]",
-        "[bold green]PASS[/bold green]" if box_passed else "[bold red]FAIL[/bold red]",
-    )
+    for label, target_ms, med_ms, min_ms, max_ms, passed in latency_results:
+        if not passed:
+            all_passed = False
+        table.add_row(
+            label,
+            f"< {target_ms:.1f} ms",
+            f"{med_ms:.2f} ms [dim](min: {min_ms:.2f}ms, max: {max_ms:.2f}ms)[/dim]",
+            "[bold green]PASS[/bold green]" if passed else "[bold red]FAIL[/bold red]",
+        )
 
     console.print(table)
 

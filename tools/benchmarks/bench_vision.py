@@ -37,9 +37,9 @@ if TYPE_CHECKING:
     from dokkan_scouter.automation.vision.game_state import GameState, StateDetector
 
 _IS_CI = bool(os.environ.get("CI"))
-TARGET_CRITICAL_MS = 1200.0 if _IS_CI else 350.0
-TARGET_STANDARD_MS = 600.0 if _IS_CI else 250.0
-TARGET_UNKNOWN_MS = 1800.0 if _IS_CI else 850.0
+TARGET_CRITICAL_MS = 350.0 if _IS_CI else 100.0
+TARGET_STANDARD_MS = 450.0 if _IS_CI else 180.0
+TARGET_UNKNOWN_MS = 1100.0 if _IS_CI else 450.0
 
 
 def _measure_detect(
