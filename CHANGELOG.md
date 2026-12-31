@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.7.3] - 2026-12-31
+
+### Fixed
+- **Web App Assets (`web/styles/views/box_auras.css`)**: fixed the relative path to `lr_lightning.png` after the `web/styles/views/` modularization (paired with `web-v1.5.6`).
+
+### Changed
+- **Tests & Benchmarks (`tests/`, `tools/benchmarks/`)**: consolidated AI tests into black-box integration checks, added CSS relative asset URL invariant checking, isolated `ToolLocator` tests from monkeypatches, marked fast EZA scenarios, and expanded hot-path benchmarks (`bench_hotpaths.py`, `bench_vision.py`).
+
 ## [v5.7.2] - 2026-12-30
 
 ### Added

@@ -5,6 +5,11 @@ All notable changes to **Dokkan-Scouter Web (Event Clearing)** will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the web app follows independent Semantic Versioning (`web-vX.Y.Z`, tracked in `src/dokkan_scouter/_version.py` as `__web_version__`).
 
+## [web-v1.5.6] - 2026-12-31
+
+### Fixed
+- **Box Auras (`web/styles/views/box_auras.css`)**: fixed broken relative asset URL (`../assets/lr_lightning.png` → `../../assets/lr_lightning.png`) after moving view stylesheets into `web/styles/views/`.
+
 ## [web-v1.5.5] - 2026-12-30
 
 ### Changed
