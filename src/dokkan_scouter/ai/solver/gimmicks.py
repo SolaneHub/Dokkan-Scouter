@@ -68,6 +68,15 @@ class PhaseSnapshot:
     damage_negation_threshold: int = 0
     has_aoe: bool = False
     stuns_on_sa: bool = False
+    is_scripted_ai: bool = False
+    crit_chance_pct: int = 0
+    crit_def_ignore_pct: int = 0
+    crit_multiplier: float = 0.0
+    ki_sphere_damage: int = 0
+    ki_sphere_damage_type: str = ""
+    aura_atk_debuff_pct: int = 0
+    category_debuffs: tuple[dict[str, Any], ...] = ()
+    aoe_damage_2nd: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,6 +240,15 @@ def build_stage_context(boss_stage: Any | None) -> StageContext | None:
                 damage_negation_threshold=int(getattr(p, "damage_negation_threshold", 0) or 0),
                 has_aoe=bool(getattr(p, "has_aoe", False)),
                 stuns_on_sa=bool(getattr(p, "sa_stuns", False)),
+                is_scripted_ai=bool(getattr(p, "is_scripted_ai", False)),
+                crit_chance_pct=int(getattr(p, "crit_chance_pct", 0) or 0),
+                crit_def_ignore_pct=int(getattr(p, "crit_def_ignore_pct", 0) or 0),
+                crit_multiplier=float(getattr(p, "crit_multiplier", 0.0) or 0.0),
+                ki_sphere_damage=int(getattr(p, "ki_sphere_damage", 0) or 0),
+                ki_sphere_damage_type=str(getattr(p, "ki_sphere_damage_type", "") or ""),
+                aura_atk_debuff_pct=int(getattr(p, "aura_atk_debuff_pct", 0) or 0),
+                category_debuffs=tuple(getattr(p, "category_debuffs", None) or ()),
+                aoe_damage_2nd=int(getattr(p, "aoe_damage_2nd", 0) or 0),
             )
         )
 
@@ -363,7 +381,7 @@ def evaluate_boss_gimmicks(
             f"Enemy-Conditional Dodge ({cond_dodge}%) active across all phases (+{dodge_bonus:.1f})"
         )
 
-    gen_delta, gen_counters, gen_penalties = score_generalized_mechanics(prof, ctx)
+    gen_delta, gen_counters, gen_penalties = score_generalized_mechanics(prof, ctx, card=card)
     delta += gen_delta
     counters.extend(gen_counters)
     penalties.extend(gen_penalties)

@@ -26,7 +26,7 @@ def _stage_allows_stun_or_seal(ctx: StageContext) -> bool:
 
 
 def _stage_has_fixed_damage(ctx: StageContext) -> bool:
-    return any(p.fixed_turn_damage > 0 for p in ctx.phases)
+    return any(p.fixed_turn_damage > 0 or p.ki_sphere_damage > 0 for p in ctx.phases)
 
 
 def _stage_has_dmg_threshold_or_heavy_dr(ctx: StageContext) -> bool:
@@ -40,6 +40,7 @@ def _stage_has_dmg_threshold_or_heavy_dr(ctx: StageContext) -> bool:
 def score_generalized_mechanics(
     prof: DefenseProfile,
     ctx: StageContext,
+    card: Any = None,
 ) -> tuple[float, list[str], list[str]]:
     """Scores generalized passive and SA mechanics against the current stage context."""
     m: Any = prof.mechanics
@@ -82,6 +83,19 @@ def score_generalized_mechanics(
             pts += 4.0
         delta += pts
         counters.append(f"HP Recovery: Recovers {m.heal_hp_pct}% HP (+{pts:.0f})")
+    elif m.heal_hp_per_orb_pct > 0:
+        pts = min(12.0, max(5.0, m.heal_hp_per_orb_pct * 4 * 0.25))
+        if _stage_has_fixed_damage(ctx):
+            pts += 4.0
+        delta += pts
+        counters.append(
+            f"HP Recovery per Ki Sphere: Recovers {m.heal_hp_per_orb_pct}% HP per orb (+{pts:.0f})"
+        )
+
+    if m.has_cleanse:
+        pts = 8.0 if ctx.locks_slots_any else 4.0
+        delta += pts
+        counters.append(f"Cleanse: Removes negative status effects (+{pts:.0f})")
 
     if m.has_giant_form:
         delta += 10.0
@@ -148,5 +162,64 @@ def score_generalized_mechanics(
         penalties.append(
             f"Orb-Hungry: Requires {m.min_spheres_required}+ Ki Spheres without orb-changing (-6.0)"
         )
+
+    if m.has_hp_boost:
+        pts = 6.0 if (_stage_has_fixed_damage(ctx) or stage_has_pct_burn) else 4.0
+        delta += pts
+        counters.append(f"Raise HP: Increases max HP cushion (+{pts:.0f})")
+
+    if m.def_per_orb_pct > 0 and prof.has_orb_changing:
+        delta += 4.0
+        counters.append(
+            f"Self-Funded Orb DEF Scaling: +{m.def_per_orb_pct}% DEF per Ki Sphere (+4)"
+        )
+
+    if m.atk_per_orb_pct > 0 and (
+        prof.has_orb_changing or _stage_has_dmg_threshold_or_heavy_dr(ctx)
+    ):
+        pts = 4.0 if prof.has_orb_changing else 3.0
+        delta += pts
+        counters.append(f"Orb ATK Scaling: +{m.atk_per_orb_pct}% ATK per Ki Sphere (+{pts:.0f})")
+
+    if any(p.aura_atk_debuff_pct > 0 for p in ctx.phases) and (
+        m.crit_chance_percent >= 50 or m.is_effective_all_types
+    ):
+        delta += 4.0
+        counters.append("Aura Counter: Crit/Type-Effective offsets boss ATK-down aura (+4)")
+
+    if card is not None:
+        card_cats_low = {str(c).strip().lower() for c in (getattr(card, "categories", None) or ())}
+        matched_cat_debuff = False
+        for p in ctx.phases:
+            for cdb in p.category_debuffs:
+                c_name = str(cdb.get("category") or "").strip().lower()
+                c_stat = str(cdb.get("stat") or "").strip().lower()
+                if c_name and c_name in card_cats_low and c_stat in ("def", "dr"):
+                    delta += 6.0
+                    counters.append(
+                        f"Boss Weakness Category ('{cdb.get('category')}'): "
+                        f"triggers boss {c_stat.upper()} -{cdb.get('pct', 0)}% (+6)"
+                    )
+                    matched_cat_debuff = True
+                    break
+            if matched_cat_debuff:
+                break
+
+        card_type_tag = str(getattr(card, "type_tag", "") or "").upper()
+        for p in ctx.phases:
+            if p.ki_sphere_damage > 0 and (
+                p.ki_sphere_damage_type.upper() == card_type_tag
+                or p.ki_sphere_damage_type.upper() == "ALL"
+            ):
+                delta -= 6.0
+                penalties.append(
+                    f"Ki Sphere Burn Risk: takes {p.ki_sphere_damage:,} dmg per "
+                    f"{p.ki_sphere_damage_type} Ki Sphere (-6.0)"
+                )
+                break
+
+    if any(p.is_scripted_ai for p in ctx.phases) and m.has_scouter:
+        delta += 3.0
+        counters.append("Scripted AI Control: Scouter synergizes with predictable SA loop (+3)")
 
     return delta, counters, penalties

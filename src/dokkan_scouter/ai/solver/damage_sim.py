@@ -560,23 +560,30 @@ def _evaluate_single_phase_damage(
     p_sa_dmg = 0
     phase_masked_vuln = False
     if ps.sa_atk > 0:
+        eff_sa_atk = (
+            max(ps.sa_atk, ps.aoe_damage_2nd)
+            if (ps.has_aoe and ps.aoe_damage_2nd > 0)
+            else ps.sa_atk
+        )
+        eff_crit_ign = ps.crit_def_ignore_pct if getattr(ps.phase, "sa_crits", False) else 0
+        eff_sa_def_debuff = min(100, ps.sa_lowers_def_pct + eff_crit_ign)
         pre_sa_dmg = calculate_damage_taken(
-            enemy_atk=ps.sa_atk,
+            enemy_atk=eff_sa_atk,
             type_matchup=p_matchup,
             has_passive_guard=eff_pre_guard,
             dr_pct=eff_pre_dr,
             def_stat=eff_pre_def,
             is_super_vs_extreme=p_s_vs_e,
-            enemy_def_debuff_pct=ps.sa_lowers_def_pct,
+            enemy_def_debuff_pct=eff_sa_def_debuff,
         )
         p_post_sa_dmg = calculate_damage_taken(
-            enemy_atk=ps.sa_atk,
+            enemy_atk=eff_sa_atk,
             type_matchup=p_matchup,
             has_passive_guard=eff_post_guard,
             dr_pct=eff_post_dr,
             def_stat=eff_post_def,
             is_super_vs_extreme=p_s_vs_e,
-            enemy_def_debuff_pct=ps.sa_lowers_def_pct,
+            enemy_def_debuff_pct=eff_sa_def_debuff,
             sa_def_raise_pct=eff_sa_raise,
         )
         if has_mut_excl:
@@ -587,23 +594,23 @@ def _evaluate_single_phase_damage(
                 else max(eff_pre_dr, min(100, base_pre_hit_dr + prof.pre_attack_dr))
             )
             dmg_hit1 = calculate_damage_taken(
-                enemy_atk=ps.sa_atk,
+                enemy_atk=eff_sa_atk,
                 type_matchup=p_matchup,
                 has_passive_guard=eff_pre_guard,
                 dr_pct=hit1_dr,
                 def_stat=hit1_def,
                 is_super_vs_extreme=p_s_vs_e,
-                enemy_def_debuff_pct=ps.sa_lowers_def_pct,
+                enemy_def_debuff_pct=eff_sa_def_debuff,
             )
             hit2_guard = eff_pre_guard or prof.has_on_hit_guard or post_sp_guard or team_guard
             dmg_hit2 = calculate_damage_taken(
-                enemy_atk=ps.sa_atk,
+                enemy_atk=eff_sa_atk,
                 type_matchup=p_matchup,
                 has_passive_guard=hit2_guard,
                 dr_pct=hit2_dr,
                 def_stat=eff_def,
                 is_super_vs_extreme=p_s_vs_e,
-                enemy_def_debuff_pct=ps.sa_lowers_def_pct,
+                enemy_def_debuff_pct=eff_sa_def_debuff,
                 sa_def_raise_pct=eff_sa_raise if is_post_sa_slot else 0.0,
             )
             if dmg_hit1 >= dmg_hit2:
@@ -612,13 +619,13 @@ def _evaluate_single_phase_damage(
                 p_sa_dmg, eff_guard, eff_dr = dmg_hit2, hit2_guard, hit2_dr
         elif is_post_sa_slot:
             p_sa_dmg = calculate_damage_taken(
-                enemy_atk=ps.sa_atk,
+                enemy_atk=eff_sa_atk,
                 type_matchup=p_matchup,
                 has_passive_guard=eff_guard,
                 dr_pct=eff_dr,
                 def_stat=eff_def,
                 is_super_vs_extreme=p_s_vs_e,
-                enemy_def_debuff_pct=ps.sa_lowers_def_pct,
+                enemy_def_debuff_pct=eff_sa_def_debuff,
                 sa_def_raise_pct=eff_sa_raise,
             )
         else:

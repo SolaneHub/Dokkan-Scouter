@@ -866,3 +866,65 @@ def test_dokkandb_enrichment_stage_parsing_and_item_slots(
     rec_sbr = TeamBuilder().build_team_plan(team, boss_stage=sbr)
     assert rec_smb.recommended_items == ["Whis"]
     assert len(rec_sbr.recommended_items) == 4
+
+
+def test_team_wants_orb_support_boosts_orb_changer_without_stage_flag() -> None:
+    """Team containing orb-DEF or orb-heal units prefers an orb changer via +12.0 synergy bonus."""
+    from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
+
+    leader = DokkanCard(
+        id=9601,
+        name="Orb Leader",
+        rarity=5,
+        element=10,
+        category_ids=[1],
+        leader_spec=LeaderSkillSpec(main_category_ids=[1], base_boost_pct=200.0),
+        passive_skill="ATK & DEF +200%; ATK & DEF +15% per Ki Sphere obtained",
+    )
+    plain_sub = DokkanCard(
+        id=9602,
+        name="Plain Sub",
+        rarity=5,
+        element=11,
+        category_ids=[1],
+        passive_skill=(
+            "*Basic effect(s)*\n"
+            "- ATK & DEF +200%\n"
+            "- Guards all attacks\n"
+            "- Damage reduction rate 50%"
+        ),
+    )
+    orb_changer = DokkanCard(
+        id=9603,
+        name="Orb Changer Sub",
+        rarity=5,
+        element=12,
+        category_ids=[1],
+        passive_skill=(
+            "*Basic effect(s)*\n"
+            "- ATK & DEF +200%\n"
+            "- Guards all attacks\n"
+            "- Damage reduction rate 50%\n"
+            "- Changes STR Ki Spheres to Rainbow Ki Spheres"
+        ),
+    )
+    fillers = [
+        DokkanCard(
+            id=9610 + i,
+            name=f"Filler Sub {i}",
+            rarity=4,
+            element=13,
+            category_ids=[1],
+            passive_skill="*Basic effect(s)*\n- ATK & DEF +100%",
+        )
+        for i in range(3)
+    ]
+    solver = DokkanConstraintSolver()
+    res = solver.solve(
+        candidate_pool=[leader, plain_sub, orb_changer, *fillers],
+        boss_stage=None,
+        forced_leader=leader,
+    )
+    team_ids = [c.id for c in res.team_cards]
+    assert team_ids[0] == leader.id
+    assert team_ids.index(orb_changer.id) < team_ids.index(plain_sub.id)

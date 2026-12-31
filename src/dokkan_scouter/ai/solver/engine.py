@@ -449,6 +449,14 @@ class DokkanConstraintSolver:
                     c.has_orb_changing or c.has_rainbow_orb_changing for c in current_roster
                 )
             )
+            team_wants_orb_support = bool(
+                not any(c.has_orb_changing or c.has_rainbow_orb_changing for c in current_roster)
+                and any(
+                    (mech_snap := get_defense_profile(c).mechanics)
+                    and (mech_snap.def_per_orb_pct > 0 or mech_snap.heal_hp_per_orb_pct > 0)
+                    for c in current_roster
+                )
+            )
             need_counter_names: list[str] = []
             if stage_mech is not None and stage_mech.counter_character_names:
                 c_lows = [cn.strip().lower() for cn in stage_mech.counter_character_names if cn]
@@ -554,6 +562,10 @@ class DokkanConstraintSolver:
                     ev.score += 50.0
                 elif need_any_orb and (cand.has_orb_changing or cand.has_rainbow_orb_changing):
                     ev.score += 35.0
+                elif team_wants_orb_support and (
+                    cand.has_orb_changing or cand.has_rainbow_orb_changing
+                ):
+                    ev.score += 12.0
                 scored_cands.append((cand, ev))
 
             scored_cands.sort(key=lambda item: item[1].score, reverse=True)
