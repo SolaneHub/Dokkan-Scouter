@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from tests.harness.fake_desktop_engine import FakeDesktopEngine
@@ -404,3 +405,68 @@ def test_desktop_api_toggle_scrcpy_video_profile(
     assert engine.start_scrcpy_calls[-1] == "60fps_16m"
 
     assert api.toggle_scrcpy(False)["ok"] is True
+
+
+def test_desktop_api_category_pool_does_not_short_circuit_on_6_warm_cards(
+    desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
+    monkeypatch: Any,
+) -> None:
+    """Category missions must load & merge older category cards even when warm pool has >= 6."""
+    from dokkan_scouter.ai.models.card_models import DokkanCard
+    from dokkan_scouter.ui import desktop_api as mod
+
+    api, _ = desktop_api
+    warm_cards = [
+        DokkanCard(
+            id=100 + i, name=f"Recent {i}", categories=["Resurrected Warriors"], category_ids=[7]
+        )
+        for i in range(6)
+    ]
+    older_card = DokkanCard(
+        id=1028811, name="Majin Buu (Good)", categories=["Resurrected Warriors"], category_ids=[7]
+    )
+    api._catalog_cache = warm_cards  # pyright: ignore[reportPrivateUsage]
+    calls: list[dict[str, Any]] = []
+
+    def _fake_loader(_ddb: Any, **kwargs: Any) -> list[DokkanCard]:
+        calls.append(kwargs)
+        return [older_card]
+
+    monkeypatch.setattr(mod, "load_catalog_pool", _fake_loader)
+    pool1 = api._resolve_category_pool([7], ["Resurrected Warriors"], has_partial=False)  # pyright: ignore[reportPrivateUsage]
+    pool2 = api._resolve_category_pool([7], ["Resurrected Warriors"], has_partial=False)  # pyright: ignore[reportPrivateUsage]
+    assert len(calls) == 1
+    assert calls[0]["max_uncached_fetches"] is None
+    assert 1028811 in {c.id for c in pool1}
+    assert pool1 == pool2
+
+
+def test_desktop_api_hydrates_missing_owned_ids_on_demand(
+    desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
+) -> None:
+    """Missing ownedIds outside the warm pool are hydrated on demand and cached in memory."""
+    api, engine = desktop_api
+    fetched: list[int] = []
+
+    def _fake_get_card(cid: int, region: str = "glb") -> dict[str, Any] | None:
+        _ = region
+        fetched.append(cid)
+        return {
+            "id": cid,
+            "name": "Older Owned Unit",
+            "rarity": 5,
+            "element": 10,
+            "passive_skill_description": "ATK & DEF +200%",
+        }
+
+    def _fake_get_categories(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        return []
+
+    engine.dokkandb.get_card = _fake_get_card
+    engine.dokkandb.get_categories = _fake_get_categories
+
+    res1 = api._hydrate_missing_owned_cards({1028811})  # pyright: ignore[reportPrivateUsage]
+    res2 = api._hydrate_missing_owned_cards({1028811})  # pyright: ignore[reportPrivateUsage]
+    assert [c.id for c in res1] == [1028811]
+    assert [c.id for c in res2] == [1028811]
+    assert fetched == [1028811]

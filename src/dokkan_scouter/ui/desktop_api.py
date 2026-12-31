@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from dokkan_scouter import __version__
 from dokkan_scouter.ai.combat.rotations import build_dynamic_rotation_shifts
+from dokkan_scouter.ai.models.card_models import DokkanCard
 from dokkan_scouter.ai.solver.mission_solver import (
     ChallengeMission,
     MissionBatch,
@@ -71,6 +72,10 @@ class DesktopScouterApi:
     ) -> None:
         self._engine = engine
         self._catalog_cache: list[Any] | None = None
+        self._category_pool_cache: dict[
+            tuple[tuple[int, ...], tuple[str, ...], bool], list[Any]
+        ] = {}
+        self._extra_cards_cache: dict[int, Any] = {}
         self._catalog_warming: bool = False
         self._catalog_lock = threading.Lock()
         self._cache_lock = threading.Lock()
@@ -397,15 +402,22 @@ class DesktopScouterApi:
     ) -> list[Any]:
         warm_pool = self._get_catalog_pool()
         matched_in_mem = self._filter_pool_by_categories(warm_pool, cat_ids, cat_names)
-        if len(matched_in_mem) >= 6:
-            return warm_pool if has_partial else matched_in_mem
+        cache_key = (
+            tuple(sorted(int(c) for c in (cat_ids or ()))),
+            tuple(sorted(str(n).strip().lower() for n in (cat_names or ()))),
+            bool(has_partial),
+        )
+        with self._catalog_lock:
+            cached_cat = self._category_pool_cache.get(cache_key)
+        if cached_cat is not None:
+            return cached_cat
 
         disk_pool = load_catalog_pool(
             self._engine.dokkandb,
             category_ids=cat_ids or None,
             required_category_names=cat_names or None,
             strict_category_filter=not has_partial,
-            max_uncached_fetches=0,
+            max_uncached_fetches=None,
         )
         seen_ids: set[int] = set()
         merged: list[Any] = []
@@ -415,7 +427,51 @@ class DesktopScouterApi:
             if cid > 0 and cid not in seen_ids:
                 seen_ids.add(cid)
                 merged.append(card)
-        return merged if len(merged) >= 6 else warm_pool
+        result = merged if len(merged) >= 6 else warm_pool
+        if disk_pool:
+            with self._catalog_lock:
+                self._category_pool_cache[cache_key] = result
+        return result
+
+    def _hydrate_missing_owned_cards(self, missing_ids: set[int]) -> list[Any]:
+        """Hydrates specific missing owned card IDs on demand with an in-memory cache."""
+        if not missing_ids:
+            return []
+        found: list[Any] = []
+        to_fetch: list[int] = []
+        with self._catalog_lock:
+            for cid in sorted(missing_ids):
+                if cid in self._extra_cards_cache:
+                    cached_card = self._extra_cards_cache[cid]
+                    if cached_card is not None:
+                        found.append(cached_card)
+                else:
+                    to_fetch.append(cid)
+        if not to_fetch:
+            return found
+
+        ddb = self._engine.dokkandb
+        get_card = getattr(ddb, "get_card", None)
+        if not callable(get_card):
+            return found
+
+        fetched_map: dict[int, Any] = {}
+        for cid in to_fetch:
+            raw: Any = None
+            with contextlib.suppress(Exception):
+                raw = get_card(cid, region="glb")
+            if isinstance(raw, dict):
+                card_obj: Any = None
+                with contextlib.suppress(Exception):
+                    card_obj = DokkanCard.from_dokkandb(cast("dict[str, Any]", raw))
+                fetched_map[cid] = card_obj
+                if card_obj is not None:
+                    found.append(card_obj)
+            else:
+                fetched_map[cid] = None
+        with self._catalog_lock:
+            self._extra_cards_cache.update(fetched_map)
+        return found
 
     def _resolve_forced_leader(self, forced_leader_id: int | None, pool: list[Any]) -> Any | None:
         if not forced_leader_id:
@@ -480,6 +536,12 @@ class DesktopScouterApi:
                         if int(getattr(c, "card_id", getattr(c, "id", 0)) or 0)
                         in owned_ids_override
                     ]
+                    seen_override = {
+                        int(getattr(c, "card_id", getattr(c, "id", 0)) or 0) for c in scanned_pool
+                    }
+                    missing_override = owned_ids_override - seen_override
+                    if missing_override:
+                        scanned_pool.extend(self._hydrate_missing_owned_cards(missing_override))
                     pot_map_scan = (
                         dict(potential_map_override) if potential_map_override is not None else {}
                     )
@@ -497,6 +559,12 @@ class DesktopScouterApi:
                             cid = int(getattr(c, "card_id", getattr(c, "id", 0)) or 0)
                             if cid in missing_owned:
                                 scanned_pool.append(c)
+                        still_missing = missing_owned - {
+                            int(getattr(c, "card_id", getattr(c, "id", 0)) or 0)
+                            for c in scanned_pool
+                        }
+                        if still_missing:
+                            scanned_pool.extend(self._hydrate_missing_owned_cards(still_missing))
                     pot_map_scan = (
                         dict(potential_map_override)
                         if potential_map_override is not None
