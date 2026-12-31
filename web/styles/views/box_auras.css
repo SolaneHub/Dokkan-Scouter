@@ -354,7 +354,7 @@
   transform: translate(-50%, -50%);
   z-index: 1;
   pointer-events: none;
-  background: url("../assets/lr_lightning.png") 0% 0% / 4800% 100% no-repeat;
+  background: url("../../assets/lr_lightning.png") 0% 0% / 4800% 100% no-repeat;
   animation: lr-lightning-strip 2.16s steps(47, end) infinite;
 }
 
