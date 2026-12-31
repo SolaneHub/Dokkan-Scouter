@@ -2,9 +2,25 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, cast
 
 _AOE_TOKENS = ("all enemies", "all targets", "entire party", "aoe")
+_CRIT_DEF_IGNORE_RE = re.compile(r"ignores?\s+(\d+)%\s*def", re.IGNORECASE)
+_CRIT_MULT_RE = re.compile(r"(\d+(?:\.\d+)?)x\s*(?:multiplier|damage)", re.IGNORECASE)
+_KI_SPHERE_DMG_TYPE_RE = re.compile(
+    r"per\s+(agl|teq|int|str|phy|rainbow)?\s*ki\s+sphere",
+    re.IGNORECASE,
+)
+_KI_SPHERE_DMG_AMT_RE = re.compile(r"(\d[\d,]*)\s+damage", re.IGNORECASE)
+_AURA_ATK_DEBUFF_RE = re.compile(
+    r"(?:all\s+)?enemies['\u2019]?\s*atk\s*-\s*(\d+)%",
+    re.IGNORECASE,
+)
+_CATEGORY_DEBUFF_RE = re.compile(
+    r'(atk|def|damage\s+reduction(?:\s+rate)?)\s*-\s*(\d+)%\s+when\s+(?:a|an)\s+"([^"]+)"\s+category',
+    re.IGNORECASE,
+)
 
 _ACTION_TYPE_NAMES: dict[int, str] = {
     0: "None",
@@ -112,6 +128,9 @@ def _build_action_summary(ai_groups: list[list[dict[str, Any]]]) -> list[dict[st
     """Normalizes raw enemy AI condition groups (including `next_ai_type` steps) into action summary entries."""
     if not ai_groups:
         return []
+    is_scripted = len(ai_groups) > 1 or any(
+        _to_int(r.get("next_ai_type"), 0) > 0 for grp in ai_groups for r in grp
+    )
     summary: list[dict[str, Any]] = []
     for ai_rows in ai_groups:
         total_weight = sum(max(0, _to_int(r.get("weight"), 0)) for r in ai_rows)
@@ -132,6 +151,9 @@ def _build_action_summary(ai_groups: list[list[dict[str, Any]]]) -> list[dict[st
                     "hp_rate_end": _to_int(row.get("hp_rate_end"), 100),
                     "atk_rate_1": _to_int(row.get("atk_rate_1"), 100),
                     "atk_rate_2": _to_int(row.get("atk_rate_2"), 100),
+                    "ai_type": _to_int(row.get("ai_type"), 0),
+                    "next_ai_type": _to_int(row.get("next_ai_type"), 0),
+                    "is_scripted": is_scripted,
                 }
             )
     return summary
@@ -188,12 +210,20 @@ def _build_super_attacks(
             effects["is_aoe"] = True
 
         atk_rate_mult = max(0.0, _to_float(ai_act.get("atk_rate_1"), 100.0) / 100.0) or 1.0
+        raw_rate_2 = _to_float(ai_act.get("atk_rate_2"), _to_float(ai_act.get("atk_rate_1"), 100.0))
+        atk_rate_2_mult = max(0.0, raw_rate_2 / 100.0) or atk_rate_mult
         sa_mult = (
             (1.0 + (increase_rate + effects["raises_atk_pct"]) / 100.0) * atk_rate_mult
             if increase_rate > 0
             else 0.0
         )
+        sa_mult_2 = (
+            (1.0 + (increase_rate + effects["raises_atk_pct"]) / 100.0) * atk_rate_2_mult
+            if increase_rate > 0
+            else 0.0
+        )
         sa_damage = round(enemy_atk * sa_mult) if (enemy_atk > 0 and sa_mult > 0.0) else 0
+        sa_damage_2 = round(enemy_atk * sa_mult_2) if (enemy_atk > 0 and sa_mult_2 > 0.0) else 0
 
         super_attacks.append(
             {
@@ -202,7 +232,9 @@ def _build_super_attacks(
                 "category": category,
                 "increase_rate": increase_rate,
                 "multiplier": round(sa_mult, 4),
+                "multiplier_2nd": round(sa_mult_2, 4),
                 "damage": sa_damage,
+                "damage_2nd": sa_damage_2,
                 "chance_pct": _to_float(ai_act.get("chance_pct"), 0.0),
                 "max_per_turn": _to_int(ai_act.get("max_per_turn"), 1 if sa_actions else 0),
                 "cooldown": _to_int(ai_act.get("cooldown"), 0),
@@ -241,24 +273,26 @@ def extract_enemy_skill_modifiers(
         v2 = _to_int(s.get("eff_value2"), 0)
         v3 = _to_int(s.get("eff_value3"), 0)
         causality_rows: list[Any] = list(s.get("causality_rows") or [])
+        name_low = str(s.get("name") or "").lower()
         desc_low = str(s.get("description") or s.get("effect") or "").lower()
+        text_low = f"{name_low} {desc_low}"
 
         if eff == 7 and v1 > 0:
             damage_reduction_pct = max(damage_reduction_pct, v1)
         elif eff == 20 and v2 > 0:
             damage_negation_threshold = max(damage_negation_threshold, v2)
         elif eff == 22:
-            if "damage reduction" in desc_low:
+            if "damage reduction" in text_low:
                 disables_dr = 1
-            if "critical hit" in desc_low:
+            if "critical hit" in text_low:
                 disables_crit = 1
-        elif eff == 26 and calc == 2:
-            if "critical hit" in desc_low:
+        elif eff in (26, 27) and calc == 2:
+            if "critical hit" in text_low:
                 sa_crits = 1
         elif eff == 28 and v1 > 0:
             if calc == 2 or "% of enemy" in desc_low or "max hp" in desc_low:
                 pct_turn_damage += v1
-            else:
+            elif "ki sphere" not in desc_low:
                 fixed_turn_damage += v1
         elif eff == 25 and calc == 2 and v3 == 0 and v1 > 0:
             cap = v2 if v2 > 0 else v1 * 5
@@ -313,6 +347,78 @@ def extract_enemy_skill_modifiers(
     }
 
 
+def extract_enemy_skill_details(skills: list[dict[str, Any]]) -> dict[str, Any]:
+    """Extracts extended structured enemy skill details (crit stats, orb dmg, auras, cat debuffs)."""
+    crit_chance_pct = 0
+    crit_def_ignore_pct = 0
+    crit_multiplier = 0.0
+    ki_sphere_damage = 0
+    ki_sphere_damage_type = ""
+    aura_atk_debuff_pct = 0
+    category_debuffs: list[dict[str, Any]] = []
+
+    for s in skills:
+        eff = _to_int(s.get("efficacy_type"), -1)
+        calc = _to_int(s.get("calc_option"), -1)
+        v1 = _to_int(s.get("eff_value1"), 0)
+        v2 = _to_int(s.get("eff_value2"), 0)
+        desc = str(s.get("description") or s.get("effect") or "")
+        text_low = f"{s.get('name') or ''} {desc}".lower()
+        desc_low = desc.lower()
+
+        if eff in (26, 27) and calc == 2 and "critical hit" in text_low:
+            if eff == 26:
+                prob = _to_int(s.get("probability"), 100)
+                crit_chance_pct = max(crit_chance_pct, v1 if v1 > 0 else prob)
+                if m_ign := _CRIT_DEF_IGNORE_RE.search(desc):
+                    crit_def_ignore_pct = max(crit_def_ignore_pct, int(m_ign.group(1)))
+                elif v2 > 0:
+                    crit_def_ignore_pct = max(crit_def_ignore_pct, v2)
+            else:
+                crit_chance_pct = max(crit_chance_pct, v2 if v2 > 0 else v1)
+            if m_mult := _CRIT_MULT_RE.search(desc):
+                crit_multiplier = max(crit_multiplier, float(m_mult.group(1)))
+
+        if eff in (28, 30) and "ki sphere" in desc_low:
+            if m_amt := _KI_SPHERE_DMG_AMT_RE.search(desc):
+                amt = int(m_amt.group(1).replace(",", ""))
+            elif eff == 30 and v2 > 0:
+                amt = v2 * 1000
+            else:
+                amt = v1
+            if amt > 0:
+                ki_sphere_damage = max(ki_sphere_damage, amt)
+                if m_orb := _KI_SPHERE_DMG_TYPE_RE.search(desc):
+                    tok = (m_orb.group(1) or "All").strip()
+                    ki_sphere_damage_type = tok.upper() if tok.lower() != "rainbow" else "Rainbow"
+                elif not ki_sphere_damage_type:
+                    ki_sphere_damage_type = "All"
+
+        if m_aura := _AURA_ATK_DEBUFF_RE.search(desc):
+            aura_atk_debuff_pct = max(aura_atk_debuff_pct, int(m_aura.group(1)))
+
+        for m_cat in _CATEGORY_DEBUFF_RE.finditer(desc):
+            raw_stat = " ".join(m_cat.group(1).lower().split())
+            stat_key = "dr" if "damage reduction" in raw_stat else raw_stat
+            category_debuffs.append(
+                {
+                    "stat": stat_key,
+                    "pct": int(m_cat.group(2)),
+                    "category": m_cat.group(3),
+                }
+            )
+
+    return {
+        "crit_chance_pct": crit_chance_pct,
+        "crit_def_ignore_pct": crit_def_ignore_pct,
+        "crit_multiplier": crit_multiplier,
+        "ki_sphere_damage": ki_sphere_damage,
+        "ki_sphere_damage_type": ki_sphere_damage_type,
+        "aura_atk_debuff_pct": aura_atk_debuff_pct,
+        "category_debuffs": category_debuffs,
+    }
+
+
 def assemble_stage_boss_summary(
     *,
     event_id: int,
@@ -352,6 +458,15 @@ def assemble_stage_boss_summary(
             phase_sa_max_per_turn = 0
             phase_sa_chance = 0.0
             phase_sa_cooldown = 0
+            phase_is_scripted_ai = False
+            phase_crit_chance = 0
+            phase_crit_def_ignore = 0
+            phase_crit_mult = 0.0
+            phase_ki_sphere_dmg = 0
+            phase_ki_sphere_dmg_type = ""
+            phase_aura_atk_debuff = 0
+            phase_cat_debuffs: list[dict[str, Any]] = []
+            phase_aoe_dmg_2nd = 0
             bosses: list[dict[str, Any]] = []
 
             for en in r["enemies"]:
@@ -393,7 +508,10 @@ def assemble_stage_boss_summary(
                 skill_mods = extract_enemy_skill_modifiers(
                     raw_skills, actions_per_turn=max(1, e_actions)
                 )
+                skill_details = extract_enemy_skill_details(raw_skills)
                 action_summary = _build_action_summary(_collect_chained_ai_groups(ai_type, ai_map))
+                e_is_scripted = any(bool(a.get("is_scripted")) for a in action_summary)
+                phase_is_scripted_ai = phase_is_scripted_ai or e_is_scripted
                 super_attacks = _build_super_attacks(card, e_atk, action_summary)
 
                 if not any(
@@ -457,6 +575,23 @@ def assemble_stage_boss_summary(
                 phase_sa_cooldown = (
                     e_sa_cd if phase_sa_cooldown == 0 else min(phase_sa_cooldown, e_sa_cd)
                 )
+                phase_crit_chance = max(phase_crit_chance, int(skill_details["crit_chance_pct"]))
+                phase_crit_def_ignore = max(
+                    phase_crit_def_ignore, int(skill_details["crit_def_ignore_pct"])
+                )
+                phase_crit_mult = max(phase_crit_mult, float(skill_details["crit_multiplier"]))
+                if int(skill_details["ki_sphere_damage"]) > phase_ki_sphere_dmg:
+                    phase_ki_sphere_dmg = int(skill_details["ki_sphere_damage"])
+                    phase_ki_sphere_dmg_type = str(skill_details["ki_sphere_damage_type"])
+                phase_aura_atk_debuff = max(
+                    phase_aura_atk_debuff, int(skill_details["aura_atk_debuff_pct"])
+                )
+                for cdb in skill_details["category_debuffs"]:
+                    if cdb not in phase_cat_debuffs:
+                        phase_cat_debuffs.append(cdb)
+                for sa in super_attacks:
+                    if sa.get("is_aoe") and int(sa.get("damage_2nd", 0) or 0) > phase_aoe_dmg_2nd:
+                        phase_aoe_dmg_2nd = int(sa["damage_2nd"])
 
                 bosses.append(
                     {
@@ -477,6 +612,18 @@ def assemble_stage_boss_summary(
                         "atk_boost_guaranteed_pct": atk_boost_pct,
                         "atk_boost_max_pct": skill_mods["atk_boost_max_pct"],
                         "fixed_turn_damage": skill_mods["fixed_turn_damage"],
+                        "pct_turn_damage": skill_mods["pct_turn_damage"],
+                        "sa_crits": skill_mods["sa_crits"],
+                        "disables_dr": skill_mods["disables_dr"],
+                        "disables_crit": skill_mods["disables_crit"],
+                        "crit_chance_pct": skill_details["crit_chance_pct"],
+                        "crit_def_ignore_pct": skill_details["crit_def_ignore_pct"],
+                        "crit_multiplier": skill_details["crit_multiplier"],
+                        "ki_sphere_damage": skill_details["ki_sphere_damage"],
+                        "ki_sphere_damage_type": skill_details["ki_sphere_damage_type"],
+                        "aura_atk_debuff_pct": skill_details["aura_atk_debuff_pct"],
+                        "category_debuffs": skill_details["category_debuffs"],
+                        "is_scripted_ai": e_is_scripted,
                         "base_sa_damage": e_base_sa,
                         "peak_atk": e_peak_atk,
                         "peak_sa_damage": e_peak_sa,
@@ -528,6 +675,15 @@ def assemble_stage_boss_summary(
                     "sa_max_per_turn": phase_sa_max_per_turn,
                     "sa_chance_pct": phase_sa_chance,
                     "sa_cooldown": phase_sa_cooldown,
+                    "is_scripted_ai": phase_is_scripted_ai,
+                    "crit_chance_pct": phase_crit_chance,
+                    "crit_def_ignore_pct": phase_crit_def_ignore,
+                    "crit_multiplier": phase_crit_mult,
+                    "ki_sphere_damage": phase_ki_sphere_dmg,
+                    "ki_sphere_damage_type": phase_ki_sphere_dmg_type,
+                    "aura_atk_debuff_pct": phase_aura_atk_debuff,
+                    "category_debuffs": phase_cat_debuffs,
+                    "aoe_damage_2nd": phase_aoe_dmg_2nd,
                     "bosses": bosses,
                 }
             )
@@ -535,4 +691,8 @@ def assemble_stage_boss_summary(
     return summary
 
 
-__all__ = ["assemble_stage_boss_summary", "extract_enemy_skill_modifiers"]
+__all__ = [
+    "assemble_stage_boss_summary",
+    "extract_enemy_skill_details",
+    "extract_enemy_skill_modifiers",
+]

@@ -82,6 +82,9 @@ class BossActionEntry:
     hp_rate_end: int = 100
     atk_rate_1: int = 100
     atk_rate_2: int = 100
+    ai_type: int = 0
+    next_ai_type: int = 0
+    is_scripted: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -105,6 +108,9 @@ class BossActionEntry:
             hp_rate_end=_safe_int(data.get("hp_rate_end"), 100),
             atk_rate_1=_safe_int(data.get("atk_rate_1"), 100),
             atk_rate_2=_safe_int(data.get("atk_rate_2"), 100),
+            ai_type=_safe_int(data.get("ai_type"), 0),
+            next_ai_type=_safe_int(data.get("next_ai_type"), 0),
+            is_scripted=_safe_bool(data.get("is_scripted"), False),
         )
 
 
@@ -117,7 +123,9 @@ class BossSuperAttack:
     category: str = "Other"
     increase_rate: int = 0
     multiplier: float = 0.0
+    multiplier_2nd: float = 0.0
     damage: int = 0
+    damage_2nd: int = 0
     chance_pct: float = 0.0
     max_per_turn: int = 1
     cooldown: int = 0
@@ -145,7 +153,9 @@ class BossSuperAttack:
             category=_safe_str(data.get("category"), "Other"),
             increase_rate=_safe_int(data.get("increase_rate"), 0),
             multiplier=_safe_float(data.get("multiplier"), 0.0),
+            multiplier_2nd=_safe_float(data.get("multiplier_2nd"), 0.0),
             damage=_safe_int(data.get("damage"), 0),
+            damage_2nd=_safe_int(data.get("damage_2nd"), 0),
             chance_pct=_safe_float(data.get("chance_pct"), 0.0),
             max_per_turn=_safe_int(data.get("max_per_turn"), 1),
             cooldown=_safe_int(data.get("cooldown"), 0),
@@ -186,6 +196,14 @@ class BossEnemy:
     sa_crits: bool = False
     disables_dr: bool = False
     disables_crit: bool = False
+    crit_chance_pct: int = 0
+    crit_def_ignore_pct: int = 0
+    crit_multiplier: float = 0.0
+    ki_sphere_damage: int = 0
+    ki_sphere_damage_type: str = ""
+    aura_atk_debuff_pct: int = 0
+    category_debuffs: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+    is_scripted_ai: bool = False
     base_sa_damage: int = 0
     peak_atk: int = 0
     peak_sa_damage: int = 0
@@ -216,6 +234,14 @@ class BossEnemy:
             "sa_crits": self.sa_crits,
             "disables_dr": self.disables_dr,
             "disables_crit": self.disables_crit,
+            "crit_chance_pct": self.crit_chance_pct,
+            "crit_def_ignore_pct": self.crit_def_ignore_pct,
+            "crit_multiplier": self.crit_multiplier,
+            "ki_sphere_damage": self.ki_sphere_damage,
+            "ki_sphere_damage_type": self.ki_sphere_damage_type,
+            "aura_atk_debuff_pct": self.aura_atk_debuff_pct,
+            "category_debuffs": list(self.category_debuffs),
+            "is_scripted_ai": self.is_scripted_ai,
             "base_sa_damage": self.base_sa_damage,
             "peak_atk": self.peak_atk,
             "peak_sa_damage": self.peak_sa_damage,
@@ -301,6 +327,14 @@ class BossEnemy:
             sa_crits=_safe_bool(data.get("sa_crits"), False),
             disables_dr=_safe_bool(data.get("disables_dr"), False),
             disables_crit=_safe_bool(data.get("disables_crit"), False),
+            crit_chance_pct=_safe_int(data.get("crit_chance_pct"), 0),
+            crit_def_ignore_pct=_safe_int(data.get("crit_def_ignore_pct"), 0),
+            crit_multiplier=_safe_float(data.get("crit_multiplier"), 0.0),
+            ki_sphere_damage=_safe_int(data.get("ki_sphere_damage"), 0),
+            ki_sphere_damage_type=_safe_str(data.get("ki_sphere_damage_type"), ""),
+            aura_atk_debuff_pct=_safe_int(data.get("aura_atk_debuff_pct"), 0),
+            category_debuffs=_dict_list(data.get("category_debuffs")),
+            is_scripted_ai=_safe_bool(data.get("is_scripted_ai"), False),
             base_sa_damage=_safe_int(data.get("base_sa_damage"), 0),
             peak_atk=_safe_int(data.get("peak_atk"), 0),
             peak_sa_damage=_safe_int(data.get("peak_sa_damage"), 0),
@@ -359,6 +393,15 @@ class BossPhase:
     sa_max_per_turn: int = 0
     sa_chance_pct: float = 0.0
     sa_cooldown: int = 0
+    is_scripted_ai: bool = False
+    crit_chance_pct: int = 0
+    crit_def_ignore_pct: int = 0
+    crit_multiplier: float = 0.0
+    ki_sphere_damage: int = 0
+    ki_sphere_damage_type: str = ""
+    aura_atk_debuff_pct: int = 0
+    category_debuffs: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+    aoe_damage_2nd: int = 0
     special_skills: list[str] = field(default_factory=list[str])
 
     @property
@@ -586,6 +629,15 @@ class BossPhase:
             "sa_max_per_turn": self.sa_max_per_turn,
             "sa_chance_pct": self.sa_chance_pct,
             "sa_cooldown": self.sa_cooldown,
+            "is_scripted_ai": self.is_scripted_ai,
+            "crit_chance_pct": self.crit_chance_pct,
+            "crit_def_ignore_pct": self.crit_def_ignore_pct,
+            "crit_multiplier": self.crit_multiplier,
+            "ki_sphere_damage": self.ki_sphere_damage,
+            "ki_sphere_damage_type": self.ki_sphere_damage_type,
+            "aura_atk_debuff_pct": self.aura_atk_debuff_pct,
+            "category_debuffs": list(self.category_debuffs),
+            "aoe_damage_2nd": self.aoe_damage_2nd,
             "special_skills": self.special_skills,
             "bosses": [b.to_dict() for b in self.bosses],
         }
@@ -647,6 +699,15 @@ class BossPhase:
             sa_max_per_turn=_safe_int(data.get("sa_max_per_turn"), 0),
             sa_chance_pct=_safe_float(data.get("sa_chance_pct"), 0.0),
             sa_cooldown=_safe_int(data.get("sa_cooldown"), 0),
+            is_scripted_ai=_safe_bool(data.get("is_scripted_ai"), False),
+            crit_chance_pct=_safe_int(data.get("crit_chance_pct"), 0),
+            crit_def_ignore_pct=_safe_int(data.get("crit_def_ignore_pct"), 0),
+            crit_multiplier=_safe_float(data.get("crit_multiplier"), 0.0),
+            ki_sphere_damage=_safe_int(data.get("ki_sphere_damage"), 0),
+            ki_sphere_damage_type=_safe_str(data.get("ki_sphere_damage_type"), ""),
+            aura_atk_debuff_pct=_safe_int(data.get("aura_atk_debuff_pct"), 0),
+            category_debuffs=_dict_list(data.get("category_debuffs")),
+            aoe_damage_2nd=_safe_int(data.get("aoe_damage_2nd"), 0),
             special_skills=list(data.get("special_skills") or []),
         )
 

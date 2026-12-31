@@ -383,3 +383,251 @@ def test_extract_enemy_skill_modifiers_covers_all_audit_patterns() -> None:
     assert mods_misc["sa_crits"] == 1
     assert mods_misc["pct_turn_damage"] == 15
     assert mods_misc["fixed_turn_damage"] == 0
+
+
+def test_stage_parser_extended_enemy_details_and_scripted_ai() -> None:
+    """Verifies all 7 extended enemy fields from DokkanDB Challenge events."""
+    from dokkan_scouter.integrations.dokkandb.stage_parser import (
+        assemble_stage_boss_summary,
+        extract_enemy_skill_details,
+        extract_enemy_skill_modifiers,
+    )
+
+    skills = [
+        {
+            "id": 1,
+            "name": "Critical Hit",
+            "efficacy_type": 26,
+            "calc_option": 2,
+            "probability": 50,
+            "eff_value1": 50,
+            "eff_value2": 70,
+            "description": "Performs a critical hit (50% chance · ignores 70% DEF · 1.9x multiplier)",
+        },
+        {
+            "id": 2,
+            "name": "TEQ Sphere Burn",
+            "efficacy_type": 28,
+            "calc_option": 1,
+            "eff_value1": 100_000,
+            "description": "Enemy receives 100,000 damage per TEQ Ki Sphere obtained",
+        },
+        {
+            "id": 3,
+            "name": "King Cold Aura",
+            "efficacy_type": 24,
+            "calc_option": 2,
+            "eff_value1": 10,
+            "description": "Enemies' ATK -10%",
+        },
+        {
+            "id": 4,
+            "name": "Beerus Weakness",
+            "efficacy_type": 29,
+            "calc_option": 2,
+            "eff_value1": 5,
+            "description": 'Damage reduction rate -5% when a "Realm of Gods" Category character is present',
+        },
+        {
+            "id": 5,
+            "name": "Max HP Burn",
+            "efficacy_type": 28,
+            "calc_option": 2,
+            "eff_value1": 20,
+            "description": "Deals 20% of enemy's max HP as damage to the enemy every turn",
+        },
+    ]
+    mods = extract_enemy_skill_modifiers(skills)
+    assert mods["fixed_turn_damage"] == 0
+    assert mods["pct_turn_damage"] == 20
+    assert mods["sa_crits"] == 1
+
+    details = extract_enemy_skill_details(skills)
+    assert details["crit_chance_pct"] == 50
+    assert details["crit_def_ignore_pct"] == 70
+    assert details["crit_multiplier"] == 1.9
+    assert details["ki_sphere_damage"] == 100_000
+    assert details["ki_sphere_damage_type"] == "TEQ"
+    assert details["aura_atk_debuff_pct"] == 10
+    assert details["category_debuffs"] == [{"stat": "dr", "pct": 5, "category": "Realm of Gods"}]
+
+    summary = assemble_stage_boss_summary(
+        event_id=1784,
+        stage_id=17840055,
+        stage_data={"name": "Red Zone", "quest_name": "Vs. Golden Frieza", "difficulty": 5},
+        parsed_battles=[
+            {
+                "battle_no": 1,
+                "rounds": [
+                    {
+                        "round_no": 1,
+                        "enemies": [
+                            {
+                                "card_id": 3014861,
+                                "ai_type": 100,
+                                "hp": 100_000_000,
+                                "attack": 1_000_000,
+                                "defence": 500_000,
+                                "multi_atk_num": 6,
+                                "enemy_skill_ids": [1, 2, 3, 4, 5],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+        cards_map={
+            3014861: {
+                "id": 3014861,
+                "name": "Golden Frieza",
+                "element": 20,
+                "special_names": ["Golden Death Blaster"],
+                "special_descriptions": ["Causes colossal damage to all enemies"],
+                "special_types": ["Ki Blast"],
+                "special_increase_rates": [200],
+            }
+        },
+        skills_map={s["id"]: s for s in skills},
+        ai_map={
+            100: [
+                {
+                    "ai_type": 100,
+                    "next_ai_type": 101,
+                    "action_type": 2,
+                    "weight": 100,
+                    "max_num_per_turn": 1,
+                    "min_interval": 0,
+                    "attack_order": 0,
+                    "atk_rate_1": 100,
+                    "atk_rate_2": 60,
+                }
+            ],
+            101: [
+                {
+                    "ai_type": 101,
+                    "next_ai_type": 100,
+                    "action_type": 1,
+                    "weight": 100,
+                    "max_num_per_turn": 5,
+                    "min_interval": 0,
+                    "attack_order": -1,
+                    "atk_rate_1": 100,
+                    "atk_rate_2": 100,
+                }
+            ],
+        },
+        element_names={20: "Extreme AGL"},
+    )
+    phase = summary["phases"][0]
+    boss = phase["bosses"][0]
+    assert phase["is_scripted_ai"] is True
+    assert boss["is_scripted_ai"] is True
+    assert boss["pct_turn_damage"] == 20
+    assert boss["sa_crits"] == 1
+    assert boss["crit_chance_pct"] == 50
+    assert boss["crit_def_ignore_pct"] == 70
+    assert boss["crit_multiplier"] == 1.9
+    assert boss["ki_sphere_damage"] == 100_000
+    assert boss["ki_sphere_damage_type"] == "TEQ"
+    assert boss["aura_atk_debuff_pct"] == 10
+    assert boss["category_debuffs"] == [{"stat": "dr", "pct": 5, "category": "Realm of Gods"}]
+    assert boss["super_attacks"][0]["damage"] == 3_000_000
+    assert boss["super_attacks"][0]["damage_2nd"] == 1_800_000
+    assert boss["action_summary"][0]["ai_type"] == 100
+    assert boss["action_summary"][0]["next_ai_type"] == 101
+    assert boss["action_summary"][0]["is_scripted"] is True
+
+    # End-to-end propagation into BossStage -> StageContext -> evaluate_boss_gimmicks
+    from dokkan_scouter.ai.models.boss_models import BossStage
+    from dokkan_scouter.ai.models.card_models import DokkanCard
+    from dokkan_scouter.ai.solver.gimmicks import build_stage_context, evaluate_boss_gimmicks
+
+    stage = BossStage.from_dokkandb(summary)
+    p0 = stage.phases[0]
+    assert p0.is_scripted_ai is True
+    assert p0.crit_chance_pct == 50
+    assert p0.crit_def_ignore_pct == 70
+    assert p0.crit_multiplier == 1.9
+    assert p0.ki_sphere_damage == 100_000
+    assert p0.ki_sphere_damage_type == "TEQ"
+    assert p0.aura_atk_debuff_pct == 10
+    assert p0.aoe_damage_2nd == 1_800_000
+    assert p0.category_debuffs == [{"stat": "dr", "pct": 5, "category": "Realm of Gods"}]
+
+    ctx = build_stage_context(stage)
+    assert ctx is not None
+    ps0 = ctx.phases[0]
+    assert ps0.is_scripted_ai is True
+    assert ps0.crit_def_ignore_pct == 70
+    assert ps0.ki_sphere_damage == 100_000
+    assert ps0.ki_sphere_damage_type == "TEQ"
+    assert ps0.aura_atk_debuff_pct == 10
+    assert ps0.aoe_damage_2nd == 1_800_000
+
+    card = DokkanCard(
+        id=990001,
+        name="TEQ ROG Scouter",
+        rarity=5,
+        element=11,  # Super TEQ
+        card_class="Super",
+        categories=["Realm of Gods"],
+        passive_skill=(
+            "*Basic effect(s)*\n"
+            "- ATK & DEF 250%\n"
+            "- Foresees enemy's Super Attack\n"
+            "- Performs a critical hit\n"
+            "- Recovers 20% HP"
+        ),
+    )
+    _, counters, penalties = evaluate_boss_gimmicks(card, stage, stage_ctx=ctx)
+    assert any("Boss Weakness Category" in c for c in counters)
+    assert any("Aura Counter:" in c for c in counters)
+    assert any("Scripted AI Control:" in c for c in counters)
+    assert any("Ki Sphere Burn Risk:" in p for p in penalties)
+
+    # Real DokkanDB edge cases: eff=22 with empty description (name only),
+    # eff=26 numeric chance/def-ignore without prose, eff=27 stacking crit, eff=30 orb damage
+    edge_mods = extract_enemy_skill_modifiers(
+        [
+            {
+                "name": 'Deactivate "Damage Reduction Rate Boost"',
+                "efficacy_type": 22,
+                "description": "",
+            },
+            {"name": 'Deactivate "Critical Hit"', "efficacy_type": 22, "description": ""},
+            {
+                "name": "Critical Hit",
+                "efficacy_type": 27,
+                "calc_option": 2,
+                "eff_value1": 2,
+                "eff_value2": 50,
+                "description": "Chance +2% per hit (up to 50%)",
+            },
+        ]
+    )
+    assert edge_mods["disables_dr"] == 1
+    assert edge_mods["disables_crit"] == 1
+    assert edge_mods["sa_crits"] == 1
+    edge_details = extract_enemy_skill_details(
+        [
+            {
+                "name": "Critical Hit",
+                "efficacy_type": 26,
+                "calc_option": 2,
+                "eff_value1": 50,
+                "eff_value2": 80,
+                "description": "High chance of performing a critical hit",
+            },
+            {
+                "name": "Ki Sphere Damage",
+                "efficacy_type": 30,
+                "eff_value1": 2,
+                "eff_value2": 100,
+                "description": "Enemy receives 100,000 damage per TEQ Ki Sphere obtained",
+            },
+        ]
+    )
+    assert edge_details["crit_chance_pct"] == 50
+    assert edge_details["crit_def_ignore_pct"] == 80
+    assert edge_details["ki_sphere_damage"] == 100_000
+    assert edge_details["ki_sphere_damage_type"] == "TEQ"
