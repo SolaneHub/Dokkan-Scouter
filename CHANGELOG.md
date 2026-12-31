@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.8.0] - 2026-12-31
+
+### Added
+- **Boss Stage Parsing (`integrations/dokkandb/stage_parser.py`, `ai/models/boss_models.py`)**: parsed scripted AI actions, 2nd SA multipliers/damage, enemy crit chance/DEF ignore, Ki sphere burn damage, aura ATK debuffs, category weakness debuffs, and DokkanDB edge cases (`eff=22` name-only fallback, `eff=27` stacking crit, `eff=30` orb damage).
+- **Card Mechanics Extraction (`ai/models/`, `ai/parsers/`)**: added orb scaling (`atk_per_orb_pct`, `def_per_orb_pct`, `heal_hp_per_orb_pct`), passive/active cleanse, HP boost, exchange skill detection, and standby/domain flags from structured DokkanDB payloads.
+- **Solver Scoring & Damage Simulation (`ai/solver/`)**: integrated 2nd AoE damage and crit DEF ignore into damage simulation, added orb-support candidate bonus, and scored aura counters, boss weakness categories, Ki sphere burn risk, scripted AI scouter synergy, cleanse, HP boost, and orb scaling.
+
+### Fixed
+- **Desktop UI Serialization (`ui/desktop_serializers.py`)**: formatted raw `{passiveImg:...}` tokens into readable labels in `serialize_card` output.
+
 ## [v5.7.3] - 2026-12-31
 
 ### Fixed
