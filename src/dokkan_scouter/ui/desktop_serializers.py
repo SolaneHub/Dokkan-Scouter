@@ -13,6 +13,31 @@ from dokkan_scouter.ui.desktop_tactical import build_unit_eval, extract_rich_kit
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+_PASSIVE_IMG_TAG_RE = re.compile(r"\{passiveimg:([^}]+)\}", re.IGNORECASE)
+_PASSIVE_IMG_DISPLAY: dict[str, str] = {
+    "once": "[Once] ",
+    "forever": "[Permanent] ",
+    "down_r": " down",
+    "down_y": " down",
+    "atk_down": " ATK down",
+    "def_down": " DEF down",
+    "stun": " stun",
+    "astute": " seal",
+}
+
+
+def _format_passive_for_display(text: str) -> str:
+    """Replaces raw DokkanDB ``{passiveImg:...}`` tokens with readable display labels."""
+    if not text or "{" not in text:
+        return text
+    cleaned = _PASSIVE_IMG_TAG_RE.sub(
+        lambda m: _PASSIVE_IMG_DISPLAY.get(m.group(1).strip().lower(), ""),
+        text,
+    )
+    cleaned = cleaned.replace("[Once] [Permanent] ", "[Once, Permanent] ")
+    return "\n".join(" ".join(line.split()) for line in cleaned.splitlines())
+
+
 _ELEMENT_COLORS: dict[int, str] = {
     0: "#3b82f6",  # AGL
     1: "#22c55e",  # TEQ
@@ -178,9 +203,9 @@ def serialize_card(card: Any, *, potential_override: int | None = None) -> dict[
     leader_desc = str(
         getattr(card, "leader_skill", "") or getattr(card, "leader_skill_desc", "") or "-"
     ).strip()
-    passive_desc = str(
-        getattr(card, "passive_skill", "") or getattr(card, "passive_desc", "") or "-"
-    ).strip()
+    passive_desc = _format_passive_for_display(
+        str(getattr(card, "passive_skill", "") or getattr(card, "passive_desc", "") or "-").strip()
+    )
     art_url, bg_url = resolve_art_urls(cid)
     effect_url, cutin_url = resolve_card_fx_urls(cid)
     if potential_override is not None:

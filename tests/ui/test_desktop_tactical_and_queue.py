@@ -892,3 +892,29 @@ def test_build_start_kwargs_and_start_job(tmp_path: Path) -> None:
     assert failed["started_job"]["id"] == j1
     assert failed["started_job"]["status"] == "error"
     assert failed["error"] == "Device busy"
+
+
+def test_serialize_card_strips_raw_passive_img_tags() -> None:
+    """Serialized desktop passive_desc must not expose raw {passiveImg:...} literals."""
+    from dokkan_scouter.ui.desktop_serializers import serialize_card
+
+    card = DokkanCard(
+        id=1032921,
+        name="Goku (UI Sign) + SSBE Vegeta",
+        rarity=5,
+        element=10,
+        passive_skill=(
+            "*Basic effect(s)*\n"
+            "- ATK & DEF 300%{passiveImg:up_g}\n"
+            "*With a Ki Sphere obtained*\n"
+            "- {passiveImg:once}Evades enemy's attack\n"
+            "*For every attack received*\n"
+            "- {passiveImg:once}{passiveImg:forever}Damage reduction rate 10%{passiveImg:down_r}"
+        ),
+    )
+    payload = serialize_card(card)
+    desc = payload["passive_summary"]
+    assert "{passiveImg:" not in desc
+    assert "ATK & DEF 300%" in desc
+    assert "[Once] Evades enemy's attack" in desc
+    assert "[Once, Permanent] Damage reduction rate 10% down" in desc
