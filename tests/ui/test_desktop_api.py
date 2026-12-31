@@ -411,7 +411,9 @@ def test_desktop_api_category_pool_does_not_short_circuit_on_6_warm_cards(
     desktop_api: tuple[DesktopScouterApi, FakeDesktopEngine],
     monkeypatch: Any,
 ) -> None:
-    """Category missions must load & merge older category cards even when warm pool has >= 6."""
+    """Category missions return cached cards immediately and hydrate the full category in background."""
+    import time
+
     from dokkan_scouter.ai.models.card_models import DokkanCard
     from dokkan_scouter.ui import desktop_api as mod
 
@@ -430,15 +432,19 @@ def test_desktop_api_category_pool_does_not_short_circuit_on_6_warm_cards(
 
     def _fake_loader(_ddb: Any, **kwargs: Any) -> list[DokkanCard]:
         calls.append(kwargs)
-        return [older_card]
+        return [older_card] if kwargs.get("max_uncached_fetches") is None else []
 
     monkeypatch.setattr(mod, "load_catalog_pool", _fake_loader)
     pool1 = api._resolve_category_pool([7], ["Resurrected Warriors"], has_partial=False)  # pyright: ignore[reportPrivateUsage]
+    assert [c.id for c in pool1] == [100 + i for i in range(6)]
+    for _ in range(50):
+        if api._category_pool_cache:  # pyright: ignore[reportPrivateUsage]
+            break
+        time.sleep(0.01)
     pool2 = api._resolve_category_pool([7], ["Resurrected Warriors"], has_partial=False)  # pyright: ignore[reportPrivateUsage]
-    assert len(calls) == 1
-    assert calls[0]["max_uncached_fetches"] is None
-    assert 1028811 in {c.id for c in pool1}
-    assert pool1 == pool2
+    assert any(c.get("max_uncached_fetches") == 0 for c in calls)
+    assert any(c.get("max_uncached_fetches") is None for c in calls)
+    assert 1028811 in {c.id for c in pool2}
 
 
 def test_desktop_api_hydrates_missing_owned_ids_on_demand(

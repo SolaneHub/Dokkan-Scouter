@@ -75,6 +75,7 @@ class DesktopScouterApi:
         self._category_pool_cache: dict[
             tuple[tuple[int, ...], tuple[str, ...], bool], list[Any]
         ] = {}
+        self._category_hydrating: set[tuple[tuple[int, ...], tuple[str, ...], bool]] = set()
         self._extra_cards_cache: dict[int, Any] = {}
         self._catalog_warming: bool = False
         self._catalog_lock = threading.Lock()
@@ -393,6 +394,67 @@ class DesktopScouterApi:
                     matched.append(card)
         return matched
 
+    def _merge_category_pool(
+        self,
+        warm_pool: list[Any],
+        matched_in_mem: list[Any],
+        disk_pool: list[Any],
+        *,
+        has_partial: bool,
+    ) -> list[Any]:
+        seen_ids: set[int] = set()
+        merged: list[Any] = []
+        base_seq = [*matched_in_mem, *disk_pool, *(warm_pool if has_partial else ())]
+        for card in base_seq:
+            cid = int(getattr(card, "card_id", getattr(card, "id", 0)) or 0)
+            if cid > 0 and cid not in seen_ids:
+                seen_ids.add(cid)
+                merged.append(card)
+        return merged if len(merged) >= 6 else warm_pool
+
+    def _start_category_hydration(
+        self,
+        cache_key: tuple[tuple[int, ...], tuple[str, ...], bool],
+        cat_ids: list[int] | None,
+        cat_names: list[str] | None,
+        warm_pool: list[Any],
+        matched_in_mem: list[Any],
+        *,
+        has_partial: bool,
+    ) -> None:
+        with self._catalog_lock:
+            if cache_key in self._category_pool_cache or cache_key in self._category_hydrating:
+                return
+            self._category_hydrating.add(cache_key)
+
+        def _worker() -> None:
+            try:
+                disk_pool = load_catalog_pool(
+                    self._engine.dokkandb,
+                    category_ids=cat_ids or None,
+                    required_category_names=cat_names or None,
+                    strict_category_filter=not has_partial,
+                    max_uncached_fetches=None,
+                )
+                if disk_pool:
+                    merged = self._merge_category_pool(
+                        warm_pool,
+                        matched_in_mem,
+                        disk_pool,
+                        has_partial=has_partial,
+                    )
+                    with self._catalog_lock:
+                        self._category_pool_cache[cache_key] = merged
+            finally:
+                with self._catalog_lock:
+                    self._category_hydrating.discard(cache_key)
+
+        threading.Thread(
+            target=_worker,
+            name="category-pool-hydrate",
+            daemon=True,
+        ).start()
+
     def _resolve_category_pool(
         self,
         cat_ids: list[int] | None,
@@ -412,25 +474,29 @@ class DesktopScouterApi:
         if cached_cat is not None:
             return cached_cat
 
+        # Read already-cached category cards synchronously (zero network blocking).
         disk_pool = load_catalog_pool(
             self._engine.dokkandb,
             category_ids=cat_ids or None,
             required_category_names=cat_names or None,
             strict_category_filter=not has_partial,
-            max_uncached_fetches=None,
+            max_uncached_fetches=0,
         )
-        seen_ids: set[int] = set()
-        merged: list[Any] = []
-        base_seq = [*matched_in_mem, *disk_pool, *(warm_pool if has_partial else ())]
-        for card in base_seq:
-            cid = int(getattr(card, "card_id", getattr(card, "id", 0)) or 0)
-            if cid > 0 and cid not in seen_ids:
-                seen_ids.add(cid)
-                merged.append(card)
-        result = merged if len(merged) >= 6 else warm_pool
-        if disk_pool:
-            with self._catalog_lock:
-                self._category_pool_cache[cache_key] = result
+        result = self._merge_category_pool(
+            warm_pool,
+            matched_in_mem,
+            disk_pool,
+            has_partial=has_partial,
+        )
+        # Hydrate remaining uncached cards of this category in background to avoid 30s timeouts.
+        self._start_category_hydration(
+            cache_key,
+            cat_ids,
+            cat_names,
+            warm_pool,
+            matched_in_mem,
+            has_partial=has_partial,
+        )
         return result
 
     def _hydrate_missing_owned_cards(self, missing_ids: set[int]) -> list[Any]:
