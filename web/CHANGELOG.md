@@ -5,6 +5,11 @@ All notable changes to **Dokkan-Scouter Web (Event Clearing)** will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the web app follows independent Semantic Versioning (`web-vX.Y.Z`, tracked in `src/dokkan_scouter/_version.py` as `__web_version__`).
 
+## [web-v1.5.7] - 2026-12-31
+
+### Changed
+- **Web Data (`web/data/cards.json`, `web/data/events.json`)**: synced DokkanDB catalog and event bundles (459 cards enriched with leader skills, passive summaries, kit tags, scores, and DEF values; 17 events updated with refreshed stage/phase data).
+
 ## [web-v1.5.6] - 2026-12-31
 
 ### Fixed
