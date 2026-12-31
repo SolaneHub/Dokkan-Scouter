@@ -793,3 +793,32 @@ def test_desktop_js_syntax_if_node_available() -> None:
         assert proc.returncode == 0, (
             f"JS syntax error in {js_file.name}:\n{proc.stderr or proc.stdout}"
         )
+
+
+def test_css_relative_asset_urls_resolve() -> None:
+    """Verify every relative url(...) in web and desktop UI CSS files resolves to an existing file."""
+    repo_root = SRC_DIR.parents[1]
+    css_dirs = (
+        repo_root / "web" / "styles",
+        SRC_DIR / "assets" / "ui" / "styles",
+    )
+    css_files = sorted(css_file for css_dir in css_dirs for css_file in css_dir.rglob("*.css"))
+    assert css_files, "No CSS files found in web/styles/ or src/dokkan_scouter/assets/ui/styles/"
+
+    url_pattern = re.compile(r"url\(\s*(['\"]?)([^'\")]+)\1\s*\)", re.IGNORECASE)
+    ignored_prefixes = ("data:", "http://", "https://", "/api/", "#")
+    missing: list[str] = []
+
+    for css_file in css_files:
+        content = css_file.read_text(encoding="utf-8")
+        for match in url_pattern.finditer(content):
+            raw_url = match.group(2).strip()
+            if not raw_url or raw_url.lower().startswith(ignored_prefixes):
+                continue
+            clean_url = raw_url.split("?", 1)[0].split("#", 1)[0]
+            target = (css_file.parent / clean_url).resolve()
+            if not target.is_file():
+                rel = css_file.relative_to(repo_root).as_posix()
+                missing.append(f"{rel}: url({raw_url}) -> {target}")
+
+    assert not missing, "Unresolved relative CSS asset URLs:\n" + "\n".join(missing)
