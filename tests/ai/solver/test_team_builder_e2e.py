@@ -15,9 +15,12 @@ from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
 from dokkan_scouter.ai.combat.card_heuristics import is_slot1_viable
 from dokkan_scouter.ai.combat.leader_coverage import is_covered_by_leader
+from dokkan_scouter.ai.combat.rotations import select_best_friend_leader
 from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
-from dokkan_scouter.ai.models.card_models import DokkanCard
+from dokkan_scouter.ai.models.card_models import CardForm, DokkanCard
+from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec, PassiveTags
 from dokkan_scouter.ai.models.team_models import TeamRecommendation
+from dokkan_scouter.ai.solver.engine import CandidateEvaluation
 from dokkan_scouter.ai.solver.team_builder import TeamBuilder
 
 if TYPE_CHECKING:
@@ -495,9 +498,6 @@ def test_blackbox_extreme_boss_lethal_phase_survival() -> None:
     - Slot 1 of Rotation A and Rotation B strictly contain units with Guard or DR >= 60%.
     - The assigned team leader confers at least 170% boost to all 6 units.
     """
-    from dokkan_scouter.ai.models.card_models import CardForm
-    from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec, PassiveTags
-
     boss = BossStage(
         stage_id=9901,
         event_id=901,
@@ -571,23 +571,7 @@ def test_blackbox_extreme_boss_lethal_phase_survival() -> None:
 
     # 38 glass cannons / offensive floaters (DR < 60%, no Guard)
     pool.extend(
-        DokkanCard(
-            id=i,
-            name=f"Pure Saiyan Warrior {i}",
-            categories=["Pure Saiyans"],
-            category_ids=[17],
-            passive_skill="ATK +180%, DEF +100%",
-            base_form=CardForm(
-                form_id=i,
-                form_name=f"Pure Saiyan Warrior {i}",
-                element=12,
-                passive_tags=PassiveTags(
-                    slot1_viable=False,
-                    has_guard=False,
-                    dr_base_percent=20,
-                ),
-            ),
-        )
+        _e2e_unit(i, f"Pure Saiyan Warrior {i}", [17], el=12, dr=20, cats=["Pure Saiyans"])
         for i in range(103, 141)
     )
 
@@ -624,8 +608,6 @@ def test_blackbox_box_constrained_mission_solver() -> None:
     - All multi-category mission quotas are fulfilled.
     - All team cards receive leader skill coverage.
     """
-    from dokkan_scouter.ai.models.card_models import CardForm
-    from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec, PassiveTags
     from dokkan_scouter.ai.solver.mission_solver import ChallengeMission, MissionBatch
 
     lead_spec = LeaderSkillSpec(
@@ -635,158 +617,31 @@ def test_blackbox_box_constrained_mission_solver() -> None:
     )
 
     # Tightly constrained box: 12 cards total
+    pure = ["Pure Saiyans"]
+    sup = ["Super Saiyans"]
+    both = ["Pure Saiyans", "Super Saiyans"]
+    hyb = ["Hybrid Saiyans"]
     box: list[DokkanCard] = [
-        # Leader: Pure Saiyans + Super Saiyans
-        DokkanCard(
-            id=201,
-            name="Hybrid Lead Pure and Super",
-            categories=["Pure Saiyans", "Super Saiyans"],
-            category_ids=[17, 18],
-            leader_spec=lead_spec,
-            leader_skill='"Pure Saiyans" or "Super Saiyans" Ki +3, ATK & DEF +170%',
-            base_form=CardForm(
-                form_id=201,
-                form_name="Hybrid Lead Pure and Super",
-                element=10,
-                passive_tags=PassiveTags(has_guard=True, slot1_viable=True),
-            ),
+        _e2e_unit(
+            201,
+            "Hybrid Lead Pure and Super",
+            [17, 18],
+            cats=both,
+            guard=True,
+            slot1=True,
+            lead_spec=lead_spec,
         ),
-        # 3 pure-only units
-        DokkanCard(
-            id=202,
-            name="Pure Fighter 1",
-            categories=["Pure Saiyans"],
-            category_ids=[17],
-            base_form=CardForm(
-                form_id=202,
-                form_name="Pure Fighter 1",
-                element=10,
-                passive_tags=PassiveTags(has_guard=True, slot1_viable=True),
-            ),
-        ),
-        DokkanCard(
-            id=203,
-            name="Pure Fighter 2",
-            categories=["Pure Saiyans"],
-            category_ids=[17],
-            base_form=CardForm(
-                form_id=203,
-                form_name="Pure Fighter 2",
-                element=11,
-                passive_tags=PassiveTags(dr_base_percent=50),
-            ),
-        ),
-        DokkanCard(
-            id=204,
-            name="Pure Fighter 3",
-            categories=["Pure Saiyans"],
-            category_ids=[17],
-            base_form=CardForm(
-                form_id=204,
-                form_name="Pure Fighter 3",
-                element=12,
-                passive_tags=PassiveTags(dr_base_percent=50),
-            ),
-        ),
-        # 2 super-only units
-        DokkanCard(
-            id=205,
-            name="Super Fighter 1",
-            categories=["Super Saiyans"],
-            category_ids=[18],
-            base_form=CardForm(
-                form_id=205,
-                form_name="Super Fighter 1",
-                element=13,
-                passive_tags=PassiveTags(dr_base_percent=40),
-            ),
-        ),
-        DokkanCard(
-            id=206,
-            name="Super Fighter 2",
-            categories=["Super Saiyans"],
-            category_ids=[18],
-            base_form=CardForm(
-                form_id=206,
-                form_name="Super Fighter 2",
-                element=14,
-                passive_tags=PassiveTags(dr_base_percent=40),
-            ),
-        ),
-        # 3 dual category units
-        DokkanCard(
-            id=207,
-            name="Dual Saiyan 1",
-            categories=["Pure Saiyans", "Super Saiyans"],
-            category_ids=[17, 18],
-            base_form=CardForm(
-                form_id=207,
-                form_name="Dual Saiyan 1",
-                element=10,
-                passive_tags=PassiveTags(dr_base_percent=40),
-            ),
-        ),
-        DokkanCard(
-            id=208,
-            name="Dual Saiyan 2",
-            categories=["Pure Saiyans", "Super Saiyans"],
-            category_ids=[17, 18],
-            base_form=CardForm(
-                form_id=208,
-                form_name="Dual Saiyan 2",
-                element=11,
-                passive_tags=PassiveTags(dr_base_percent=40),
-            ),
-        ),
-        DokkanCard(
-            id=209,
-            name="Dual Saiyan 3",
-            categories=["Pure Saiyans", "Super Saiyans"],
-            category_ids=[17, 18],
-            base_form=CardForm(
-                form_id=209,
-                form_name="Dual Saiyan 3",
-                element=12,
-                passive_tags=PassiveTags(dr_base_percent=40),
-            ),
-        ),
-        # 3 off-category units
-        DokkanCard(
-            id=210,
-            name="Hybrid Saiyan 1",
-            categories=["Hybrid Saiyans"],
-            category_ids=[19],
-            base_form=CardForm(
-                form_id=210,
-                form_name="Hybrid Saiyan 1",
-                element=13,
-                passive_tags=PassiveTags(dr_base_percent=30),
-            ),
-        ),
-        DokkanCard(
-            id=211,
-            name="Hybrid Saiyan 2",
-            categories=["Hybrid Saiyans"],
-            category_ids=[19],
-            base_form=CardForm(
-                form_id=211,
-                form_name="Hybrid Saiyan 2",
-                element=14,
-                passive_tags=PassiveTags(dr_base_percent=30),
-            ),
-        ),
-        DokkanCard(
-            id=212,
-            name="Realm of Gods 1",
-            categories=["Realm of Gods"],
-            category_ids=[20],
-            base_form=CardForm(
-                form_id=212,
-                form_name="Realm of Gods 1",
-                element=10,
-                passive_tags=PassiveTags(dr_base_percent=30),
-            ),
-        ),
+        _e2e_unit(202, "Pure Fighter 1", [17], cats=pure, guard=True, slot1=True),
+        _e2e_unit(203, "Pure Fighter 2", [17], el=11, cats=pure, dr=50),
+        _e2e_unit(204, "Pure Fighter 3", [17], el=12, cats=pure, dr=50),
+        _e2e_unit(205, "Super Fighter 1", [18], el=13, cats=sup, dr=40),
+        _e2e_unit(206, "Super Fighter 2", [18], el=14, cats=sup, dr=40),
+        _e2e_unit(207, "Dual Saiyan 1", [17, 18], el=10, cats=both, dr=40),
+        _e2e_unit(208, "Dual Saiyan 2", [17, 18], el=11, cats=both, dr=40),
+        _e2e_unit(209, "Dual Saiyan 3", [17, 18], el=12, cats=both, dr=40),
+        _e2e_unit(210, "Hybrid Saiyan 1", [19], el=13, cats=hyb, dr=30),
+        _e2e_unit(211, "Hybrid Saiyan 2", [19], el=14, cats=hyb, dr=30),
+        _e2e_unit(212, "Realm of Gods 1", [20], el=10, cats=["Realm of Gods"], dr=30),
     ]
 
     # Multi-category mission requirement: at least 3 Pure Saiyans and at least 3 Super Saiyans
@@ -829,3 +684,145 @@ def test_blackbox_box_constrained_mission_solver() -> None:
         covered, boost, _ = is_covered_by_leader(member, team_rec.leader)
         assert covered is True
         assert boost >= 170.0
+
+
+_SPEC_200 = LeaderSkillSpec(
+    main_category_ids=[10, 20], extra_category_ids=[30], base_boost_pct=170, extra_boost_pct=30
+)
+
+
+def _e2e_unit(
+    cid: int,
+    name: str,
+    cids: list[int],
+    *,
+    el: int = 10,
+    dr: int = 0,
+    guard: bool = False,
+    dodge: int = 0,
+    support: bool = False,
+    slot1: bool = False,
+    links: list[str] | None = None,
+    lead_spec: LeaderSkillSpec | None = None,
+    cats: list[str] | None = None,
+) -> DokkanCard:
+    tags = PassiveTags(
+        slot1_viable=slot1,
+        dr_base_percent=dr,
+        has_guard=guard,
+        dodge_chance_percent=dodge,
+        has_support=support,
+    )
+    lk = links or ["Super Saiyan", "Prepared for Battle", "Fierce Battle"]
+    bf = CardForm(form_id=cid, element=el, passive_tags=tags)
+    return DokkanCard(
+        id=cid,
+        name=name,
+        element=el,
+        rarity=5,
+        category_ids=cids,
+        categories=cats or [],
+        leader_spec=lead_spec,
+        links=lk,
+        base_form=bf,
+    )
+
+
+@pytest.mark.parametrize("excluded", [None, {1002, 1003}], ids=["default", "with-exclusions"])
+def test_shortlist_ordering_and_exclusions(excluded: set[int] | None) -> None:
+    """TeamBuilder shortlist returns top-K descending evaluations honoring exclusions."""
+    leader = _e2e_unit(1001, "LR Vegito Blue", [10, 20, 30], el=0, lead_spec=_SPEC_200)
+    pool = [
+        leader,
+        _e2e_unit(1002, "Beast Gohan", [10], el=3, dr=60, guard=True, slot1=True),
+        _e2e_unit(1003, "MUI Goku", [10, 30], el=0, dodge=70),
+        _e2e_unit(1004, "SSGSS Vegeta", [10], el=2, dr=50, guard=True, slot1=True),
+        _e2e_unit(1005, "Whis", [10, 30], el=0, support=True, dodge=50, links=["Shocking Speed"]),
+        _e2e_unit(1006, "Piccolo", [10], el=1, dr=50, slot1=True, links=["Fierce Battle"]),
+    ]
+    boss = BossStage(
+        stage_id=101,
+        event_id=10,
+        event_name="Red Zone: Movie Bosses",
+        stage_name="Stage 8: Broly",
+        difficulty=10,
+        phases=[
+            BossPhase(phase_index=1, element=0, element_name="AGL"),
+            BossPhase(phase_index=2, element=3, element_name="STR", cancels_dodge=True),
+        ],
+    )
+    shortlist = TeamBuilder().get_top_candidates(
+        candidate_pool=pool, leader=leader, boss_stage=boss, top_k=5, exclude_ids=excluded
+    )
+    assert 0 < len(shortlist) <= 5
+    assert [ev.score for ev in shortlist] == sorted((ev.score for ev in shortlist), reverse=True)
+    for ev in shortlist:
+        assert isinstance(ev, CandidateEvaluation)
+        assert ev.card.id != leader.id
+        assert not excluded or ev.card.id not in excluded
+        assert ev.score != 0.0
+        assert ev.lead_boost_pct >= 150.0
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected_id"),
+    [
+        ("identical_priority", 1001),
+        ("compatible_other", 7777),
+        ("incompatible_fallback", 1001),
+        ("empty_fallback", 1001),
+    ],
+)
+def test_friend_leader_selection_hierarchy(mode: str, expected_id: int) -> None:
+    """Friend selection prefers identical lead, then compatible, else falls back to own lead."""
+    leader = _e2e_unit(1001, "LR Vegito Blue", [10, 20, 30], lead_spec=_SPEC_200)
+    team = [leader, *(_e2e_unit(2000 + i, f"S{i}", [10, 20]) for i in range(5))]
+    spec_170 = LeaderSkillSpec(main_category_ids=[10], base_boost_pct=170)
+    spec_bad = LeaderSkillSpec(main_category_ids=[999], base_boost_pct=170)
+    pools: dict[str, list[DokkanCard]] = {
+        "identical_priority": [
+            _e2e_unit(9999, "Other", [10, 20, 30], lead_spec=_SPEC_200),
+            _e2e_unit(1001, "LR Vegito Blue", [10, 20, 30], lead_spec=_SPEC_200),
+        ],
+        "compatible_other": [_e2e_unit(7777, "Compat", [10], lead_spec=spec_170)],
+        "incompatible_fallback": [_e2e_unit(8888, "Bad", [999], lead_spec=spec_bad)],
+        "empty_fallback": [],
+    }
+    selected = select_best_friend_leader(team, pools[mode])
+    assert (selected.id, selected.is_friend_leader) == (expected_id, True)
+
+
+@pytest.mark.parametrize(
+    ("friend_id", "friend_links", "sub_dr"),
+    [
+        (4001, ["Super Saiyan", "Prepared for Battle"], 50),
+        (6001, ["Super Saiyan", "Prepared for Battle", "Fierce Battle", "Warrior Gods"], 40),
+    ],
+    ids=["standard-links", "high-synergy-links"],
+)
+def test_lower_boost_friend_is_floated_behind_core_starters(
+    friend_id: int, friend_links: list[str], sub_dr: int
+) -> None:
+    """Lower-boost friend leader is always floated even when it shares superior links."""
+    cats_all = ["Realm of Gods", "Future Saga"]
+    leader = _e2e_unit(1001, "LR Vegito Blue", [10, 20, 30], lead_spec=_SPEC_200, cats=cats_all)
+    subs = [
+        _e2e_unit(3000 + i, f"S{i}", [10, 20, 30], dr=sub_dr, guard=True, slot1=True, cats=cats_all)
+        for i in range(5)
+    ]
+    spec_170 = LeaderSkillSpec(main_category_ids=[10], base_boost_pct=170)
+    friend = _e2e_unit(
+        friend_id,
+        "Friend Lower Boost",
+        [10],
+        dr=sub_dr,
+        guard=True,
+        slot1=True,
+        links=friend_links,
+        lead_spec=spec_170,
+        cats=["Realm of Gods"],
+    )
+    rec = TeamBuilder().build_team_plan([leader, *subs], friend_leader=friend)
+    assert (rec.friend_leader.is_friend_leader, rec.friend_leader.id) == (True, friend_id)
+    assert friend_id in [f.id for f in rec.floaters]
+    assert rec.tactical_analysis

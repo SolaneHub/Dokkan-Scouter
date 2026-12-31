@@ -7,8 +7,6 @@ from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
 from dokkan_scouter.ai.combat.rotations import optimize_rotations_for_team
 from dokkan_scouter.ai.combat.stats_engine import (
-    StructuredCardMechanics,
-    StructuredDefenseProfile,
     compute_card_mechanics,
     compute_defense_profile,
     compute_multi_form_profiles,
@@ -272,51 +270,112 @@ def test_parse_standby_and_multi_form_hydration() -> None:
     assert profs[4029111].pre_hit_dr == 60.0
 
 
-def test_solver_uses_unlocked_transformed_form_in_late_phases(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_solver_uses_unlocked_transformed_form_in_late_phases() -> None:
     """In Phase 3+, solver simulates damage using the unlocked transformed form's 55% profile."""
-    base_prof = StructuredDefenseProfile(
-        base_def_55=12_000,
-        pre_attack_def=200_000.0,
-        post_attack_def=300_000.0,
-        pre_hit_dr=20.0,
-        post_attack_dr=20.0,
-        pre_hit_guard=False,
-        post_attack_guard=False,
-        dodge_chance=0.0,
-        int_free_dodge=0.0,
-        link_def_pct=0.0,
-        temp_guard_turns=0,
-        temp_dr_turns=0,
+    stub = FakeDokkanDBClient(catalog=[])
+    stub.register_card_bundle(
+        1099991,
+        card={
+            "id": 1099991,
+            "name": "Transforming Hero",
+            "rarity": 5,
+            "element": 10,
+            "transformation_ids": [4099991],
+        },
+        stats={"card_id": 1099991, "def_table_max": {"55": 12_000}},
+        passive={
+            "variants": [
+                {
+                    "variant": "base",
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 3,
+                            "calc_option": 2,
+                            "eff_value1": 200,
+                            "eff_value2": 200,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 13,
+                            "calc_option": 2,
+                            "eff_value1": 80,
+                            "causality_rows": [],
+                        },
+                    ],
+                }
+            ]
+        },
     )
-    trans_prof = StructuredDefenseProfile(
-        base_def_55=12_000,
-        pre_attack_def=400_000.0,
-        post_attack_def=800_000.0,
-        pre_hit_dr=70.0,
-        post_attack_dr=70.0,
-        pre_hit_guard=True,
-        post_attack_guard=True,
-        dodge_chance=0.0,
-        int_free_dodge=0.0,
-        link_def_pct=0.0,
-        temp_guard_turns=0,
-        temp_dr_turns=0,
+    stub.register_card_bundle(
+        4099991,
+        card={"id": 4099991, "name": "Transformed Hero", "rarity": 5, "element": 10},
+        stats={"card_id": 4099991, "def_table_max": {"55": 12_000}},
+        passive={
+            "variants": [
+                {
+                    "variant": "base",
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 3,
+                            "calc_option": 2,
+                            "eff_value1": 400,
+                            "eff_value2": 400,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 13,
+                            "calc_option": 2,
+                            "eff_value1": 30,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 78,
+                            "calc_option": 0,
+                            "eff_value1": 1,
+                            "causality_rows": [],
+                        },
+                    ],
+                }
+            ]
+        },
     )
-
-    def _fake_struct(*_a: object, **_kw: object) -> StructuredDefenseProfile:
-        return base_prof
-
-    def _fake_mech(*_a: object, **_kw: object) -> StructuredCardMechanics:
-        return StructuredCardMechanics(transformation_ids=(4099991,))
-
-    def _fake_multi(*_a: object, **_kw: object) -> dict[int, StructuredDefenseProfile]:
-        return {1099991: base_prof, 4099991: trans_prof}
-
-    monkeypatch.setattr("dokkan_scouter.ai.solver.scoring.try_structured_profile", _fake_struct)
-    monkeypatch.setattr("dokkan_scouter.ai.solver.scoring.try_card_mechanics", _fake_mech)
-    monkeypatch.setattr("dokkan_scouter.ai.solver.scoring.try_multi_form_profiles", _fake_multi)
+    stub.register_card_bundle(
+        1099992,
+        card={"id": 1099992, "name": "Base Only Hero", "rarity": 5, "element": 10},
+        stats={"card_id": 1099992, "def_table_max": {"55": 12_000}},
+        passive={
+            "variants": [
+                {
+                    "variant": "base",
+                    "rows": [
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 3,
+                            "calc_option": 2,
+                            "eff_value1": 200,
+                            "eff_value2": 200,
+                            "causality_rows": [],
+                        },
+                        {
+                            "exec_timing_type": 1,
+                            "efficacy_type": 13,
+                            "calc_option": 2,
+                            "eff_value1": 80,
+                            "causality_rows": [],
+                        },
+                    ],
+                }
+            ]
+        },
+    )
+    assert (
+        hydrate_defense_profiles([1099991, 1099992], include_transformations=True, client=stub) == 3
+    )
 
     card = DokkanCard(
         id=1099991,
@@ -329,6 +388,15 @@ def test_solver_uses_unlocked_transformed_form_in_late_phases(
         transformations=[
             CardForm(form_id=4099991, form_index=1, form_name="Transformed Hero", min_turn=5)
         ],
+    )
+    base_only_card = DokkanCard(
+        id=1099992,
+        name="Base Only Hero",
+        rarity=5,
+        element=10,
+        category_ids=[1],
+        leader_spec=LeaderSkillSpec(main_category_ids=[1], base_boost_pct=200.0),
+        passive_skill="ATK & DEF +200%; reduces damage received by 20%",
     )
     stage = BossStage.from_dict(
         {
@@ -348,11 +416,14 @@ def test_solver_uses_unlocked_transformed_form_in_late_phases(
             ],
         }
     )
-    ev = DokkanConstraintSolver().evaluate_card(card, card, boss_stage=stage)
-    # In F3 (Turn ~5), transformed form (Guard + 70% DR + 400k DEF) takes [(4M * 0.8 * 0.3) - 400k] * 0.5 = 280k!
-    # Without multi-form, base form (20% DR, no Guard, 200k DEF) would have taken 3.0M!
+    solver = DokkanConstraintSolver(dokkandb=stub)
+    ev = solver.evaluate_card(card, card, boss_stage=stage)
+    ev_base_only = solver.evaluate_card(base_only_card, base_only_card, boss_stage=stage)
+    # In F3 (Turn ~5), transformed form (Guard + 70% DR + 55% DEF) takes far less damage than base form (20% DR, no Guard).
     assert ev.estimated_damage_taken is not None
+    assert ev_base_only.estimated_damage_taken is not None
     assert ev.estimated_damage_taken < 800_000
+    assert ev.estimated_damage_taken < ev_base_only.estimated_damage_taken
 
 
 def test_finish_skill_parsed_and_scored_from_standby_form_json() -> None:

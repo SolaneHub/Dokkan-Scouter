@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
@@ -16,12 +16,21 @@ from dokkan_scouter.ai.combat.card_heuristics import (
 )
 from dokkan_scouter.ai.combat.leader_coverage import is_covered_by_leader
 from dokkan_scouter.ai.combat.rotations import (
+    evaluate_rotation_pair,
     optimize_rotations_for_team,
     select_best_friend_leader,
 )
-from dokkan_scouter.ai.combat.synergy import rate_sub_unit
+from dokkan_scouter.ai.combat.synergy import (
+    calculate_link_synergy,
+    calculate_slot1_def_priority,
+    calculate_slot2_partner_weight,
+    rate_sub_unit,
+)
+from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
 from dokkan_scouter.ai.models.card_models import CardForm, DokkanCard
 from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec, PassiveTags
+from dokkan_scouter.ai.models.team_models import RotationPair
+from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
 from dokkan_scouter.ai.solver.mission_solver import (
     MissionBatch,
     MissionBundler,
@@ -34,37 +43,58 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+def _mk_card(
+    cid: int,
+    name: str,
+    *,
+    cats: list[str] | None = None,
+    cids: list[int] | None = None,
+    links: list[str] | None = None,
+    el: int = 0,
+    rarity: int = 4,
+    lead: str = "",
+    lead_spec: LeaderSkillSpec | None = None,
+    passive: str = "",
+    sa: str = "",
+    tank: bool = False,
+    rainbow: bool = False,
+    cls: str = "",
+) -> DokkanCard:
+    return DokkanCard(
+        id=cid,
+        name=name,
+        element=el,
+        rarity=rarity,
+        card_class=cls,
+        categories=cats or [],
+        category_ids=cids or [],
+        links=links or [],
+        leader_skill=lead,
+        leader_spec=lead_spec,
+        passive_skill=passive,
+        super_attack=sa,
+        is_tank_override=tank,
+        is_rainbow=rainbow,
+    )
+
+
 class TestDokkanAI:
     """Compact end-to-end AI pipeline tests covering unique contracts and integration paths."""
 
+    @pytest.mark.fast
     def test_rotation_optimizer_respects_tank_override(self) -> None:
         cards = [
-            DokkanCard(
-                id=1,
-                name="Tank A",
-                is_tank_override=True,
-                links=["Super Saiyan", "Prepared for Battle"],
-            ),
-            DokkanCard(
-                id=2,
-                name="Attacker A",
-                is_tank_override=False,
+            _mk_card(1, "Tank A", tank=True, links=["Super Saiyan", "Prepared for Battle"]),
+            _mk_card(
+                2,
+                "Attacker A",
+                tank=False,
                 links=["Super Saiyan", "Prepared for Battle", "Fierce Battle"],
             ),
-            DokkanCard(
-                id=3,
-                name="Tank B",
-                is_tank_override=True,
-                links=["Shocking Speed", "Big Bad Bosses"],
-            ),
-            DokkanCard(
-                id=4,
-                name="Attacker B",
-                is_tank_override=False,
-                links=["Shocking Speed", "Big Bad Bosses"],
-            ),
-            DokkanCard(id=5, name="Floater 1", links=["Fierce Battle"]),
-            DokkanCard(id=6, name="Floater 2", links=["Prepared for Battle"]),
+            _mk_card(3, "Tank B", tank=True, links=["Shocking Speed", "Big Bad Bosses"]),
+            _mk_card(4, "Attacker B", tank=False, links=["Shocking Speed", "Big Bad Bosses"]),
+            _mk_card(5, "Floater 1", links=["Fierce Battle"]),
+            _mk_card(6, "Floater 2", links=["Prepared for Battle"]),
         ]
 
         rot_a, rot_b, floaters = optimize_rotations_for_team(cards)
@@ -78,17 +108,13 @@ class TestDokkanAI:
     def test_team_builder_algorithmic_fallback(self) -> None:
         tb = TeamBuilder()
         cards = [
-            DokkanCard(
-                id=1,
-                name="Leader",
-                leader_skill="Super Heroes Ki +3 HP, ATK & DEF +200%",
+            _mk_card(
+                1,
+                "Leader",
+                lead="Super Heroes Ki +3 HP, ATK & DEF +200%",
                 links=["Super Saiyan"],
             ),
-            DokkanCard(id=2, name="Sub 1", links=["Super Saiyan"]),
-            DokkanCard(id=3, name="Sub 2", links=["Super Saiyan"]),
-            DokkanCard(id=4, name="Sub 3", links=["Super Saiyan"]),
-            DokkanCard(id=5, name="Sub 4", links=["Super Saiyan"]),
-            DokkanCard(id=6, name="Sub 5", links=["Super Saiyan"]),
+            *(_mk_card(i, f"Sub {i - 1}", links=["Super Saiyan"]) for i in range(2, 7)),
         ]
 
         rec = tb.build_team_plan(cards)
@@ -108,12 +134,12 @@ class TestDokkanAI:
 
         # Team with Movie Heroes category
         movie_heroes_team = [
-            DokkanCard(id=1, name="Gogeta", categories=["Movie Heroes", "Fused Fighters"]),
-            DokkanCard(id=2, name="Piccolo", categories=["Movie Heroes"]),
-            DokkanCard(id=3, name="Gohan", categories=["Movie Heroes", "Hybrid Saiyans"]),
-            DokkanCard(id=4, name="Gamma 1", categories=["Movie Heroes", "Super Heroes"]),
-            DokkanCard(id=5, name="Gamma 2", categories=["Movie Heroes", "Super Heroes"]),
-            DokkanCard(id=6, name="Beast Gohan", categories=["Movie Heroes", "Super Heroes"]),
+            _mk_card(1, "Gogeta", cats=["Movie Heroes", "Fused Fighters"]),
+            _mk_card(2, "Piccolo", cats=["Movie Heroes"]),
+            _mk_card(3, "Gohan", cats=["Movie Heroes", "Hybrid Saiyans"]),
+            _mk_card(4, "Gamma 1", cats=["Movie Heroes", "Super Heroes"]),
+            _mk_card(5, "Gamma 2", cats=["Movie Heroes", "Super Heroes"]),
+            _mk_card(6, "Beast Gohan", cats=["Movie Heroes", "Super Heroes"]),
         ]
         mem = get_recommended_support_memory(movie_heroes_team)
         assert mem is not None
@@ -121,14 +147,8 @@ class TestDokkanAI:
         assert mem["name"] in ("Kakarot", "Super Hero Fading Away")
 
         # Team with Majin Buu Saga
-        buu_team = [
-            DokkanCard(id=10, name="Buu", categories=["Majin Buu Saga"]),
-            DokkanCard(id=11, name="Gotenks", categories=["Majin Buu Saga"]),
-            DokkanCard(id=12, name="Vegito", categories=["Majin Buu Saga"]),
-            DokkanCard(id=13, name="Goku", categories=["Majin Buu Saga"]),
-            DokkanCard(id=14, name="Vegeta", categories=["Majin Buu Saga"]),
-            DokkanCard(id=15, name="Gohan", categories=["Majin Buu Saga"]),
-        ]
+        buu_names = ["Buu", "Gotenks", "Vegito", "Goku", "Vegeta", "Gohan"]
+        buu_team = [_mk_card(10 + i, n, cats=["Majin Buu Saga"]) for i, n in enumerate(buu_names)]
         mem_buu = get_recommended_support_memory(buu_team)
         assert mem_buu is not None
         assert mem_buu["name"] == "Buu's Slumber"
@@ -136,12 +156,12 @@ class TestDokkanAI:
 
         # Wicked Bloodline & case-insensitive matching
         wb_team = [
-            DokkanCard(id=20, name="Cooler", categories=["wicked bloodline "]),
-            DokkanCard(id=21, name="Frieza", categories=["Wicked Bloodline"]),
-            DokkanCard(id=22, name="Metal Cooler", categories=["Wicked Bloodline"]),
-            DokkanCard(id=23, name="King Cold", categories=["Wicked Bloodline"]),
-            DokkanCard(id=24, name="Mecha Frieza", categories=["Wicked Bloodline"]),
-            DokkanCard(id=25, name="Boujack", categories=["Space-Traveling Warriors"]),
+            _mk_card(20, "Cooler", cats=["wicked bloodline "]),
+            _mk_card(21, "Frieza", cats=["Wicked Bloodline"]),
+            _mk_card(22, "Metal Cooler", cats=["Wicked Bloodline"]),
+            _mk_card(23, "King Cold", cats=["Wicked Bloodline"]),
+            _mk_card(24, "Mecha Frieza", cats=["Wicked Bloodline"]),
+            _mk_card(25, "Boujack", cats=["Space-Traveling Warriors"]),
         ]
         mem_wb = get_recommended_support_memory(wb_team)
         assert mem_wb is not None
@@ -149,8 +169,8 @@ class TestDokkanAI:
 
         # Androids/Cell Saga memory
         cell_team = [
-            DokkanCard(id=30, name="Cell", categories=["Androids/Cell Saga"]),
-            DokkanCard(id=31, name="Gohan", categories=["Androids/Cell Saga"]),
+            _mk_card(30, "Cell", cats=["Androids/Cell Saga"]),
+            _mk_card(31, "Gohan", cats=["Androids/Cell Saga"]),
         ]
         mem_cell = get_recommended_support_memory(cell_team)
         assert mem_cell is not None
@@ -158,12 +178,8 @@ class TestDokkanAI:
 
         # Stronger permanent buff breaks coverage ties (Ki +1 & ATK/DEF +20% > ATK/DEF +10%)
         tie_team = [
-            DokkanCard(
-                id=40, name="Unit 1", categories=["Super Heroes", "Power Beyond Super Saiyan"]
-            ),
-            DokkanCard(
-                id=41, name="Unit 2", categories=["Super Heroes", "Power Beyond Super Saiyan"]
-            ),
+            _mk_card(40, "Unit 1", cats=["Super Heroes", "Power Beyond Super Saiyan"]),
+            _mk_card(41, "Unit 2", cats=["Super Heroes", "Power Beyond Super Saiyan"]),
         ]
         mem_tie = get_recommended_support_memory(tie_team)
         assert mem_tie is not None
@@ -171,57 +187,37 @@ class TestDokkanAI:
 
         # Movie Bosses, Universe Survival Saga, GT Heroes & Realm of Gods
         mb_team = [
-            DokkanCard(id=50, name="Broly", categories=["Movie Bosses"]),
-            DokkanCard(id=51, name="Hirudegarn", categories=["Movie Bosses"]),
+            _mk_card(50, "Broly", cats=["Movie Bosses"]),
+            _mk_card(51, "Hirudegarn", cats=["Movie Bosses"]),
         ]
         assert (get_recommended_support_memory(mb_team) or {}).get("name") == "Broly's Inner Power"
 
         uss_team = [
-            DokkanCard(id=52, name="Jiren", categories=["Universe Survival Saga"]),
-            DokkanCard(id=53, name="UI Goku", categories=["Universe Survival Saga"]),
+            _mk_card(52, "Jiren", cats=["Universe Survival Saga"]),
+            _mk_card(53, "UI Goku", cats=["Universe Survival Saga"]),
         ]
         assert (get_recommended_support_memory(uss_team) or {}).get(
             "name"
         ) == "Zen-Ohs' Welcome Words"
 
-        gt_team = [DokkanCard(id=54, name="SSJ4 Goku", categories=["GT Heroes"])]
+        gt_team = [_mk_card(54, "SSJ4 Goku", cats=["GT Heroes"])]
         assert (get_recommended_support_memory(gt_team) or {}).get("name") == "Farewell, Goku!"
 
-        rog_team = [DokkanCard(id=55, name="Beerus", categories=["Realm of Gods"])]
+        rog_team = [_mk_card(55, "Beerus", cats=["Realm of Gods"])]
         assert (get_recommended_support_memory(rog_team) or {}).get(
             "name"
         ) == "God of Destruction's Pride"
 
         # Extreme vs Super class tie-breaking on Planet Namek Saga
         ext_namek = [
-            DokkanCard(
-                id=60,
-                name="Frieza",
-                element=20,
-                card_class="Extreme",
-                categories=["Planet Namek Saga"],
-            ),
-            DokkanCard(
-                id=61,
-                name="Ginyu",
-                element=20,
-                card_class="Extreme",
-                categories=["Planet Namek Saga"],
-            ),
+            _mk_card(60, "Frieza", el=20, cls="Extreme", cats=["Planet Namek Saga"]),
+            _mk_card(61, "Ginyu", el=20, cls="Extreme", cats=["Planet Namek Saga"]),
         ]
         assert (get_recommended_support_memory(ext_namek) or {}).get("name") == "Power Level 530000"
 
         sup_namek = [
-            DokkanCard(
-                id=62, name="Goku", element=10, card_class="Super", categories=["Planet Namek Saga"]
-            ),
-            DokkanCard(
-                id=63,
-                name="Gohan",
-                element=10,
-                card_class="Super",
-                categories=["Planet Namek Saga"],
-            ),
+            _mk_card(62, "Goku", el=10, cls="Super", cats=["Planet Namek Saga"]),
+            _mk_card(63, "Gohan", el=10, cls="Super", cats=["Planet Namek Saga"]),
         ]
         assert (get_recommended_support_memory(sup_namek) or {}).get(
             "name"
@@ -283,63 +279,41 @@ class TestDokkanAI:
         assert timeline_tr[0]["type"] == "Trasformazione"
         assert "Fase Finale" in timeline_tr[0]["timing"]
 
+    @pytest.mark.fast
     def test_friend_leader_flexible_rotation_slot1(self) -> None:
         tb = TeamBuilder()
-        main_leader = DokkanCard(
-            id=1001,
-            name="Main Leader",
-            element=0,
-            leader_skill="Super Heroes Ki +3 HP, ATK & DEF +200%",
-            leader_spec=LeaderSkillSpec(main_category_ids=[88], base_boost_pct=200),
-            categories=["Super Heroes"],
-            links=["Super Saiyan", "Prepared for Battle"],
+        sh = ["Super Heroes"]
+        ss_pfb = ["Super Saiyan", "Prepared for Battle"]
+        pfb = ["Prepared for Battle"]
+        spec_200 = LeaderSkillSpec(main_category_ids=[88], base_boost_pct=200)
+        main_leader = _mk_card(
+            1001,
+            "Main Leader",
+            el=0,
+            lead="Super Heroes Ki +3 HP, ATK & DEF +200%",
+            lead_spec=spec_200,
+            cats=sh,
+            links=ss_pfb,
         )
         beast_friend = DokkanCard(
             id=1002,
             name="Beast Gohan Friend",
             element=1,
             leader_skill="Super Heroes Ki +3 HP, ATK & DEF +200%",
-            leader_spec=LeaderSkillSpec(main_category_ids=[88], base_boost_pct=200),
-            categories=["Super Heroes"],
+            leader_spec=spec_200,
+            categories=sh,
             passive_skill="Guards all attacks; reduces damage received by 58%",
             base_form=CardForm(
                 form_id=1002,
                 passive_tags=PassiveTags(slot1_viable=True, has_guard=True, dr_base_percent=58),
             ),
-            links=["Super Saiyan", "Prepared for Battle", "Fierce Battle"],
+            links=[*ss_pfb, "Fierce Battle"],
         )
         sub_cards = [
             main_leader,
-            DokkanCard(
-                id=1003,
-                name="Sub 1",
-                categories=["Super Heroes"],
-                links=["Super Saiyan", "Prepared for Battle"],
-            ),
-            DokkanCard(
-                id=1004,
-                name="Sub 2",
-                categories=["Super Heroes"],
-                links=["Super Saiyan", "Prepared for Battle"],
-            ),
-            DokkanCard(
-                id=1005,
-                name="Sub 3",
-                categories=["Super Heroes"],
-                links=["Prepared for Battle"],
-            ),
-            DokkanCard(
-                id=1006,
-                name="Sub 4",
-                categories=["Super Heroes"],
-                links=["Prepared for Battle"],
-            ),
-            DokkanCard(
-                id=1007,
-                name="Sub 5",
-                categories=["Super Heroes"],
-                links=["Prepared for Battle"],
-            ),
+            _mk_card(1003, "Sub 1", cats=sh, links=ss_pfb),
+            _mk_card(1004, "Sub 2", cats=sh, links=ss_pfb),
+            *(_mk_card(1002 + i, f"Sub {i}", cats=sh, links=pfb) for i in range(3, 6)),
         ]
         selected_friend = select_best_friend_leader(sub_cards, candidate_pool=[beast_friend])
         assert selected_friend.id == beast_friend.id
@@ -358,77 +332,53 @@ class TestDokkanAI:
         assert any(c.id == beast_friend.id for c in rot_cards)
         assert beast_friend.id in (rec.rotation_a.slot1.id, rec.rotation_b.slot1.id)
 
+    @pytest.mark.fast
     def test_build_best_team_for_batch_and_retry_permutation(self) -> None:
         tb = TeamBuilder()
+        sh_links = ["Prepared for Battle", "Fierce Battle"]
+        pfb = ["Prepared for Battle"]
 
-        # Create a candidate pool with 2 leaders and 6 subs
-        leader_200 = DokkanCard(
-            id=101,
-            name="Super Heroes Leader",
-            leader_skill='"Super Heroes" Category Ki +3 and HP, ATK & DEF +200%',
-            categories=["Super Heroes"],
-            links=["Prepared for Battle", "Fierce Battle"],
+        leader_200 = _mk_card(
+            101,
+            "Super Heroes Leader",
+            lead='"Super Heroes" Category Ki +3 and HP, ATK & DEF +200%',
+            cats=["Super Heroes"],
+            links=sh_links,
             rarity=5,
         )
-        leader_170 = DokkanCard(
-            id=102,
-            name="Alternate Heroes Lead",
-            leader_skill='"Super Heroes" Category Ki +3 and HP, ATK & DEF +170%',
-            categories=["Super Heroes"],
-            links=["Prepared for Battle"],
-            rarity=4,
+        leader_170 = _mk_card(
+            102,
+            "Alternate Heroes Lead",
+            lead='"Super Heroes" Category Ki +3 and HP, ATK & DEF +170%',
+            cats=["Super Heroes"],
+            links=pfb,
         )
-        sub_tank = DokkanCard(
-            id=103,
-            name="Tank Gohan",
-            passive_skill="Guards all attacks; reduces damage received by 50%",
-            categories=["Super Heroes"],
-            links=["Prepared for Battle", "Fierce Battle"],
+        sub_tank = _mk_card(
+            103,
+            "Tank Gohan",
+            passive="Guards all attacks; reduces damage received by 50%",
+            cats=["Super Heroes"],
+            links=sh_links,
             rarity=5,
-            is_rainbow=True,
+            rainbow=True,
         )
-        sub_piccolo = DokkanCard(
-            id=104,
-            name="Orange Piccolo",
-            passive_skill="Reduces damage by 20%",
-            categories=["Super Heroes"],
-            links=["Prepared for Battle"],
+        sub_piccolo = _mk_card(
+            104,
+            "Orange Piccolo",
+            passive="Reduces damage by 20%",
+            cats=["Super Heroes"],
+            links=pfb,
             rarity=5,
         )
-        sub_gamma1 = DokkanCard(
-            id=105,
-            name="Gamma 1",
-            categories=["Super Heroes"],
-            links=["Prepared for Battle", "Fierce Battle"],
-        )
-        sub_gamma2 = DokkanCard(
-            id=106,
-            name="Gamma 2",
-            categories=["Super Heroes"],
-            links=["Prepared for Battle", "Fierce Battle"],
-        )
-        sub_pan = DokkanCard(
-            id=107,
-            name="Pan",
-            categories=["Super Heroes"],
-            links=["Prepared for Battle"],
-        )
-        sub_goten = DokkanCard(
-            id=108,
-            name="Goten",
-            categories=["Super Heroes"],
-            links=["Prepared for Battle"],
-        )
-
         pool = [
             leader_170,
             sub_piccolo,
-            sub_pan,
-            sub_gamma1,
+            _mk_card(107, "Pan", cats=["Super Heroes"], links=pfb),
+            _mk_card(105, "Gamma 1", cats=["Super Heroes"], links=sh_links),
             leader_200,
             sub_tank,
-            sub_gamma2,
-            sub_goten,
+            _mk_card(106, "Gamma 2", cats=["Super Heroes"], links=sh_links),
+            _mk_card(108, "Goten", cats=["Super Heroes"], links=pfb),
         ]
         batch = MissionBatch(missions=[], required_categories=[(6, "Super Heroes")])
 
@@ -600,6 +550,7 @@ class TestDokkanAI:
         assert is_cov is False
         assert pct == 0.0
 
+    @pytest.mark.fast
     def test_three_level_priority_team_builder(self) -> None:
         """Verifies that TeamBuilder follows: 1) Leader Coverage, 2) Card Kit/Effects, 3) Link Skills."""
         leader = DokkanCard(
@@ -650,6 +601,7 @@ class TestDokkanAI:
         # Priority 2 Check: God Kit Unit A MUST beat Glass Cannon Unit B, even though Unit B links better!
         assert score_a > score_b
 
+    @pytest.mark.fast
     def test_challenge_stage_mission_parsing_and_matching(self) -> None:
         """Verifies that MissionParser extracts stage numbers and applies_to_stage filters properly."""
         # 1. Stage-specific mission
@@ -693,6 +645,7 @@ class TestDokkanAI:
         assert parsed_multi.applies_to_stage(2) is True
         assert parsed_multi.applies_to_stage(3) is False
 
+    @pytest.mark.fast
     def test_challenge_stage_specific_bundling(self) -> None:
         """Verifies that MissionBundler isolates missions for a chosen stage and bundles them."""
         missions_raw = [
@@ -755,3 +708,206 @@ class TestDokkanAI:
         assert 6 in all_s6_ids
         assert 2 not in all_s6_ids
         assert 3 not in all_s6_ids
+
+    @pytest.mark.fast
+    def test_slot1_disqualification_and_guard_taxonomy(self) -> None:
+        """Unconditional, intro/slot-2-3, and slot-1-only guard rules govern Slot 1 viability."""
+        hard_boss = BossStage(
+            stage_id=9999,
+            event_id=99,
+            event_name="Supreme Magnificent Battle",
+            stage_name="Final Battle",
+            phases=[
+                BossPhase(
+                    phase_index=1, element=0, element_name="AGL", estimated_sa_damage=1_500_000
+                ),
+                BossPhase(
+                    phase_index=2, element=1, element_name="TEQ", estimated_sa_damage=2_000_000
+                ),
+                BossPhase(
+                    phase_index=3, element=3, element_name="STR", estimated_sa_damage=3_200_000
+                ),
+            ],
+        )
+        lr_gogeta = DokkanCard(
+            id=1030481,
+            name="Super Saiyan Vegeta (Angel) + Super Saiyan Goku (Angel)",
+            subname="Unprecedented Miracle",
+            element=10,
+            category_ids=[1, 2, 3],
+            passive_skill=(
+                "*Basic effect(s)*\n- Ki +5 and ATK & DEF 200%\n"
+                "*For 3 turns from the character's entry turn*\n- DEF 300%\n- Guards all attacks\n"
+                "*When attacking*\n- ATK 200%\n- DEF 100%\n"
+                "*As the 2nd or 3rd attacker in a turn*\n- Guards all attacks\n"
+                "- Launches an additional attack that has a great chance of becoming a Super Attack\n"
+            ),
+        )
+        supreme_kai = DokkanCard(
+            id=1015201,
+            name="Supreme Kai",
+            subname="Watchers of the Cosmos",
+            element=12,
+            category_ids=[1, 4],
+            passive_skill=(
+                "Super Class allies' Ki +1 and ATK & DEF 20%; "
+                "Guards all attacks as the 1st attacker in a turn; "
+                "recovers 15% HP at the end of turn after receiving an attack"
+            ),
+        )
+        beast_gohan = DokkanCard(
+            id=1028301,
+            name="Ultimate Gohan",
+            element=13,
+            category_ids=[1, 2],
+            passive_skill=(
+                "*Basic effect(s)*\n- Ki +3 and ATK & DEF 250%\n"
+                "- Guards all attacks\n- Reduces damage received by 50%\n"
+            ),
+        )
+
+        # Guard ontology classification
+        assert (
+            beast_gohan.has_guard,
+            beast_gohan.is_guard_unconditional,
+            beast_gohan.is_guard_permanent,
+            beast_gohan.has_slot_2_3_guard,
+            beast_gohan.has_slot_1_only_guard,
+        ) == (True, True, True, False, False)
+        assert (
+            lr_gogeta.has_guard,
+            lr_gogeta.has_slot_2_3_guard,
+            lr_gogeta.is_guard_unconditional,
+            lr_gogeta.is_guard_permanent,
+            lr_gogeta.guard_turns_limit,
+        ) == (True, True, False, False, 3)
+        assert (
+            supreme_kai.has_guard,
+            supreme_kai.has_slot_1_only_guard,
+            supreme_kai.has_slot_2_3_guard,
+            supreme_kai.is_guard_unconditional,
+        ) == (True, True, False, False)
+
+        # Slot 1 disqualification in solver
+        assert DokkanConstraintSolver.is_slot1_viable(lr_gogeta, boss_stage=None) is False
+        assert DokkanConstraintSolver.is_slot1_viable(lr_gogeta, boss_stage=hard_boss) is False
+        assert DokkanConstraintSolver.is_slot1_viable(supreme_kai, boss_stage=hard_boss) is False
+
+        leader = _mk_card(
+            1,
+            "Leader",
+            cids=[1, 2, 3],
+            lead_spec=LeaderSkillSpec(main_category_ids=[1, 2, 3], base_boost_pct=170),
+        )
+        ev = DokkanConstraintSolver().evaluate_card(lr_gogeta, leader, boss_stage=hard_boss)
+        assert ev.base_slot1_viable is False
+        assert any("Slot 2/3 Restricted Guard" in p for p in ev.penalty_points)
+
+        # Rotation optimizer keeps LR Gogeta out of Slot 1 behind real Slot 1 tanks
+        tank_2 = _mk_card(
+            102,
+            "Tank Two",
+            cids=[1, 2],
+            passive="Guards all attacks; reduces damage received by 60%",
+        )
+        partner_2 = _mk_card(
+            103,
+            "Partner Two",
+            cids=[1, 2],
+            passive="Ki +3 and ATK & DEF 200%; launches additional Super Attack",
+        )
+        floater_1 = _mk_card(
+            104,
+            "Support Floater 1",
+            cids=[1, 2],
+            passive="All allies' Ki +3 and DEF +50%; high chance of evading",
+        )
+        floater_2 = _mk_card(
+            105,
+            "Support Floater 2",
+            cids=[1, 2],
+            passive="All allies' Ki +3 and DEF +40%",
+        )
+        rot_a, rot_b, _ = optimize_rotations_for_team(
+            [beast_gohan, lr_gogeta, tank_2, partner_2, floater_1, floater_2],
+            boss_stage=hard_boss,
+        )
+        assert rot_a.slot1.id != 1030481
+        assert rot_b.slot1.id != 1030481
+        assert calculate_slot2_partner_weight(lr_gogeta, boss_stage=hard_boss) >= 18.0
+        assert calculate_slot1_def_priority(
+            lr_gogeta, boss_stage=hard_boss
+        ) < calculate_slot1_def_priority(beast_gohan, boss_stage=hard_boss)
+
+    @pytest.mark.fast
+    def test_rotation_tiebreaking_and_synergy_boundary_safety(self) -> None:
+        """Symmetric LR rotation tie-breaking, same-name/None/empty-name safety, and hydration."""
+        lr_low_kit = DokkanCard(
+            id=501,
+            name="LR Low",
+            rarity=5,
+            element=0,
+            base_form=CardForm(form_id=501, form_name="LR Low", element=0),
+        )
+        lr_high_kit = DokkanCard(
+            id=502,
+            name="LR High",
+            rarity=5,
+            element=1,
+            passive_skill="Allies' ATK & DEF +30%",
+            base_form=CardForm(
+                form_id=502,
+                form_name="LR High",
+                element=1,
+                passive_tags=PassiveTags(has_support=True, has_orb_changing=True),
+            ),
+        )
+        assert calculate_slot1_def_priority(lr_low_kit) == calculate_slot1_def_priority(lr_high_kit)
+        rot1 = evaluate_rotation_pair(lr_low_kit, lr_high_kit)
+        rot2 = evaluate_rotation_pair(lr_high_kit, lr_low_kit)
+        assert (rot1.slot1.id, rot1.slot2.id) == (502, 501)
+        assert (rot2.slot1.id, rot2.slot2.id) == (502, 501)
+
+        # Same card / same name / None links / empty name safety
+        ss_pfb = ["Super Saiyan", "Prepared for Battle"]
+        lead = _mk_card(
+            101,
+            "Goku",
+            cids=[17],
+            links=ss_pfb,
+            lead_spec=LeaderSkillSpec(main_category_ids=[17], base_boost_pct=170.0),
+        )
+        same_name = _mk_card(302, "Goku", cids=[17], links=ss_pfb)
+        diff_name = _mk_card(303, "Vegeta", cids=[17], links=ss_pfb)
+        assert calculate_link_synergy(lead, lead) == (0.0, [], [])
+        assert calculate_link_synergy(lead, same_name) == (0.0, [], [])
+        assert rate_sub_unit(diff_name, lead) > rate_sub_unit(same_name, lead)
+        assert calculate_link_synergy(
+            DokkanCard(id=201, name="A", element=0, links=cast("Any", None)),
+            DokkanCard(id=202, name="B", element=1, links=cast("Any", None)),
+        ) == (0.0, [], [])
+        empty_score, _, _ = calculate_link_synergy(
+            DokkanCard(id=601, name="", element=0),
+            DokkanCard(id=602, name="", element=1),
+        )
+        assert isinstance(empty_score, float)
+
+        # Already-hydrated RotationPair.from_dict idempotency and mixed dict hydration
+        rot = RotationPair(
+            slot1=lead,
+            slot2=diff_name,
+            shared_links=["Super Saiyan"],
+            shared_ki_links=[],
+            synergy_score=5.0,
+        )
+        assert RotationPair.from_dict(rot) is rot
+        mixed = RotationPair.from_dict(
+            {
+                "slot1": lead,
+                "slot2": diff_name,
+                "shared_links": ["Super Saiyan"],
+                "shared_ki_links": [],
+                "synergy_score": 5.0,
+            }
+        )
+        assert (mixed.slot1.id, mixed.slot2.id) == (lead.id, diff_name.id)
