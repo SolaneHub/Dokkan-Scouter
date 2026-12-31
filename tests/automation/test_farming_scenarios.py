@@ -17,6 +17,7 @@ from dokkan_scouter.automation.vision.game_state import GameState
 class TestScenarioFarmingIntegration:
     """End-to-end integration scenarios for farming tasks."""
 
+    @pytest.mark.fast
     def test_eza_stops_safely_on_stop_signal(self) -> None:
         """Verifies that an active EZA task terminates immediately and cleanly upon stop()."""
         runner = AutomatedScenarioRunner()
@@ -94,6 +95,7 @@ class TestScenarioFarmingIntegration:
         assert elapsed_sec < 0.3, f"Execution took too long: {elapsed_sec:.3f}s >= 0.300s"
         assert any("Stamina depleted" in log for log in runner.status_logs)
 
+    @pytest.mark.fast
     def test_eza_repeat_current_infinite_never_navigates_home(self) -> None:
         """Infinite EZA repeat clears post-results popups without tapping HOME or bottom nav."""
         runner = AutomatedScenarioRunner()

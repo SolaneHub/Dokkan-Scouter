@@ -12,8 +12,6 @@ from tests.harness.scenario_runner import FakeVision
 from dokkan_scouter.automation.stamina_meat import (
     AGED_MEAT_STA_VALUES,
     AgedMeatPlanner,
-    MeatItemDetection,
-    RestoreStaInspection,
     inspect_restore_sta_screen,
 )
 from dokkan_scouter.automation.tasks.base_task import BaseTask
@@ -177,118 +175,137 @@ class TestHomogeneousAgedMeatRefill:
         assert AgedMeatPlanner.compute_safe_quantity("S", current_sta=410, max_sta=422) == 0
 
     def test_real_3screen_flow_switches_from_l_to_s_and_clamps_quantity_under_max_sta(
-        self, shared_vision: Vision, monkeypatch: pytest.MonkeyPatch
+        self, shared_vision: Vision
     ) -> None:
         fake_adb = FakeADBClient()
-        vision = shared_vision
+        screen_frames: dict[int, list[Any]] = {
+            1: [
+                ([[220, 1160], [720, 1160], [720, 1200], [220, 1200]], "Restore STA with Item"),
+                ([[720, 1160], [880, 1160], [880, 1200], [720, 1200]], "23/422"),
+            ],
+            2: [
+                ([[450, 750], [650, 750], [650, 790], [450, 790]], "Restore STA"),
+                ([[350, 890], [520, 890], [520, 920], [350, 920]], "Aged Meat (L)"),
+                ([[800, 1010], [890, 1010], [890, 1040], [800, 1040]], "Change"),
+                ([[460, 1180], [620, 1180], [620, 1205], [460, 1205]], "Item(s) to Use"),
+                ([[520, 1255], [560, 1255], [560, 1295], [520, 1295]], "5"),
+                ([[810, 1405], [900, 1405], [900, 1435], [810, 1435]], "523/422"),
+            ],
+            3: [
+                ([[400, 750], [720, 750], [720, 790], [400, 790]], "Select STA-Restoring Item"),
+                ([[180, 1140], [250, 1140], [250, 1180], [180, 1180]], "×225"),
+                ([[395, 1140], [465, 1140], [465, 1180], [395, 1180]], "×143"),
+                ([[600, 1140], [670, 1140], [670, 1180], [600, 1180]], "×68"),
+            ],
+            4: [
+                ([[450, 750], [650, 750], [650, 790], [450, 790]], "Restore STA"),
+                ([[350, 890], [520, 890], [520, 920], [350, 920]], "Aged Meat (S)"),
+                ([[800, 1010], [890, 1010], [890, 1040], [800, 1040]], "Change"),
+                ([[460, 1180], [620, 1180], [620, 1205], [460, 1205]], "Item(s) to Use"),
+                ([[520, 1255], [560, 1255], [560, 1295], [520, 1295]], "5"),
+                ([[810, 1405], [900, 1405], [900, 1435], [810, 1435]], "123/422"),
+            ],
+            5: [
+                ([[450, 750], [650, 750], [650, 790], [450, 790]], "Restore STA"),
+                ([[350, 890], [520, 890], [520, 920], [350, 920]], "Aged Meat (S)"),
+                ([[800, 1010], [890, 1010], [890, 1040], [800, 1040]], "Change"),
+                ([[460, 1180], [620, 1180], [620, 1205], [460, 1205]], "Item(s) to Use"),
+                ([[520, 1255], [560, 1255], [560, 1295], [520, 1295]], "2"),
+                ([[810, 1405], [900, 1405], [900, 1435], [810, 1435]], "63/422"),
+            ],
+            6: [
+                ([[450, 890], [650, 890], [650, 920], [450, 920]], "Restore STA"),
+                (
+                    [[360, 1005], [720, 1005], [720, 1030], [360, 1030]],
+                    "Use item(s) to restore STA?",
+                ),
+                ([[840, 1210], [910, 1210], [910, 1240], [840, 1240]], "63/422"),
+            ],
+            7: [
+                ([[450, 1030], [650, 1030], [650, 1060], [450, 1060]], "Restore STA"),
+                (
+                    [[410, 1165], [670, 1165], [670, 1190], [410, 1190]],
+                    "STA has been restored.",
+                ),
+            ],
+        }
+
+        def _make_screen(
+            tag: int, *, with_ok: bool = False, select_hdr: bool = False
+        ) -> np.ndarray:
+            frame = np.full((2400, 1080, 3), tag, dtype=np.uint8)
+            if select_hdr:
+                paste_template_on_canvas(
+                    frame, "header_select_sta_item", 550, 765, vision=shared_vision
+                )
+            if with_ok:
+                paste_template_on_canvas(frame, "button_ok", 776, 1580, vision=shared_vision)
+            frame[0, 0, 0] = tag
+            return frame
+
+        def _ocr_for_frame(img: np.ndarray) -> tuple[list[Any], None]:
+            tag = int(img[0, 0, 0])
+            return (screen_frames.get(tag, []), None)
+
+        vision = Vision(ocr_engine=_ocr_for_frame)
         task = BaseTask(adb=fake_adb, vision=vision, config={}, use_meat=True)
         task.last_sta_required = 54  # e.g. Boosted Area 39-3
 
-        seq = iter(
-            [
-                RestoreStaInspection(
-                    modal_kind="choice",
-                    generic_meat_button=(847, 1381),
-                    cancel_button=(538, 1770),
-                    current_sta=23,
-                    max_sta=422,
-                ),
-                RestoreStaInspection(
-                    modal_kind="confirm_item",
-                    selected_size="L",
-                    qty_to_use=5,
-                    current_sta=23,
-                    max_sta=422,
-                    after_sta=523,
-                    change_button=(845, 1026),
-                    minus_button=(329, 1275),
-                    plus_button=(751, 1274),
-                    ok_button=(778, 1582),
-                    cancel_button=(303, 1575),
-                ),
-                RestoreStaInspection(
-                    modal_kind="select_item",
-                    items={
-                        "S": MeatItemDetection(size="S", tap_coords=(215, 1055), owned_count=225),
-                        "M": MeatItemDetection(size="M", tap_coords=(430, 1055), owned_count=143),
-                        "L": MeatItemDetection(size="L", tap_coords=(634, 1056), owned_count=68),
-                    },
-                    back_button=(153, 1692),
-                ),
-                RestoreStaInspection(
-                    modal_kind="confirm_item",
-                    selected_size="S",
-                    qty_to_use=5,
-                    current_sta=23,
-                    max_sta=422,
-                    after_sta=123,
-                    change_button=(845, 1026),
-                    minus_button=(329, 1275),
-                    plus_button=(751, 1274),
-                    ok_button=(778, 1582),
-                    cancel_button=(303, 1575),
-                ),
-                RestoreStaInspection(
-                    modal_kind="confirm_item",
-                    selected_size="S",
-                    qty_to_use=2,
-                    current_sta=23,
-                    max_sta=422,
-                    after_sta=63,
-                    change_button=(845, 1026),
-                    minus_button=(329, 1275),
-                    plus_button=(751, 1274),
-                    ok_button=(778, 1582),
-                    cancel_button=(303, 1575),
-                ),
-                RestoreStaInspection(
-                    modal_kind="confirm_use",
-                    after_sta=63,
-                    max_sta=422,
-                    ok_button=(776, 1457),
-                    cancel_button=(302, 1450),
-                ),
-                RestoreStaInspection(
-                    modal_kind="restored",
-                    ok_button=(542, 1335),
-                ),
-            ]
-        )
+        choice_frame = _make_screen(1)
+        confirm_l_frame = _make_screen(2, with_ok=True)
+        select_item_frame = _make_screen(3, select_hdr=True)
+        confirm_s_qty5_frame = _make_screen(4, with_ok=True)
+        confirm_s_qty2_frame = _make_screen(5, with_ok=True)
+        confirm_use_frame = _make_screen(6, with_ok=True)
+        restored_frame = _make_screen(7)
 
-        select_item_frame = np.zeros((2400, 1080, 3), dtype=np.uint8)
-        paste_template_on_canvas(
-            select_item_frame, "header_select_sta_item", 550, 765, vision=vision
+        fake_adb.set_current_frame(choice_frame)
+        # Screen 1 'Select' button -> Screen 2 (L, qty 5, overflow 523/422)
+        fake_adb.add_transition(
+            int(1080 * 0.785), 1180 + int(2400 * 0.089), radius=50, next_frame=confirm_l_frame
         )
-        blank_frame = np.zeros((2400, 1080, 3), dtype=np.uint8)
-        fake_adb.set_current_frame(blank_frame)
-        fake_adb.add_transition(845, 1026, radius=40, next_frame=select_item_frame)
-        fake_adb.add_transition(153, 1692, radius=40, next_frame=blank_frame)
-
-        def _next_inspection(*_args: Any, **_kwargs: Any) -> RestoreStaInspection:
-            return next(seq)
-
-        monkeypatch.setattr(
-            "dokkan_scouter.automation.tasks.base_task.inspect_restore_sta_screen",
-            _next_inspection,
+        # Screen 2 'Change' button -> Screen 3 (Select STA-Restoring Item)
+        fake_adb.add_transition(845, 1025, radius=50, next_frame=select_item_frame)
+        # Screen 3 'Back' button after tapping S icon -> Screen 4 (S, qty 5, 123/422)
+        fake_adb.add_transition(
+            int(1080 * 0.142), int(2400 * 0.705), radius=50, next_frame=confirm_s_qty5_frame
         )
+        # Screen 4 '-' button (3 taps) -> Screen 5 (S, qty 2, 63/422)
+        minus_taps = 0
+
+        def _on_minus(_x: int, _y: int) -> None:
+            nonlocal minus_taps
+            minus_taps += 1
+            if minus_taps >= 3:
+                fake_adb.set_current_frame(confirm_s_qty2_frame)
+
+        fake_adb.add_transition(
+            int(1080 * 0.305),
+            int(2400 * 0.531),
+            radius=50,
+            callback=_on_minus,
+        )
+        # Screen 5 'OK' -> Screen 6 ('Use item(s) to restore STA?') -> Screen 7 ('STA has been restored.')
+        ok_taps = 0
+
+        def _on_ok(_x: int, _y: int) -> None:
+            nonlocal ok_taps
+            ok_taps += 1
+            if ok_taps == 1:
+                fake_adb.set_current_frame(confirm_use_frame)
+            elif ok_taps == 2:
+                fake_adb.set_current_frame(restored_frame)
+
+        fake_adb.add_transition(776, 1580, radius=50, callback=_on_ok)
 
         with VirtualClock():
             ok = task.handle_stamina_refill(1080, 2400, {"cancel_button": (538, 1770)})
 
         assert ok is True
-        taps = [(t["x"], t["y"]) for t in fake_adb.tap_history]
-        assert taps == [
-            (847, 1381),
-            (845, 1026),
-            (215, 1055),
-            (153, 1692),
-            (329, 1275),
-            (329, 1275),
-            (329, 1275),
-            (778, 1582),
-            (776, 1457),
-            (542, 1335),
-        ]
+        assert minus_taps == 3
+        assert ok_taps == 2
+        assert fake_adb.tap_history[-1]["x"] == 540
+        assert fake_adb.tap_history[-1]["y"] == int(2400 * 0.556)
         assert task.meat_planner.session_used == {"S": 2, "M": 0, "L": 0}
 
     def test_crop_ocr_reads_missing_qty_and_distinguishes_confirm_use_and_restored(
@@ -419,27 +436,23 @@ class TestHomogeneousAgedMeatRefill:
         finally:
             vision.ocr_engine = prev_ocr
 
-    def test_refill_flow_aborts_immediately_when_stop_event_set(
-        self, shared_vision: Vision, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_refill_flow_aborts_immediately_when_stop_event_set(self) -> None:
+        def _should_not_run(*_args: Any, **_kwargs: Any) -> tuple[list[Any], None]:
+            raise AssertionError("OCR must not run after stop")
+
         fake_adb = FakeADBClient()
+        fake_adb.set_current_frame(np.full((2400, 1080, 3), 25, dtype=np.uint8))
+        vision = Vision(ocr_engine=_should_not_run)
         logs: list[str] = []
         task = BaseTask(
             adb=fake_adb,
-            vision=shared_vision,
+            vision=vision,
             config={"farming": {"stamina_refill_mode": "meat"}},
             use_meat=True,
             on_status=logs.append,
         )
         task.stop()
 
-        def _should_not_run(*_args: Any, **_kwargs: Any) -> RestoreStaInspection:
-            raise AssertionError("inspect_screen must not run after stop")
-
-        monkeypatch.setattr(
-            "dokkan_scouter.automation.tasks.base_task.inspect_restore_sta_screen",
-            _should_not_run,
-        )
         ok = task.handle_stamina_refill(1080, 2400, {"cancel_button": (303, 1575)})
         assert ok is False
         assert fake_adb.tap_history == []

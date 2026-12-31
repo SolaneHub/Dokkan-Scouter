@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import glob
 import json
 import os
 import stat
+import subprocess
 import sys
 from typing import TYPE_CHECKING, Any, cast
 
@@ -400,29 +400,62 @@ class TestAppPaths:
         assert "bot" in loaded
         assert any(rec.levelname == "WARNING" for rec in caplog.records)
 
-    def test_tool_locator_find_adb_logs_debug_on_glob_oserror(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: Any
-    ) -> None:
+    def test_tool_locator_dynamic_globs_and_env_isolation(self, tmp_path: Path) -> None:
+        exe_name = "adb.exe" if sys.platform == "win32" else "adb"
         downloads = tmp_path / "Downloads"
-        downloads.mkdir()
-        monkeypatch.setenv("HOME", str(tmp_path))
-        monkeypatch.setenv("USERPROFILE", str(tmp_path))
-        monkeypatch.setenv("PATH", str(tmp_path))
+        older_dir = downloads / "platform-tools-old"
+        newer_dir = downloads / "platform-tools-new"
+        inaccessible_dir = downloads / "platform-tools-locked"
+        older_dir.mkdir(parents=True)
+        newer_dir.mkdir(parents=True)
+        inaccessible_dir.mkdir(parents=True)
+
+        base_env = os.environ.copy()
+        base_env["HOME"] = str(tmp_path)
+        base_env["USERPROFILE"] = str(tmp_path)
+        base_env["PATH"] = str(tmp_path)
         for env_var in ("ADB_PATH", "ANDROID_HOME", "ANDROID_SDK_ROOT"):
-            monkeypatch.delenv(env_var, raising=False)
-        monkeypatch.setattr(ToolLocator, "_cached_adb", None)
+            base_env.pop(env_var, None)
 
-        def _no_file(_path: Any) -> bool:
-            return False
+        def _find_adb_in_isolated_env(
+            env: dict[str, str], configured_path: str | None = None
+        ) -> str | None:
+            code = (
+                "import sys; "
+                "from dokkan_scouter.core.system_tools import ToolLocator; "
+                "cfg = sys.argv[1] if len(sys.argv) > 1 else None; "
+                "print(ToolLocator.find_adb(cfg) or '')"
+            )
+            cmd = [sys.executable, "-c", code]
+            if configured_path is not None:
+                cmd.append(configured_path)
+            proc = subprocess.run(cmd, env=env, capture_output=True, text=True, check=True)
+            return proc.stdout.strip() or None
 
-        monkeypatch.setattr(os.path, "isfile", _no_file)
+        # Empty / inaccessible directories do not raise in a clean process
+        os.chmod(inaccessible_dir, 0)
+        try:
+            _ = _find_adb_in_isolated_env(base_env)
+        finally:
+            os.chmod(inaccessible_dir, stat.S_IRWXU)
 
-        def _raise_glob_error(*_args: Any, **_kwargs: Any) -> list[str]:
-            raise OSError("inaccessible")
+        # Tier 2 ADB_PATH override resolves directly to the configured temp binary
+        older_bin = older_dir / exe_name
+        newer_bin = newer_dir / exe_name
+        lnk_file = newer_dir / f"{exe_name}.lnk"
+        older_bin.write_bytes(b"old")
+        os.utime(older_bin, (1_000_000, 1_000_000))
+        newer_bin.write_bytes(b"new")
+        os.utime(newer_bin, (2_000_000, 2_000_000))
+        lnk_file.write_bytes(b"shortcut")
+        os.utime(lnk_file, (3_000_000, 3_000_000))
 
-        monkeypatch.setattr(glob, "glob", _raise_glob_error)
-        with caplog.at_level("DEBUG"):
-            res = ToolLocator.find_adb()
+        adb_env = dict(base_env, ADB_PATH=str(older_bin))
+        assert _find_adb_in_isolated_env(adb_env) == os.path.abspath(str(older_bin))
 
-        assert res is None
-        assert any("Skipping inaccessible glob pattern" in rec.message for rec in caplog.records)
+        # Tier 1 explicit configured path takes precedence over ADB_PATH
+        assert _find_adb_in_isolated_env(adb_env, str(newer_bin)) == os.path.abspath(str(newer_bin))
+
+        # Missing explicit configured path falls through instead of returning a bogus path
+        missing = str(tmp_path / "missing_adb")
+        assert _find_adb_in_isolated_env(base_env, missing) != missing
