@@ -35,6 +35,11 @@ class GeneralizedMechanicsSnapshot:
     has_action_break: bool = False
     has_heal: bool = False
     heal_hp_pct: int = 0
+    heal_hp_per_orb_pct: int = 0
+    has_cleanse: bool = False
+    has_hp_boost: bool = False
+    atk_per_orb_pct: int = 0
+    def_per_orb_pct: int = 0
     has_giant_form: bool = False
     crit_chance_percent: int = 0
     is_effective_all_types: bool = False

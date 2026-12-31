@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from typing import TYPE_CHECKING, Any, cast
 
@@ -462,7 +463,12 @@ def parse_card_from_dokkandb(
     standby_cond = str(data.get("standby_skill_condition") or "")
     standby_eff = str(data.get("standby_skill_effect") or "")
 
+    parsed_domain = parse_domain_structured(data)
     snap = parse_passive_snapshot(passive_text, special_text, active_eff)
+    if (standby_name or standby_eff) and not snap.has_standby:
+        snap = dataclasses.replace(snap, has_standby=True)
+    if parsed_domain is not None and not snap.has_domain:
+        snap = dataclasses.replace(snap, has_domain=True)
     sa_tags = SATags(
         stacks_def=snap.stacks_def,
         stacks_atk=snap.stacks_atk,
@@ -494,7 +500,6 @@ def parse_card_from_dokkandb(
     )
     _, unit_sas, ex_sa = partition_super_attacks(data, card_is_eza=card_is_eza)
     parsed_active = parse_active_skill_structured(data)
-    parsed_domain = parse_domain_structured(data)
     raw_tids = _safe_int_list(data.get("transformation_ids") or [])
     standby_form_detail = (
         cached_detail_loader(raw_tids[0])

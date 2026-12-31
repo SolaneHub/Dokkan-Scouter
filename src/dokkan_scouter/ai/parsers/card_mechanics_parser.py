@@ -69,6 +69,7 @@ class ParsedActiveSkill:
     transforms_to_card_id: int = 0
     is_giant_form: bool = False
     requires_no_domain: bool = False
+    is_exchange: bool = False
     is_reversible_exchange: bool = False
     has_action_break: bool = False
     changes_ki_spheres: bool = False
@@ -143,6 +144,12 @@ def parse_active_skill_structured(data: dict[str, Any]) -> ParsedActiveSkill | N
     hp_threshold: int | None = None
     requires_no_domain = False
     is_reversible_exchange = "reversible exchange" in cond_low
+    is_exchange = (
+        is_reversible_exchange
+        or "exchanges with" in eff_low
+        or "exchanges" in eff_low
+        or "switches out" in eff_low
+    )
 
     for raw_c in cau_rows:
         if not isinstance(raw_c, dict):
@@ -158,6 +165,7 @@ def parse_active_skill_structured(data: dict[str, Any]) -> ParsedActiveSkill | N
             requires_no_domain = True
         elif ctype == 66:
             is_reversible_exchange = True
+            is_exchange = True
 
     min_turn = (
         min(turn_candidates) if turn_candidates else _extract_min_turn_from_text(cond, default=1)
@@ -231,6 +239,7 @@ def parse_active_skill_structured(data: dict[str, Any]) -> ParsedActiveSkill | N
             has_taunt = True
         elif etype == 131:
             is_reversible_exchange = True
+            is_exchange = True
 
     return ParsedActiveSkill(
         name=name,
@@ -249,6 +258,7 @@ def parse_active_skill_structured(data: dict[str, Any]) -> ParsedActiveSkill | N
         transforms_to_card_id=transforms_to,
         is_giant_form=is_giant,
         requires_no_domain=requires_no_domain,
+        is_exchange=is_exchange,
         is_reversible_exchange=is_reversible_exchange,
         has_action_break=has_action_break,
         changes_ki_spheres=changes_ki_spheres,
@@ -566,7 +576,9 @@ def infer_form_kind_and_turn(
 ) -> tuple[str, int]:
     """Determines `(form_kind, min_turn)` for a transformed/standby/exchange `CardForm`."""
     fname_low = form_name.lower()
-    if " + " in base_card_name or (active is not None and active.is_reversible_exchange):
+    if " + " in base_card_name or (
+        active is not None and (active.is_reversible_exchange or active.is_exchange)
+    ):
         return "exchange", (active.min_turn if active and active.min_turn > 1 else 4)
     if active is not None and active.transforms_to_card_id == form_id:
         if active.is_giant_form or "giant" in fname_low or "rage" in fname_low:
@@ -633,6 +645,11 @@ def score_structured_mechanics(
             delta += 6.0
             counters.append(
                 f"Active Skill Cleanse & {active.hp_recovery_pct}% Heal ('{active.name}') (+6.0)"
+            )
+        elif active.has_cleanse:
+            delta += 4.0
+            counters.append(
+                f"Active Skill Cleanse ('{active.name}'): removes negative status effects (+4.0)"
             )
 
     if domain is not None:

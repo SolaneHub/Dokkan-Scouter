@@ -45,8 +45,32 @@ _ACTION_BREAK_RE = re.compile(
     re.IGNORECASE,
 )
 _HEAL_PCT_RE = re.compile(r"recovers?\s+(\d+)%\s*hp", re.IGNORECASE)
+_HEAL_PER_ORB_RE = re.compile(
+    r"recovers?\s+(\d+)%\s*hp[^.;\n]{0,40}?(?:per|for\s+every|for\s+each)\s+(?:type\s+|rainbow\s+|non-|[a-z]{3}\s+)?ki\s+spheres?",
+    re.IGNORECASE,
+)
 _FULL_HEAL_RE = re.compile(r"fully\s+recovers?\s+hp", re.IGNORECASE)
 _CANDY_HEAL_RE = re.compile(r"recovers?\s+hp\s+with\s+sweet\s+treats", re.IGNORECASE)
+_CLEANSE_RE = re.compile(
+    r"(?:removes?|cancels?|nullif(?:y|ies))\s+(?:all\s+)?(?:negative|status)\s+effects?",
+    re.IGNORECASE,
+)
+_HP_BOOST_RE = re.compile(
+    r"(?:max(?:imum)?\s+hp\s*\+\s*\d+%|raises?\s+max(?:imum)?\s+hp|\bhp\s*\+\s*\d+%)",
+    re.IGNORECASE,
+)
+_ATK_DEF_PER_ORB_RE = re.compile(
+    r"atk\s*(?:&|and)\s*def\s*\+(\d+)%[^.;\n]{0,40}?(?:per|for\s+every|for\s+each)\s+(?:type\s+|rainbow\s+|non-|[a-z]{3}\s+)?ki\s+spheres?",
+    re.IGNORECASE,
+)
+_ATK_PER_ORB_RE = re.compile(
+    r"\batk\s*\+(\d+)%[^.;\n]{0,40}?(?:per|for\s+every|for\s+each)\s+(?:type\s+|rainbow\s+|non-|[a-z]{3}\s+)?ki\s+spheres?",
+    re.IGNORECASE,
+)
+_DEF_PER_ORB_RE = re.compile(
+    r"\bdef\s*\+(\d+)%[^.;\n]{0,40}?(?:per|for\s+every|for\s+each)\s+(?:type\s+|rainbow\s+|non-|[a-z]{3}\s+)?ki\s+spheres?",
+    re.IGNORECASE,
+)
 _GIANT_FORM_RE = re.compile(
     r"turns?\s+into\s+(?:a\s+)?giant|giant\s+form|rage\s+mode", re.IGNORECASE
 )
@@ -228,11 +252,26 @@ def extract_generalized_mechanics(
     if has_scouter and (m_sc := _SCOUTER_TURNS_RE.search(p_clean)):
         scouter_turns = int(m_sc.group(1))
 
-    heal_pct = 100 if _FULL_HEAL_RE.search(p_clean) else 0
-    for m_h in _HEAL_PCT_RE.finditer(p_clean):
+    heal_per_orb_pct = max(
+        (int(m_o.group(1)) for m_o in _HEAL_PER_ORB_RE.finditer(p_clean)), default=0
+    )
+    p_no_orb_heal = _HEAL_PER_ORB_RE.sub("", p_clean) if heal_per_orb_pct > 0 else p_clean
+    heal_pct = 100 if _FULL_HEAL_RE.search(p_no_orb_heal) else 0
+    for m_h in _HEAL_PCT_RE.finditer(p_no_orb_heal):
         heal_pct = max(heal_pct, min(100, int(m_h.group(1))))
-    if heal_pct == 0 and _CANDY_HEAL_RE.search(p_clean):
+    if heal_pct == 0 and heal_per_orb_pct == 0 and _CANDY_HEAL_RE.search(p_clean):
         heal_pct = 5
+
+    atk_per_orb = 0
+    def_per_orb = 0
+    for m_ad_orb in _ATK_DEF_PER_ORB_RE.finditer(p_clean):
+        val = int(m_ad_orb.group(1))
+        atk_per_orb = max(atk_per_orb, val)
+        def_per_orb = max(def_per_orb, val)
+    for m_a_orb in _ATK_PER_ORB_RE.finditer(p_clean):
+        atk_per_orb = max(atk_per_orb, int(m_a_orb.group(1)))
+    for m_d_orb in _DEF_PER_ORB_RE.finditer(p_clean):
+        def_per_orb = max(def_per_orb, int(m_d_orb.group(1)))
 
     add_sa_count = 0
     for m_sa in _ADD_SA_COUNT_RE.finditer(p_clean):
@@ -303,8 +342,13 @@ def extract_generalized_mechanics(
         has_ki_blast_absorb=bool(_KI_ABSORB_RE.search(p_clean)),
         has_survive_ko=bool(_SURVIVE_KO_RE.search(p_clean)),
         has_action_break=bool(_ACTION_BREAK_RE.search(combined)),
-        has_heal=heal_pct > 0,
+        has_heal=heal_pct > 0 or heal_per_orb_pct > 0,
         heal_hp_pct=heal_pct,
+        heal_hp_per_orb_pct=heal_per_orb_pct,
+        has_cleanse=bool(_CLEANSE_RE.search(p_clean)),
+        has_hp_boost=bool(_HP_BOOST_RE.search(p_clean)),
+        atk_per_orb_pct=atk_per_orb,
+        def_per_orb_pct=def_per_orb,
         has_giant_form=bool(_GIANT_FORM_RE.search(p_clean)),
         crit_chance_percent=_extract_crit_chance(combined),
         is_effective_all_types=bool(_EFFECTIVE_ALL_RE.search(combined)),

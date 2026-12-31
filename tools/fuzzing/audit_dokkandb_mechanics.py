@@ -782,6 +782,7 @@ def audit_section_c(
 
             if (
                 prof.dr_turns_limit is None
+                and not prof.is_once_only_dr
                 and not prof.team_conditional_buffs
                 and not prof.has_enemy_conditional_defense
                 and abs(prof.pre_hit_dr - sprof.pre_hit_dr) >= 15

@@ -570,7 +570,10 @@ class DokkanCard:
 
     @property
     def has_standby(self) -> bool:
-        return self.defense_profile.has_standby
+        return bool(
+            self.defense_profile.has_standby
+            or (self.standby_skill_name or self.standby_skill_effect or "").strip()
+        )
 
     @property
     def has_active_skill(self) -> bool:

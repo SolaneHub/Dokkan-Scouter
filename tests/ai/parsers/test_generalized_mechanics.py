@@ -16,6 +16,7 @@ from dokkan_scouter.ai.models.card_models import DokkanCard
 from dokkan_scouter.ai.parsers.card_mechanics_parser import (
     infer_form_kind_and_turn,
     parse_active_skill_structured,
+    score_structured_mechanics,
 )
 from dokkan_scouter.ai.parsers.mechanics_extractor import extract_generalized_mechanics
 from dokkan_scouter.ai.parsers.passive_parser import compute_incoming_ally_support
@@ -661,3 +662,125 @@ def test_dr_decay_extraction_ssj3_goku_angel() -> None:
     assert m3.has_turn_decay is True
     assert m3.dr_decay_per_turn_pct == 15
     assert m3.dr_decay_cap_pct == 90
+
+
+def test_dokkandb_mechanics_and_skills_gap_fixes() -> None:
+    """Verifies fixes for standby/domain flags, classic exchange, cleanse, orb heal/stats, and raise HP."""
+    # 1. has_standby from structured standby_skill_name/effect even without passive text keyword
+    standby_card = DokkanCard(
+        id=920001,
+        name="Standby Hero",
+        rarity=5,
+        element=10,
+        passive_skill="ATK & DEF +200%",
+        standby_skill_name="Spirit Bomb Prep",
+        standby_skill_effect="Enters Standby Mode for 5 turns",
+    )
+    assert standby_card.has_standby is True
+
+    # 2. has_domain from dokkan_field_* metadata in from_dokkandb even without 'domain' in text
+    domain_card = DokkanCard.from_dokkandb(
+        {
+            "id": 920002,
+            "name": "Field Leader",
+            "rarity": 5,
+            "element": 21,
+            "passive_skill_description": "ATK & DEF +200%",
+            "dokkan_field_id": 77,
+            "dokkan_field_name": "Infinite Darkness",
+            "dokkan_field_description": "Increases damage received by Super Class enemies by 30%",
+        }
+    )
+    assert domain_card.has_domain is True
+
+    # 3. Classic (non-reversible) Exchange active skill detection
+    ex_act = parse_active_skill_structured(
+        {
+            "active_skill_name": "Tag Out",
+            "active_skill_condition": "Starting from the 4th turn from the start of battle",
+            "active_skill_effect": "Exchanges with Gohan (Youth)",
+        }
+    )
+    assert ex_act is not None
+    assert ex_act.is_exchange is True
+    assert ex_act.is_reversible_exchange is False
+    assert infer_form_kind_and_turn(
+        form_id=4092003,
+        form_index=1,
+        form_name="Gohan (Youth)",
+        base_card_name="Goku",
+        active=ex_act,
+        domain=None,
+        standby=None,
+    ) == ("exchange", 4)
+
+    # 4. Pure cleanse Active Skill (no >=40% heal) receives +4.0
+    cleanse_act = parse_active_skill_structured(
+        {
+            "active_skill_name": "Purify",
+            "active_skill_condition": "Starting from the 3rd turn",
+            "active_skill_effect": "Removes negative effects and recovers 20% HP",
+        }
+    )
+    assert cleanse_act is not None
+    assert cleanse_act.has_cleanse is True
+    assert cleanse_act.hp_recovery_pct == 20
+    c_delta, c_counters, _ = score_structured_mechanics(
+        active=cleanse_act, domain=None, standby=None, leader_class="Super"
+    )
+    assert c_delta == 4.0
+    assert any("Cleanse" in c for c in c_counters)
+
+    # 5. Passive cleanse, Recovery per Ki Sphere, ATK/DEF per Ki Sphere, and Raise HP
+    m_orb = extract_generalized_mechanics(
+        "*Basic effect(s)*\n"
+        "- Max HP +30%\n"
+        "- Removes all negative effects\n"
+        "- ATK & DEF +15% per Ki Sphere obtained\n"
+        "- Recovers 8% HP per Ki Sphere obtained"
+    )
+    assert m_orb.has_hp_boost is True
+    assert m_orb.has_cleanse is True
+    assert m_orb.atk_per_orb_pct == 15
+    assert m_orb.def_per_orb_pct == 15
+    assert m_orb.heal_hp_per_orb_pct == 8
+    assert m_orb.heal_hp_pct == 0
+    assert m_orb.has_heal is True
+
+    stage = BossStage(
+        stage_id=202,
+        event_id=202,
+        event_name="Orb Test Stage",
+        stage_name="Stage 1",
+        phases=[
+            BossPhase(
+                phase_index=1,
+                element=22,
+                estimated_sa_damage=2_000_000,
+                atk=600_000,
+                locks_slots=True,
+                bosses=[BossEnemy(card_id=1, name="Boss", element=22)],
+            )
+        ],
+    )
+    orb_card = DokkanCard(
+        id=920004,
+        name="Orb Sustain Unit",
+        rarity=5,
+        element=11,
+        card_class="Super",
+        passive_skill=(
+            "*Basic effect(s)*\n"
+            "- Max HP +30%\n"
+            "- Changes AGL Ki Spheres to Rainbow Ki Spheres\n"
+            "- Removes all negative effects\n"
+            "- ATK & DEF +15% per Ki Sphere obtained\n"
+            "- Recovers 8% HP per Ki Sphere obtained"
+        ),
+    )
+    _, counters, _ = evaluate_boss_gimmicks(orb_card, stage, stage_ctx=build_stage_context(stage))
+    assert any("Cleanse:" in c for c in counters)
+    assert any("HP Recovery per Ki Sphere:" in c for c in counters)
+    assert any("Self-Funded Orb DEF Scaling:" in c for c in counters)
+    assert any("Raise HP:" in c for c in counters)
+    assert any("Orb ATK Scaling:" in c for c in counters)
